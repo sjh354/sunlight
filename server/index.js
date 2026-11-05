@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import tar from 'tar-stream';
 import { libraryRoutes } from './library.js';
+import { summaryRoutes } from './summaries.js';
 
 const app = express();
 const aiEnabled=process.env.SUNLIGHT_AI==='1'&&process.env.SUNLIGHT_DEMO!=='1'&&Boolean(process.env.OPENAI_API_KEY);
@@ -23,10 +24,11 @@ app.use(express.json({limit:'2mb'}));
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:30*1024*1024}});
 const paper=(id)=>db.prepare('SELECT * FROM papers WHERE id=?').get(id);
 libraryRoutes(app,db,paper);
+summaryRoutes(app,db,paper,aiEnabled,data);
 function addPdf(buffer,title,arxivId=null) {
  if(!buffer.subarray(0,5).equals(Buffer.from('%PDF-'))) throw new Error('유효한 PDF 파일을 선택해 주세요.');
  const id=randomUUID(), filename=`${id}.pdf`, path=resolve(data,filename); writeFileSync(path,buffer,{mode:0o600});
- const result=spawnSync('pdftotext',['-layout',path,'-'],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:30000});
+ const result=spawnSync('pdftotext',[path,'-'],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:30000});
  const content=result.status===0?result.stdout.slice(0,1000000):'';
  try { db.prepare('INSERT INTO papers(id,title,arxiv_id,filename,text) VALUES(?,?,?,?,?)').run(id,title.slice(0,500),arxivId,filename,content); } catch(error){unlinkSync(path);throw error;}
  return paper(id);

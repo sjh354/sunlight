@@ -10,3 +10,8 @@ CREATE TABLE annotations(id TEXT PRIMARY KEY, paper_id TEXT NOT NULL REFERENCES 
 CREATE INDEX annotations_paper_idx ON annotations(paper_id);
 CREATE INDEX paper_folders_folder_idx ON paper_folders(folder_id);
 CREATE INDEX paper_tags_tag_idx ON paper_tags(tag);
+CREATE TABLE paper_summaries(
+    paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL, short_summary TEXT NOT NULL, summary TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(paper_id,mode)
+  );
