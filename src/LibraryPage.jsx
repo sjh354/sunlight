@@ -29,7 +29,7 @@ export default function LibraryPage({api,json,IconButton}) {
       <button aria-label="라이브러리" className={'nav-item '+(view==='all'?'active':'')} onClick={()=>setView('all')}><Library/><span>라이브러리</span></button>
       <button aria-label="새 폴더" className="nav-item" onClick={()=>setCreatingFolder(true)}><Plus/><span>새 폴더</span></button>
       {folders.map(f=><button key={f.id} className={'nav-item folder-item '+(view===f.id?'active':'')} title={f.name} onClick={()=>setView(f.id)}><Folder/><span>{f.name}</span></button>)}
-    </div><div className="nav-bottom"><button aria-label="휴지통" className={'nav-item '+(view==='trash'?'active':'')} onClick={()=>setView('trash')}><Trash2/><span>휴지통</span></button><div className="nav-item">🌐 <span>한국어</span></div></div>
+    </div><div className="nav-bottom"><button aria-label="휴지통" className={'nav-item '+(view==='trash'?'active':'')} onClick={()=>setView('trash')}><Trash2/><span>휴지통</span></button><button className="nav-item" onClick={async()=>{await api('/api/auth/logout',{method:'POST'});window.location.href='/'}}><span>로그아웃</span></button></div>
   </aside><main className="library-main"><div className="breadcrumb">라이브러리 <ChevronRight size={14}/> {currentFolder?.name||({'recent':'최근 열어본 논문','all':'전체 논문','trash':'휴지통'}[view])}</div>
     <h1>{currentFolder?.name||({'recent':'최근 열어본 논문','all':'전체 논문','trash':'휴지통'}[view])} <Info size={16}/></h1>
     <div className="library-toolbar"><div className="searchbox"><Search size={17}/><input id="search" placeholder="논문 검색" value={query} onChange={e=>setQuery(e.target.value)}/></div>

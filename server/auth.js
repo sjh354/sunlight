@@ -1,0 +1,32 @@
+import { randomBytes } from 'node:crypto';
+import { OAuth2Client } from 'google-auth-library';
+
+const token=()=>randomBytes(32).toString('base64url');
+const cookies=req=>Object.fromEntries((req.headers.cookie||'').split(';').map(v=>v.trim().split('=')));
+
+export function authRoutes(app, { client=new OAuth2Client(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,'http://127.0.0.1:5173/api/auth/callback'), clientId=process.env.GOOGLE_CLIENT_ID, clientSecret=process.env.GOOGLE_CLIENT_SECRET }={}) {
+ const pending=new Map(),sessions=new Map();
+ const cookieOptions={httpOnly:true,sameSite:'lax',path:'/',maxAge:7*24*60*60*1000};
+ const configured=Boolean(clientId&&clientSecret);
+ function user(req){const id=cookies(req).sunlight_session;const entry=sessions.get(id);if(entry&&entry.expires>Date.now())return entry.user;if(entry)sessions.delete(id);return null}
+ app.get('/api/auth/session',(req,res)=>res.json({user:user(req),configured}));
+ app.get('/api/auth/google',(req,res)=>{
+  if(!configured)return res.status(503).send('Google OAuth 설정이 필요합니다.');
+  for(const [key,value] of pending)if(value.expires<Date.now())pending.delete(key);
+  const state=token(),nonce=token();pending.set(state,{nonce,expires:Date.now()+10*60*1000});
+  res.cookie('sunlight_oauth',state,{...cookieOptions,maxAge:10*60*1000});
+  res.redirect(client.generateAuthUrl({scope:['openid','email','profile'],state,nonce}));
+ });
+ app.get('/api/auth/callback',async(req,res)=>{
+  const state=String(req.query.state||''),entry=pending.get(state);pending.delete(state);res.clearCookie('sunlight_oauth',{path:'/'});
+  if(!entry||entry.expires<Date.now()||cookies(req).sunlight_oauth!==state||typeof req.query.code!=='string')return res.status(400).send('로그인 요청이 만료되었거나 유효하지 않습니다.');
+  try{
+   const {tokens}=await client.getToken(req.query.code);const ticket=await client.verifyIdToken({idToken:tokens.id_token,audience:clientId});const profile=ticket.getPayload();
+   if(!profile?.sub||profile.nonce!==entry.nonce)throw Error('Invalid identity');
+   const id=token();sessions.set(id,{user:{sub:profile.sub,name:profile.name||'',email:profile.email||''},expires:Date.now()+cookieOptions.maxAge});
+   res.cookie('sunlight_session',id,cookieOptions);res.redirect('/');
+  }catch{res.status(401).send('Google 로그인에 실패했습니다.')}
+ });
+ app.post('/api/auth/logout',(req,res)=>{sessions.delete(cookies(req).sunlight_session);res.clearCookie('sunlight_session',{path:'/'});res.sendStatus(204)});
+ return (req,res,next)=>{req.user=user(req);if(!req.user)return res.status(401).json({error:'로그인이 필요합니다.'});next()};
+}

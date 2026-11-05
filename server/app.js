@@ -1,0 +1,20 @@
+import express from 'express';
+import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+import { createLibraryApp } from './library-app.js';
+import { authRoutes } from './auth.js';
+
+export function createApp({authOptions,dataRoot=resolve('.data')}={}) {
+const app=express();
+app.use((req,res,next)=>{const origin=req.get('origin');if(!['localhost','127.0.0.1'].includes(req.hostname)||(origin && origin!=='http://127.0.0.1:5173' && origin!==`http://127.0.0.1:${Number(process.env.PORT)||3001}`))return res.sendStatus(403);next()});
+const requireUser=authRoutes(app,authOptions);
+const libraries=new Map();
+app.use('/api',requireUser);
+app.use((req,res,next)=>{
+ if(!req.path.startsWith('/api/'))return res.sendStatus(404);
+ const key=createHash('sha256').update(req.user.sub).digest('hex');
+ if(!libraries.has(key))libraries.set(key,createLibraryApp(resolve(dataRoot,'users',key)));
+ libraries.get(key)(req,res,next);
+});
+return app;
+}
