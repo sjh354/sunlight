@@ -21,4 +21,4 @@ GET/POST /api/papers, GET/PATCH /api/papers/:id, GET /api/papers/:id/file, POST 
 4. 사용자 흐름 및 반응형 검증, 원본 비교.
 
 ## AI
-arXiv 원본이 제공되면 압축 해제 크기 제한 후 메모리에서 LaTeX만 읽어 AI 문맥으로 사용한다. OPENAI_API_KEY가 설정되면 OpenAI Responses API의 gpt-6-luna를 사용한다. 키 없는 데모는 외부 호출 없이 문서에서 추출한 문장을 표시하며 실제 생성 결과로 표시하지 않는다.
+arXiv 원본이 제공되면 압축 해제 크기 제한 후 메모리에서 LaTeX만 읽어 AI 문맥으로 사용한다. SUNLIGHT_AI=1과 OPENAI_API_KEY가 함께 설정되면 OpenAI Responses API의 gpt-6-luna를 사용하며 기본값은 데모다. 키 없는 데모는 외부 호출 없이 문서에서 추출한 문장을 표시하며 실제 생성 결과로 표시하지 않는다.
