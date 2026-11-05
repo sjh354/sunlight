@@ -15,3 +15,6 @@ CREATE TABLE paper_summaries(
     mode TEXT NOT NULL, short_summary TEXT NOT NULL, summary TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(paper_id,mode)
   );
+
+CREATE TABLE page_translations(paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE, page INTEGER NOT NULL, source_hash TEXT NOT NULL, mode TEXT NOT NULL, translations TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(paper_id,page,source_hash,mode));
+CREATE TABLE ai_responses(paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE, cache_key TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(paper_id,cache_key));

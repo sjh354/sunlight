@@ -44,6 +44,19 @@ export function libraryRoutes(app, db, paper) {
     const result=db.prepare('UPDATE papers SET deleted_at=NULL WHERE id=?').run(req.params.id);
     if(!result.changes)return res.sendStatus(404);res.sendStatus(204);
   });
+  function validGroups(groups){
+    return Array.isArray(groups)&&groups.length>0&&groups.length<=50&&groups.every(g=>g&&Number.isSafeInteger(g.page)&&g.page>0&&typeof g.text==='string'&&g.text.trim()&&g.text.length<=10000&&Array.isArray(g.rects)&&g.rects.length>0&&g.rects.length<=500&&g.rects.every(r=>r&&['x','y','w','h'].every(k=>Number.isFinite(r[k])&&r[k]>=0&&r[k]<=1)&&r.w>0&&r.h>0&&r.x+r.w<=1.001&&r.y+r.h<=1.001));
+  }
+  app.post('/api/papers/:id/highlights/batch',(req,res)=>{
+    if(!paper(req.params.id))return res.sendStatus(404);const {groups,color}=req.body;
+    if(!validGroups(groups)||!['yellow','green','blue','pink','purple'].includes(color))return res.status(400).json({error:'선택한 영역이 올바르지 않습니다.'});
+    try{db.exec('BEGIN');const insert=db.prepare('INSERT INTO highlights(id,paper_id,page,text,rects,color) VALUES(?,?,?,?,?,?)');const get=db.prepare('SELECT * FROM highlights WHERE id=?');const result=groups.map(g=>{const id=randomUUID();insert.run(id,req.params.id,g.page,g.text,JSON.stringify(g.rects),color);return get.get(id)});db.exec('COMMIT');res.status(201).json(result)}catch{db.exec('ROLLBACK');res.status(400).json({error:'하이라이트를 저장하지 못했습니다.'})}
+  });
+  app.post('/api/papers/:id/annotations/batch',(req,res)=>{
+    if(!paper(req.params.id))return res.sendStatus(404);const {groups,body}=req.body;
+    if(!validGroups(groups)||typeof body!=='string'||!body.trim()||body.length>10000)return res.status(400).json({error:'선택한 영역과 주석을 확인해 주세요.'});
+    try{db.exec('BEGIN');const insert=db.prepare('INSERT INTO annotations(id,paper_id,page,text,body,rects) VALUES(?,?,?,?,?,?)');const get=db.prepare('SELECT * FROM annotations WHERE id=?');const result=groups.map(g=>{const id=randomUUID();insert.run(id,req.params.id,g.page,g.text,body,JSON.stringify(g.rects));return get.get(id)});db.exec('COMMIT');res.status(201).json(result)}catch{db.exec('ROLLBACK');res.status(400).json({error:'주석을 저장하지 못했습니다.'})}
+  });
   app.get('/api/papers/:id/annotations',(req,res)=>{
     if(!paper(req.params.id))return res.sendStatus(404);
     res.json(db.prepare('SELECT * FROM annotations WHERE paper_id=? ORDER BY created_at DESC').all(req.params.id));
