@@ -1,0 +1,17 @@
+feature,area,priority,original,clone,notes
+PDF 읽기 및 페이지 이동,reader,must,yes,partial,단일 페이지 이동 및 확대 동작 확인; 연속 스크롤 미구현
+PDF 텍스트 선택 메뉴,reader,must,yes,partial,드래그 메뉴 확인; 단축키 및 주석 미구현
+선택 번역 팝오버,AI,must,yes,partial,키 설정 시 API 호출 구현; 실제 키로 검증 전
+선택 설명 팝오버,AI,must,yes,partial,키 설정 시 API 호출 구현; 실제 키로 검증 전
+논문 요약 및 질의,AI,must,yes,partial,API 및 데모 구현; 실제 모델 응답 미검증
+하이라이트 저장,reader,must,yes,partial,생성 및 재시작 보존 확인; 색상 선택 미구현
+인용 미리보기,reader,must,yes,partial,PDF 내부 링크가 있는 arXiv 논문에서 참조 페이지 발췌 확인; 서지 항목 경계 보정 필요
+개인 라이브러리,library,must,yes,partial,단일 로컬 사용자; 검색 및 평점 제공
+PDF 업로드,library,must,yes,yes,샘플 PDF 업로드 확인
+arXiv 가져오기,library,must,yes,partial,실제 PDF와 LaTeX 원본 가져오기 확인; 제목 메타데이터 및 예외 검증 필요
+폴더와 태그,library,should,yes,no,미구현
+논문 메모와 평점,library,should,yes,partial,노트와 평점 구현; 브라우저 전체 동작 검증 전
+페이지 번역,reader,should,yes,no,미구현
+레이아웃 유지 번역,reader,could,yes,no,미구현
+이미지 설명,AI,could,yes,no,미구현
+Chrome 확장,extension,could,yes,skip,사용자가 제외함
