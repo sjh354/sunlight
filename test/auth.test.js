@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {get} from 'node:http';
 import {createApp} from '../server/app.js';
 
 test('Google login requires matching state and keeps account libraries isolated',async()=>{
@@ -23,4 +24,14 @@ test('Google login requires matching state and keeps account libraries isolated'
   assert.equal((await fetch(url+'/api/auth/logout',{method:'POST',headers:{cookie:alice}})).status,204);
   assert.equal((await fetch(url+'/api/papers',{headers:{cookie:alice}})).status,401);
  }finally{await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true})}
+});
+
+test('configured internal health host is accepted while unknown hosts are rejected',async()=>{
+ const previous=process.env.INTERNAL_HOST;process.env.INTERNAL_HOST='sunlight';
+ const dir=mkdtempSync(join(tmpdir(),'sunlight-host-'));
+ const server=createApp({dataRoot:dir}).listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+ try{const status=host=>new Promise((resolve,reject)=>get({host:'127.0.0.1',port:server.address().port,path:'/api/auth/session',headers:{host}},res=>{res.resume();resolve(res.statusCode)}).on('error',reject));
+  assert.equal(await status('sunlight:3001'),200);
+  assert.equal(await status('unknown.example'),403);
+ }finally{await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true});if(previous===undefined)delete process.env.INTERNAL_HOST;else process.env.INTERNAL_HOST=previous}
 });
