@@ -4,9 +4,9 @@ import { OAuth2Client } from 'google-auth-library';
 const token=()=>randomBytes(32).toString('base64url');
 const cookies=req=>Object.fromEntries((req.headers.cookie||'').split(';').map(v=>v.trim().split('=')));
 
-export function authRoutes(app, { client=new OAuth2Client(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,'http://127.0.0.1:5173/api/auth/callback'), clientId=process.env.GOOGLE_CLIENT_ID, clientSecret=process.env.GOOGLE_CLIENT_SECRET }={}) {
+export function authRoutes(app, { client=new OAuth2Client(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,`${process.env.PUBLIC_ORIGIN||'http://127.0.0.1:5173'}/api/auth/callback`), clientId=process.env.GOOGLE_CLIENT_ID, clientSecret=process.env.GOOGLE_CLIENT_SECRET }={}) {
  const pending=new Map(),sessions=new Map();
- const cookieOptions={httpOnly:true,sameSite:'lax',path:'/',maxAge:7*24*60*60*1000};
+ const cookieOptions={secure:Boolean(process.env.PUBLIC_ORIGIN?.startsWith('https://')),httpOnly:true,sameSite:'lax',path:'/',maxAge:7*24*60*60*1000};
  const configured=Boolean(clientId&&clientSecret);
  function user(req){const id=cookies(req).sunlight_session;const entry=sessions.get(id);if(entry&&entry.expires>Date.now())return entry.user;if(entry)sessions.delete(id);return null}
  app.get('/api/auth/session',(req,res)=>res.json({user:user(req),configured}));
