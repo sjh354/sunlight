@@ -15,7 +15,7 @@ import { createSharedLibrary } from './shared-library.js';
 
 export function createLibraryApp(data, shared=createSharedLibrary(resolve(data,'shared'))) {
 const app = express();
-const aiEnabled=process.env.SUNLIGHT_AI==='1'&&process.env.SUNLIGHT_DEMO!=='1'&&Boolean(process.env.OPENAI_API_KEY);
+const aiEnabled=process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY);
 mkdirSync(data, { recursive: true, mode: 0o700 });
 const db = new DatabaseSync(resolve(data, 'library.sqlite'));
 db.exec(`PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS papers(id TEXT PRIMARY KEY, title TEXT NOT NULL, arxiv_id TEXT, filename TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', rating INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_opened_at TEXT); CREATE TABLE IF NOT EXISTS highlights(id TEXT PRIMARY KEY, paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE, page INTEGER NOT NULL, text TEXT NOT NULL, rects TEXT NOT NULL, color TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE INDEX IF NOT EXISTS highlights_paper_idx ON highlights(paper_id); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE, role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE INDEX IF NOT EXISTS messages_paper_idx ON messages(paper_id);`);
@@ -31,7 +31,7 @@ for(const p of db.prepare('SELECT * FROM papers WHERE shared_version_id IS NULL'
   } catch(error) { console.error('기존 논문의 공용 저장소 연결 실패:',p.id,error.message); }
 }
 
-app.use((req,res,next)=>{ const origin=req.get('origin'); if(!['localhost','127.0.0.1'].includes(req.hostname)||(origin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) return res.status(403).json({error:'잘못된 요청 출처입니다.'}); next(); });
+app.use((req,res,next)=>{ const origin=req.get('origin'); if(!['localhost','127.0.0.1',process.env.PUBLIC_HOST].includes(req.hostname)||(origin && origin!==`${process.env.PUBLIC_ORIGIN}` && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) return res.status(403).json({error:'잘못된 요청 출처입니다.'}); next(); });
 app.use(express.json({limit:'2mb'}));
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:30*1024*1024}});
 const paper=(id)=>{const p=db.prepare('SELECT * FROM papers WHERE id=?').get(id);if(!p)return p;const version=p.shared_version_id&&shared.version(p.shared_version_id);return version?{...p,text:version.text,source_text:version.source_text}:p};
@@ -45,7 +45,7 @@ async function addPdf(buffer,title,arxivId=null,knownMetadata=null) {
  const result=spawnSync('pdftotext',[path,'-'],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:30000});
  const content=result.status===0?result.stdout.slice(0,1000000):'';
  const info=spawnSync('pdfinfo',[path],{encoding:'utf8',maxBuffer:1024*1024,timeout:10000});
- try { const identity=arxivId?{arxivId,...knownMetadata}:await identifyArxiv(content); const metadata=identity.doi?identity:await verifiedDoi(content)||await lookupDoi(info.stdout||'',content); const version=shared.add(buffer,{title:metadata?.title||identity.title||'',text:content,arxivId:identity.arxivId,doi:metadata?.doi}); const previous=db.prepare('SELECT id FROM papers WHERE shared_version_id=? LIMIT 1').get(version.id);if(previous){db.prepare('UPDATE papers SET deleted_at=NULL WHERE id=?').run(previous.id);unlinkSync(path);return paper(previous.id)} db.prepare('INSERT INTO papers(id,title,arxiv_id,filename,text,shared_version_id) VALUES(?,?,?,?,?,?)').run(id,title.slice(0,500),identity.arxivId||null,version.filename,'',version.id); unlinkSync(path); } catch(error){try{unlinkSync(path)}catch{}throw error;}
+ try { const identity=arxivId?{arxivId,...knownMetadata}:await identifyArxiv(content); const metadata=identity.doi?identity:await verifiedDoi(content)||await lookupDoi(info.stdout||'',content); const version=shared.add(buffer,{title:metadata?.title||identity.title||'',text:content,arxivId:identity.arxivId,doi:metadata?.doi}); const previous=db.prepare('SELECT id FROM papers WHERE shared_version_id=? LIMIT 1').get(version.id);if(previous){db.prepare('UPDATE papers SET deleted_at=NULL WHERE id=?').run(previous.id);unlinkSync(path);return paper(previous.id)} db.prepare('INSERT INTO papers(id,title,arxiv_id,filename,text,shared_version_id) VALUES(?,?,?,?,?,?)').run(id,(metadata?.title||identity.title||title).slice(0,500),identity.arxivId||null,version.filename,'',version.id); unlinkSync(path); } catch(error){try{unlinkSync(path)}catch{}throw error;}
  return paper(id);
 }
 app.get('/api/config',(_,res)=>res.json({ai:aiEnabled,model:process.env.OPENAI_MODEL||'gpt-6-luna'}));
