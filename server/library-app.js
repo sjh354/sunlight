@@ -12,6 +12,7 @@ import { summaryRoutes } from './summaries.js';
 import { layoutRoutes } from './layout.js';
 import { aiRoutes } from './ai.js';
 import { createSharedLibrary } from './shared-library.js';
+import { flattenLatex } from './latex.js';
 
 export function createLibraryApp(data, shared=createSharedLibrary(resolve(data,'shared'))) {
 const app = express();
@@ -84,8 +85,8 @@ async function latexSource(id){
  const length=Number(response.headers.get('content-length'));if(length>15*1024*1024)return '';
  const raw=Buffer.from(await response.arrayBuffer());if(raw.length>15*1024*1024)return '';
  const unpacked=raw[0]===0x1f&&raw[1]===0x8b?gunzipSync(raw,{maxOutputLength:20*1024*1024}):raw;
- if(unpacked.subarray(257,262).toString()!=='ustar')return unpacked.toString('utf8').slice(0,160000);
- return await new Promise((resolve,reject)=>{let chunks=[],size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.tex$/i.test(header.name)&&header.size<=2*1024*1024;stream.on('data',chunk=>{if(use&&size<160000){chunks.push(chunk.subarray(0,160000-size));size+=Math.min(chunk.length,160000-size)}});stream.on('end',()=>{if(use)chunks.push(Buffer.from('\n'));next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(Buffer.concat(chunks).toString('utf8').slice(0,160000)));extract.on('error',reject);extract.end(unpacked)});
+ if(unpacked.subarray(257,262).toString()!=='ustar')return flattenLatex({'main.tex':unpacked.toString('utf8')});
+ return await new Promise((resolve,reject)=>{const files={};let size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.tex$/i.test(header.name)&&header.size<=2*1024*1024;const chunks=[];stream.on('data',chunk=>{if(use&&size+chunk.length<=2000000){chunks.push(chunk);size+=chunk.length}});stream.on('end',()=>{if(use&&Buffer.concat(chunks).length===header.size)files[header.name]=Buffer.concat(chunks).toString('utf8');next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(flattenLatex(files)));extract.on('error',reject);extract.end(unpacked)});
 }
 const normalizeTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
 const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abstract|introduction|references|bibliography)\b/i)[0];

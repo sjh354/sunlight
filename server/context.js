@@ -14,12 +14,6 @@ export function relevantContext(document,query,limit=6500){
   const chosen=[scored[0],...scored.slice(1).filter(chunk=>chunk.score>0).sort((a,b)=>b.score-a.score||a.index-b.index)];
   let out='',used=new Set();for(const chunk of chosen){if(used.has(chunk.index))continue;used.add(chunk.index);const available=limit-out.length;if(available<=0)break;out+=(out?'\n…\n':'')+chunk.text.slice(0,available)}return out.slice(0,limit);
 }
-export function summaryContext(document,limit=20000){
-  let source=String(document||'');const begin=source.indexOf('\\begin{document}');if(begin>=0)source=source.slice(begin+16);
-  const refs=source.search(/(?:\n\s*(?:references|bibliography)\s*\n|\\bibliography\{|\\begin\{thebibliography\})/i);if(refs>2000)source=source.slice(0,refs);
-  if(source.length<=limit)return source;const tail=Math.floor(limit*.3);return source.slice(0,limit-tail)+'\n…\n'+source.slice(-tail);
-}
-
 export function latexSourceContext(source,segments,limit=1200){
   const text=String(source||'');if(!text)return '';
   const query=segments.map(item=>item.text).join(' ');const terms=words(query).slice(0,20);if(terms.length<2)return '';
