@@ -7,7 +7,7 @@ import { createSharedLibrary } from './shared-library.js';
 
 export function createApp({authOptions,dataRoot=resolve('.data')}={}) {
 const app=express();
-app.use((req,res,next)=>{const origin=req.get('origin');if(!['localhost','127.0.0.1',process.env.PUBLIC_HOST].includes(req.hostname)||(origin && origin!=='http://127.0.0.1:5173' && origin!==`http://127.0.0.1:${Number(process.env.PORT)||3001}` && origin!==process.env.PUBLIC_ORIGIN))return res.sendStatus(403);next()});
+app.use((req,res,next)=>{const origin=req.get('origin');if(!['localhost','127.0.0.1',process.env.PUBLIC_HOST,process.env.INTERNAL_HOST].includes(req.hostname)||(origin && origin!=='http://127.0.0.1:5173' && origin!==`http://127.0.0.1:${Number(process.env.PORT)||3001}` && origin!==process.env.PUBLIC_ORIGIN))return res.sendStatus(403);next()});
 if(process.env.PUBLIC_ORIGIN)app.set('trust proxy',1);
 const requireUser=authRoutes(app,authOptions);
 const libraries=new Map();

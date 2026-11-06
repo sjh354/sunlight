@@ -31,7 +31,7 @@ for(const p of db.prepare('SELECT * FROM papers WHERE shared_version_id IS NULL'
   } catch(error) { console.error('기존 논문의 공용 저장소 연결 실패:',p.id,error.message); }
 }
 
-app.use((req,res,next)=>{ const origin=req.get('origin'); if(!['localhost','127.0.0.1',process.env.PUBLIC_HOST].includes(req.hostname)||(origin && origin!==`${process.env.PUBLIC_ORIGIN}` && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) return res.status(403).json({error:'잘못된 요청 출처입니다.'}); next(); });
+app.use((req,res,next)=>{ const origin=req.get('origin'); if(!['localhost','127.0.0.1',process.env.PUBLIC_HOST,process.env.INTERNAL_HOST].includes(req.hostname)||(origin && origin!==`${process.env.PUBLIC_ORIGIN}` && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) return res.status(403).json({error:'잘못된 요청 출처입니다.'}); next(); });
 app.use(express.json({limit:'2mb'}));
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:30*1024*1024}});
 const paper=(id)=>{const p=db.prepare('SELECT * FROM papers WHERE id=?').get(id);if(!p)return p;const version=p.shared_version_id&&shared.version(p.shared_version_id);return version?{...p,text:version.text,source_text:version.source_text}:p};
