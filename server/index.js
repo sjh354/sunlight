@@ -1,4 +1,7 @@
 import 'dotenv/config';
-import {createApp} from './app.js';
+import {createPostgresApp} from './db/app.js';
+if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL is required');
 const port=Number(process.env.PORT)||3001;
-createApp({dataRoot:process.env.DATA_ROOT}).listen(port,process.env.HOST||'127.0.0.1',()=>console.log(`API: http://127.0.0.1:${port}`));
+const {app,pool}=createPostgresApp({dataRoot:process.env.DATA_ROOT});
+await pool.query('SELECT 1 FROM users LIMIT 1');
+app.listen(port,process.env.HOST||'127.0.0.1',()=>console.log(`API: http://127.0.0.1:${port}`));

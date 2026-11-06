@@ -1,0 +1,32 @@
+import express from 'express';
+import pg from 'pg';
+import {createHash,randomUUID} from 'node:crypto';
+import {resolve} from 'node:path';
+import {authRoutes} from '../auth.js';
+import {postgresLibraryRoutes} from './library-routes.js';
+import {postgresPaperRoutes} from './paper-routes.js';
+import {postgresSummaryRoute} from './summary-route.js';
+import {postgresAiRoutes} from './ai-routes.js';
+
+export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:5})}={}) {
+  const app=express();
+  app.use((req,res,next)=>{const origin=req.get('origin');if(!['localhost','127.0.0.1',process.env.PUBLIC_HOST,process.env.INTERNAL_HOST].includes(req.hostname)||(origin&&origin!=='http://127.0.0.1:5173'&&origin!==`http://127.0.0.1:${Number(process.env.PORT)||3001}`&&origin!==process.env.PUBLIC_ORIGIN))return res.sendStatus(403);next();});
+  if(process.env.PUBLIC_ORIGIN)app.set('trust proxy',1);
+  app.get('/api/health',async(_req,res)=>{try{await pool.query('SELECT 1');res.json({ok:true});}catch{res.sendStatus(503);}});
+  const requireUser=authRoutes(app,authOptions);
+  app.use('/api',requireUser);
+  app.use(express.static(resolve('dist')));
+  app.get('/{*path}',(req,res,next)=>{if(req.path.startsWith('/api/'))return next();res.sendFile(resolve('dist/index.html'));});
+  app.use(express.json({limit:'2mb'}));
+  app.use('/api',async(req,res,next)=>{
+    const hash=createHash('sha256').update(req.user.sub).digest('hex');
+    const result=await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2) ON CONFLICT (google_sub_hash) DO UPDATE SET google_sub_hash=EXCLUDED.google_sub_hash RETURNING id',[randomUUID(),hash]);
+    req.userId=result.rows[0].id;next();
+  });
+  postgresPaperRoutes(app,pool,dataRoot);
+  postgresLibraryRoutes(app,pool);
+  postgresSummaryRoute(app,pool,dataRoot);
+  postgresAiRoutes(app,pool);
+  app.use((err,req,res,next)=>{console.error('request failed:',err.code||err.name);res.status(400).json({error:err.code==='LIMIT_FILE_SIZE'?'파일 크기는 30MB 이하여야 합니다.':'요청을 처리하지 못했습니다.'});});
+  return {app,pool};
+}
