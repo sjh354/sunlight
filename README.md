@@ -32,6 +32,10 @@ AI 기능을 사용하면 선택된 본문과 논문 텍스트 일부가 OpenAI 
 
 DOI는 PDF 텍스트에서 후보를 찾아 논문 제목과 Crossref 메타데이터를 대조합니다. 후보가 없을 때 PDF의 제목·저자가 본문과 일치하면 Crossref에서 검색합니다. arXiv 가져오기와 확인된 arXiv ID도 논문 식별에 사용합니다. 외부 메타데이터가 없거나 대조에 실패한 파일은 임의로 다른 논문과 합치지 않습니다. PDF 바이트 해시는 동일 파일을 한 번만 저장하는 데 사용하고, 파일이 다른 판본은 별도로 보관합니다.
 
+공용 카탈로그는 가져오기 메뉴에서 검색할 수 있습니다. 검색한 논문을 열면 arXiv에서 PDF를 가져와 개인 서재에 추가하고 공용 파일로 저장합니다. 인용 카드의 공용 관계는 OpenAlex에서 수집한 정보이며, 피인용 목록은 공용 카탈로그에 적재된 논문 중에서 확인된 관계만 표시합니다. 관계 상대의 PDF는 자동으로 가져오지 않습니다.
+
+관리자는 서버에서 DB에 접근 가능한 계정으로 `DATABASE_URL=... node server/db/load-catalog.js 검증된-목록.jsonl`을 실행해 검증된 외부 목록을 적재할 수 있습니다. ID 또는 주소를 줄 단위로 나열한 파일은 `node scripts/collect-arxiv.mjs ids.txt output.jsonl`로 변환합니다. OpenAlex JSONL은 `scripts/prepare-openalex.mjs`로 정규화하고 `scripts/resolve-arxiv-identities.py`로 arXiv 원본 제목을 대조합니다. 제목이 정확히 일치하지 않거나 식별자가 중복된 항목은 자동 적재하지 않습니다. 수집된 LaTeX 텍스트는 `DATABASE_URL=... node server/db/load-catalog-sources.js`로 별도 수집하며 재실행 시 처리되지 않은 항목부터 계속합니다. 수집 시 arXiv 정책과 호출량을 준수하세요. 명령에 DB 암호를 직접 적지 말고 서버의 보호된 환경 설정을 사용합니다.
+
 ## Docker 배포
 
 `docker build -t sunlight .`로 이미지를 빌드합니다. `/data`에 영속 디렉터리를 마운트하고 환경 파일에 `OPENAI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_ORIGIN`, `PUBLIC_HOST`를 설정합니다. Google OAuth의 승인된 리디렉션 URI에 `https://sunlight.sjh354.xyz/api/auth/callback`을 등록해야 합니다. 서비스는 프록시 뒤에서 HTTPS로 공개하며 컨테이너 포트는 3001입니다.

@@ -6,7 +6,19 @@ srv="${SRV_ROOT:-/srv}"
 infra="${INFRA_ROOT:?}"
 release="$srv/state/releases/sunlight"
 marker="$release/postgres-imported"
-[[ ! -f "$marker" ]] || exit 0
+if [[ -f "$marker" ]]; then
+  catalog_marker="$release/catalog-v1"
+  [[ ! -f "$catalog_marker" ]] || exit 0
+  image="$(sed -n 's/^IMAGE_APP=//p' "$release/current.env")"
+  [[ "$image" == ghcr.io/sjh354/sunlight@sha256:* ]] || { echo 'Invalid candidate image.' >&2; exit 1; }
+  "$infra/scripts/backup.sh" --local-only --db sunlight
+  owner_env="$(mktemp "$srv/secrets/sunlight-catalog.XXXXXX")"
+  trap 'rm -f -- "$owner_env"' EXIT
+  printf 'DATABASE_URL=postgresql://sunlight_migrator:%s@postgres:5432/sunlight\n' "$(<"$srv/secrets/db/sunlight_migrator.password")" > "$owner_env"
+  docker run --rm --cpus 1 --memory 768m --network db_sunlight --env-file "$owner_env" "$image" node server/db/migrate-catalog.js
+  printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" > "$catalog_marker"
+  exit 0
+fi
 [[ "$(docker service inspect app-sunlight_sunlight --format '{{.Spec.Mode.Replicated.Replicas}}')" == 0 ]] || { echo 'Sunlight must be stopped before import.' >&2; exit 1; }
 image="$(sed -n 's/^IMAGE_APP=//p' "$release/current.env")"
 [[ "$image" == ghcr.io/sjh354/sunlight@sha256:* ]] || { echo 'Invalid candidate image.' >&2; exit 1; }
@@ -40,4 +52,5 @@ docker run --rm --cpus 1 --memory 768m --network db_sunlight --env-file "$owner_
 chmod 600 "$app_env"
 mv -f -- "$app_env" "$srv/secrets/sunlight.env"
 printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" > "$marker"
+printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" > "$release/catalog-v1"
 echo "Sunlight migration completed; snapshot stored in $backup_dir"

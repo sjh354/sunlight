@@ -30,11 +30,12 @@ export async function lookupDoi(info,text){
  }catch{}
  return null;
 }
-export async function latexSource(id){
- const response=await fetch(`https://arxiv.org/src/${id}`,{signal:AbortSignal.timeout(15000),redirect:'error'});if(!response.ok)return '';
+export async function latexSource(id,{bulk=false}={}){
+ const response=await fetch(`https://${bulk?'export.arxiv.org':'arxiv.org'}/src/${id}`,{signal:AbortSignal.timeout(15000),redirect:'error'});if(response.status===429||response.status>=500)throw Error('arXiv temporarily unavailable');if(!response.ok)return '';
  const length=Number(response.headers.get('content-length'));if(length>15*1024*1024)return '';
  const raw=Buffer.from(await response.arrayBuffer());if(raw.length>15*1024*1024)return '';
  const unpacked=raw[0]===0x1f&&raw[1]===0x8b?gunzipSync(raw,{maxOutputLength:20*1024*1024}):raw;
+ if(unpacked.subarray(0,5).toString()==='%PDF-')return '';
  if(unpacked.subarray(257,262).toString()!=='ustar')return flattenLatex({'main.tex':unpacked.toString('utf8')});
  return await new Promise((resolve,reject)=>{const files={};let size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.tex$/i.test(header.name)&&header.size<=2*1024*1024;const chunks=[];stream.on('data',chunk=>{if(use&&size+chunk.length<=2000000){chunks.push(chunk);size+=chunk.length}});stream.on('end',()=>{if(use&&Buffer.concat(chunks).length===header.size)files[header.name]=Buffer.concat(chunks).toString('utf8');next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(flattenLatex(files)));extract.on('error',reject);extract.end(unpacked)});
 }

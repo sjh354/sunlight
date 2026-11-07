@@ -45,6 +45,7 @@ try {
   await client.query('BEGIN');
   await client.query("SET LOCAL TIME ZONE 'UTC'");
   await client.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+  await client.query(readFileSync(new URL('./catalog-migration.sql', import.meta.url), 'utf8'));
   const shared = open(catalog);
   for (const r of rows(shared,'works')) await insert('works',['id','title'],[r.id,r.title]);
   for (const r of rows(shared,'identifiers')) await insert('work_identifiers',['kind','value','work_id'],[r.kind,r.value,r.work_id]);

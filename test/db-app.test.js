@@ -11,13 +11,21 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
  const name=`sunlight_app_${process.pid}`,admin=new pg.Client({connectionString:url}),target=new URL(url),root=mkdtempSync(join(tmpdir(),'sunlight-app-pg-'));target.pathname=`/${name}`;
  let pool,server,nonce;
  try{
-  await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await pool.query(readFileSync(new URL('../server/db/schema.sql',import.meta.url),'utf8'));
+  await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await pool.query(readFileSync(new URL('../server/db/schema.sql',import.meta.url),'utf8'));await pool.query(readFileSync(new URL('../server/db/catalog-migration.sql',import.meta.url),'utf8'));
   const client={generateAuthUrl(o){nonce=o.nonce;return `https://accounts.google.com/?state=${o.state}`;},async getToken(code){return {tokens:{id_token:code}};},async verifyIdToken({idToken}){return {getPayload:()=>({sub:idToken,nonce})};}};
   const {app}=createPostgresApp({pool,dataRoot:root,authOptions:{client,clientId:'test',clientSecret:'test'}});server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base=`http://127.0.0.1:${server.address().port}`;
   const login=async name=>{let r=await fetch(base+'/api/auth/google',{redirect:'manual'});const state=new URL(r.headers.get('location')).searchParams.get('state'),cookie=r.headers.get('set-cookie').split(';')[0];r=await fetch(`${base}/api/auth/callback?state=${state}&code=${name}`,{redirect:'manual',headers:{cookie}});return r.headers.getSetCookie().find(x=>x.startsWith('sunlight_session=')).split(';')[0];};
   const call=(cookie,path,method='GET',body)=>fetch(base+path,{method,headers:{cookie,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const upload=async cookie=>{const form=new FormData();form.append('file',samplePdf(),'paper.pdf');const response=await fetch(base+'/api/papers',{method:'POST',headers:{cookie},body:form});assert.equal(response.status,201,await response.clone().text());return response.json();};
   const alice=await login('alice'),bob=await login('bob'),a=await upload(alice),b=await upload(bob);
+  await pool.query("INSERT INTO catalog_entries(openalex_id,arxiv_id,title,citation_count) VALUES('https://openalex.org/W1','1706.03762','A 100% test',1000)");
+  assert.equal((await(await call(alice,'/api/catalog?q=100%25')).json()).length,1);
+  assert.equal((await(await call(alice,'/api/catalog?q=other')).json()).length,0);
+  assert.equal((await fetch(base+'/api/catalog?q=test')).status,401);
+  await pool.query("INSERT INTO catalog_references(citing_id,cited_id) VALUES('https://openalex.org/W1','https://openalex.org/W2')");
+  await pool.query("UPDATE library_items SET arxiv_id='1706.03762v1' WHERE id=$1",[a.id]);
+  assert.equal((await(await call(alice,`/api/papers/${a.id}/catalog-references`)).json()).items[0].cited_id,'https://openalex.org/W2');
+  assert.equal((await call(bob,`/api/papers/${a.id}/catalog-references`)).status,404);
   assert.equal(a.shared_version_id,b.shared_version_id);assert.notEqual(a.id,b.id);assert.equal((await call(bob,`/api/papers/${a.id}`)).status,404);
   assert.equal((await call(alice,`/api/papers/${a.id}/file`)).status,200);
   assert.equal((await call(alice,`/api/papers/${a.id}`,'PATCH',{note:'private'})).status,200);assert.equal((await(await call(bob,`/api/papers/${b.id}`)).json()).note,'');
