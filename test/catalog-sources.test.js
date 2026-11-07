@@ -37,3 +37,19 @@ test('unextractable sources do not prevent later entries from being processed',a
   assert.equal(updates.filter(args=>args[2]==='unavailable').length,20);
   assert.equal(updates.at(-1)[2],'available');
 });
+
+test('source collection removes NUL bytes rejected by PostgreSQL',async()=>{
+  const calls=[];
+  const pool={async query(sql,args){calls.push({sql,args});return sql.startsWith('SELECT')?{rows:[{openalex_id:'W1',arxiv_id:'1'}]}:{rows:[]}}};
+  assert.deepEqual(await collectSources(pool,{fetchSource:async()=> 'before\0after',pause:async()=>{}}),{done:1,failed:0});
+  assert.equal(calls[1].args[1],'beforeafter');
+});
+
+test('rate limiting stops after the current batch and leaves the rest for retry',async()=>{
+  const rows=Array.from({length:8},(_,i)=>({openalex_id:`W${i}`,arxiv_id:String(i)}));
+  const updates=[];let calls=0;
+  const pool={async query(sql,args){if(sql.startsWith('SELECT'))return {rows};updates.push(args);return {rows:[]}}};
+  const fetchSource=async id=>{calls++;if(id==='1')throw Object.assign(Error('rate limited'),{code:'HTTP_429'});return 'source'};
+  assert.deepEqual(await collectSources(pool,{fetchSource,pause:async()=>{}}),{done:3,failed:1});
+  assert.equal(calls,4);assert.equal(updates.length,3);
+});
