@@ -13,6 +13,8 @@ import {flattenLatex,prepareLatex} from '../server/latex.js';
 test('LaTeX includes are resolved in document order without executing source',()=>{
  const result=flattenLatex({'main.tex':'\\begin{document}Start \\input{parts/method} End\\end{document}','parts/method.tex':'Method \\input{result}','parts/result.tex':'Result'});
  assert.match(result,/Start Method Result End/);
+ assert.match(flattenLatex({'main.tex':'\\begin{document}\\input{latex.macro}Body\\end{document}','latex.macro':'Macro '}),/Macro Body/);
+ assert.equal(flattenLatex({'main.tex':'\\begin{document}\\input{../secret.macro}\\end{document}','../secret.macro':'private'}),'');
  assert.equal(flattenLatex({'main.tex':'\\begin{document}\\input{missing}\\end{document}'}),'');
  assert.equal(flattenLatex({'main.tex':'\\begin{document}\\input{../secret}\\end{document}'}),'');
  assert.equal(flattenLatex({'main.tex':'\\begin{document}\\input{main}\\end{document}'}),'');
