@@ -1,0 +1,22 @@
+-- Additive catalogue: OpenAlex IDs are kept separate from DOI/arXiv identities.
+CREATE TABLE IF NOT EXISTS catalog_entries (
+  openalex_id text PRIMARY KEY,
+  arxiv_id text NOT NULL UNIQUE,
+  title text NOT NULL,
+  citation_count integer NOT NULL CHECK (citation_count >= 0),
+  source_text text NOT NULL DEFAULT '',
+  source_status text NOT NULL DEFAULT 'pending',
+  observed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS catalog_references (
+  citing_id text NOT NULL REFERENCES catalog_entries(openalex_id),
+  cited_id text NOT NULL,
+  observed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (citing_id, cited_id)
+);
+CREATE INDEX IF NOT EXISTS catalog_references_cited_idx ON catalog_references(cited_id);
+CREATE TABLE IF NOT EXISTS catalog_pending (
+  openalex_id text PRIMARY KEY,
+  payload jsonb NOT NULL,
+  observed_at timestamptz NOT NULL DEFAULT now()
+);
