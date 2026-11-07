@@ -1,6 +1,28 @@
 import { gunzipSync } from 'node:zlib';
 import tar from 'tar-stream';
+import {spawnSync} from 'node:child_process';
 import { flattenLatex } from './latex.js';
+
+export function legacyTarLatex(buffer){
+ const env={...process.env};delete env.TAR_OPTIONS;
+ const options={input:buffer,encoding:'utf8',maxBuffer:2*1024*1024,timeout:10000,env};
+ const listing=spawnSync('tar',['-tf','-'],options);if(listing.status!==0)return '';
+ const names=listing.stdout.split('\n').filter(name=>/^[a-z0-9_./-]+\.tex$/i.test(name)&&!name.startsWith('/')&&!name.split('/').includes('..'));
+ if(names.length>20||new Set(names).size!==names.length)return '';
+ const files={};let size=0;
+ for(const name of names){
+  const entry=spawnSync('tar',['-xOf','-','--',name],options);
+  if(entry.status!==0||entry.error)return '';
+  size+=Buffer.byteLength(entry.stdout);if(size>2000000)return '';
+  files[name]=entry.stdout;
+ }
+ const direct=flattenLatex(files);if(direct)return direct;
+ const roots=Object.entries(files).filter(([,text])=>/\\begin\s*\{document\}/.test(text));
+ const titled=roots.filter(([,text])=>/\\title\s*(?:\[[^\]]*\]\s*)?\{/.test(text.replace(/(^|[^\\])%[^\n]*/g,'$1')));
+ if(titled.length!==1)return '';
+ const otherRoots=new Set(roots.filter(([name])=>name!==titled[0][0]).map(([name])=>name));
+ return flattenLatex(Object.fromEntries(Object.entries(files).filter(([name])=>!otherRoots.has(name))));
+}
 
 export async function verifiedDoi(text){
  const first=String(text||'').slice(0,12000),header=paperHeader(text);
@@ -37,7 +59,7 @@ export async function latexSource(id,{bulk=false}={}){
  const unpacked=raw[0]===0x1f&&raw[1]===0x8b?gunzipSync(raw,{maxOutputLength:20*1024*1024}):raw;
  if(unpacked.subarray(0,5).toString()==='%PDF-')return '';
  if(unpacked.subarray(257,262).toString()!=='ustar')return flattenLatex({'main.tex':unpacked.toString('utf8')});
- return await new Promise((resolve,reject)=>{const files={};let size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.tex$/i.test(header.name)&&header.size<=2*1024*1024;const chunks=[];stream.on('data',chunk=>{if(use&&size+chunk.length<=2000000){chunks.push(chunk);size+=chunk.length}});stream.on('end',()=>{if(use&&Buffer.concat(chunks).length===header.size)files[header.name]=Buffer.concat(chunks).toString('utf8');next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(flattenLatex(files)));extract.on('error',reject);extract.end(unpacked)});
+ try{return await new Promise((resolve,reject)=>{const files={};let size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.tex$/i.test(header.name)&&header.size<=2*1024*1024;const chunks=[];stream.on('data',chunk=>{if(use&&size+chunk.length<=2000000){chunks.push(chunk);size+=chunk.length}});stream.on('end',()=>{if(use&&Buffer.concat(chunks).length===header.size)files[header.name]=Buffer.concat(chunks).toString('utf8');next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(flattenLatex(files)));extract.on('error',reject);extract.end(unpacked)});}catch{const text=legacyTarLatex(unpacked);if(!text)throw Error('Unsupported source archive');return text}
 }
 const normalizeTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
 const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abstract|introduction|references|bibliography)\b/i)[0];
