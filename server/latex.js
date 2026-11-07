@@ -5,7 +5,7 @@ export function flattenLatex(files){
   const entries=new Map();
   for(const [name,content] of Object.entries(files)){
     const path=posix.normalize(name.replaceAll('\\','/').replace(/^\.\//,''));
-    if(path.startsWith('../')||path.startsWith('/')||!path.endsWith('.tex'))continue;
+    if(path.startsWith('../')||path.startsWith('/')||!/\.(?:tex|macro)$/i.test(path))continue;
     entries.set(path,content);
   }
   const roots=[...entries].filter(([,text])=>/\\begin\s*\{document\}/.test(text));
@@ -19,7 +19,7 @@ export function flattenLatex(files){
     const parents=new Set([...ancestors,path]);
     return source.replace(/\\(?:input|include)\s*\{([^{}]+)\}/g,(match,ref)=>{
       if(!/^[\w.\-/]+$/.test(ref)){failed=true;return match}
-      const name=ref.endsWith('.tex')?ref:`${ref}.tex`;
+      const name=/\.(?:tex|macro)$/i.test(ref)?ref:`${ref}.tex`;
       const relative=posix.normalize(posix.join(posix.dirname(path),name));
       const resolved=entries.has(relative)?relative:posix.normalize(name);
       if(resolved.startsWith('../')||resolved.startsWith('/')){failed=true;return match}

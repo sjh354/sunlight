@@ -7,7 +7,7 @@ export function legacyTarLatex(buffer){
  const env={...process.env};delete env.TAR_OPTIONS;
  const options={input:buffer,encoding:'utf8',maxBuffer:2*1024*1024,timeout:10000,env};
  const listing=spawnSync('tar',['-tf','-'],options);if(listing.status!==0)return '';
- const names=listing.stdout.split('\n').filter(name=>/^[a-z0-9_./-]+\.tex$/i.test(name)&&!name.startsWith('/')&&!name.split('/').includes('..'));
+ const names=listing.stdout.split('\n').filter(name=>/^[a-z0-9_./-]+\.(?:tex|macro)$/i.test(name)&&!name.startsWith('/')&&!name.split('/').includes('..'));
  if(names.length>20||new Set(names).size!==names.length)return '';
  const files={};let size=0;
  for(const name of names){
@@ -59,7 +59,7 @@ export async function latexSource(id,{bulk=false}={}){
  const unpacked=raw[0]===0x1f&&raw[1]===0x8b?gunzipSync(raw,{maxOutputLength:20*1024*1024}):raw;
  if(unpacked.subarray(0,5).toString()==='%PDF-')return '';
  if(unpacked.subarray(257,262).toString()!=='ustar')return flattenLatex({'main.tex':unpacked.toString('utf8')});
- try{return await new Promise((resolve,reject)=>{const files={};let size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.tex$/i.test(header.name)&&header.size<=2*1024*1024;const chunks=[];stream.on('data',chunk=>{if(use&&size+chunk.length<=2000000){chunks.push(chunk);size+=chunk.length}});stream.on('end',()=>{if(use&&Buffer.concat(chunks).length===header.size)files[header.name]=Buffer.concat(chunks).toString('utf8');next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(flattenLatex(files)));extract.on('error',reject);extract.end(unpacked)});}catch{const text=legacyTarLatex(unpacked);if(!text)throw Error('Unsupported source archive');return text}
+ try{return await new Promise((resolve,reject)=>{const files={};let size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.(?:tex|macro)$/i.test(header.name)&&header.size<=2*1024*1024;const chunks=[];stream.on('data',chunk=>{if(use&&size+chunk.length<=2000000){chunks.push(chunk);size+=chunk.length}});stream.on('end',()=>{if(use&&Buffer.concat(chunks).length===header.size)files[header.name]=Buffer.concat(chunks).toString('utf8');next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(flattenLatex(files)));extract.on('error',reject);extract.end(unpacked)});}catch{const text=legacyTarLatex(unpacked);if(!text)throw Error('Unsupported source archive');return text}
 }
 const normalizeTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
 const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abstract|introduction|references|bibliography)\b/i)[0];
