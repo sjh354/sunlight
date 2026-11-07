@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {spawnSync} from 'node:child_process';
+
+test('cutover requires a backup after stopping and keeps secrets out of output',{skip:process.platform!=='linux'},()=>{
+ const root=mkdtempSync(join(tmpdir(),'sunlight-deploy-test-'));
+ const bin=join(root,'bin'),srv=join(root,'srv'),infra=join(root,'infra');
+ const write=(path,text)=>writeFileSync(path,text,{mode:0o700});
+ try {
+  for(const p of [bin,join(srv,'data/sunlight'),join(srv,'state/releases/sunlight'),join(srv,'state/locks'),join(srv,'secrets/db'),join(srv,'backups'),join(infra,'scripts')])mkdirSync(p,{recursive:true});
+  write(join(srv,'state/releases/sunlight/current.env'),'IMAGE_APP=ghcr.io/sjh354/sunlight@sha256:abc\n');
+  write(join(srv,'secrets/sunlight.env'),'EXISTING=preserved\n');
+  write(join(bin,'flock'),'#!/bin/sh\nexit 0\n');
+  write(join(bin,'docker'),`#!/bin/sh\ncase "$*" in\n *"service inspect"*) echo 0;;\n *"cat /data/.postgres-maintenance-start"*) echo "\${MOCK_STOP}";;\n *"psql"*) echo '';;\n *"tar -C /data"*) echo archive;;\n *"import-sqlite.js"*) echo imported;;\n *) exit 1;;\nesac\n`);
+  write(join(bin,'systemctl'),`#!/bin/sh\ncase "$*" in\n *"-p Result"*) echo success;;\n *"-p ExecMainStartTimestamp"*) echo '2026-01-01 00:00:01 UTC';;\n *"is-active"*) echo inactive;;\n *) exit 1;;\nesac\n`);
+  write(join(infra,'scripts/provision-db.sh'),`#!/bin/sh\nprintf 'ownerpass' > "$SRV_ROOT/secrets/db/sunlight_migrator.password"\nprintf 'apppass' > "$SRV_ROOT/secrets/db/sunlight_app.password"\n`);
+  const env={...process.env,PATH:`${bin}:${process.env.PATH}`,SRV_ROOT:srv,INFRA_ROOT:infra};
+  const run=stop=>spawnSync('bash',[resolve('server/deploy/install.sh'),'a'.repeat(40)],{env:{...env,MOCK_STOP:stop},encoding:'utf8'});
+  assert.notEqual(run('9999999999').status,0);
+  assert.equal(readFileSync(join(srv,'secrets/sunlight.env'),'utf8'),'EXISTING=preserved\n');
+  const done=run('1');assert.equal(done.status,0,done.stderr);
+  assert.doesNotMatch(done.stdout+done.stderr,/ownerpass|apppass/);
+  assert.match(readFileSync(join(srv,'secrets/sunlight.env'),'utf8'),/DATABASE_URL=postgresql:\/\/sunlight_app:apppass@postgres:5432\/sunlight/);
+  assert.equal(existsSync(join(srv,'state/releases/sunlight/postgres-imported')),true);
+  assert.equal(run('9999999999').status,0);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});

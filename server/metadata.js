@@ -1,0 +1,60 @@
+import { gunzipSync } from 'node:zlib';
+import tar from 'tar-stream';
+import { flattenLatex } from './latex.js';
+
+export async function verifiedDoi(text){
+ const first=String(text||'').slice(0,12000),header=paperHeader(text);
+ const candidates=[...new Set((first.match(/10\.\d{4,9}\/[-._;()/:a-z0-9]+/gi)||[]).map(x=>x.replace(/[.,;:]+$/,'').toLowerCase()))].slice(0,3);
+ const normalize=value=>value.toLowerCase().replace(/[^a-z0-9]+/g,'');
+ for(const doi of candidates){
+  try{const r=await fetch(`https://api.crossref.org/works/${encodeURIComponent(doi)}`,{signal:AbortSignal.timeout(5000),redirect:'error'});if(!r.ok)continue;const data=await r.json();const title=normalize(data.message?.title?.[0]||'');if(title.length>=20&&normalize(header).includes(title))return {doi,title:data.message.title[0]}}catch{}
+ }
+ return null;
+}
+export async function lookupDoi(info,text){
+ const title=info.match(/^Title:\s*(.+)$/mi)?.[1]?.trim(),author=info.match(/^Author:\s*(.+)$/mi)?.[1]?.trim();
+ if(!title||!author||title.length<20||title.length>500||author.length>300)return null;
+ const normalized=normalizeTitle(title),first=normalizeTitle(paperHeader(text));
+ const authorParts=author.toLowerCase().match(/[a-z]{3,}/g)||[];
+ if(!first.includes(normalized)||!authorParts.some(part=>first.includes(part)))return null;
+ try {
+  const query=new URLSearchParams({'query.bibliographic':`${title} ${author}`,rows:'3'});
+  const r=await fetch(`https://api.crossref.org/works?${query}`,{signal:AbortSignal.timeout(5000),redirect:'error'});if(!r.ok)return null;
+  const data=await r.json();
+  for(const item of data.message?.items||[]){
+   if(normalizeTitle(item.title?.[0])!==normalized)continue;
+   const families=(item.author||[]).map(x=>normalizeTitle(x.family)).filter(x=>x.length>=3);
+   if(!families.some(x=>normalizeTitle(author).includes(x)&&first.includes(x)))continue;
+   const doi=String(item.DOI||'').toLowerCase();if(/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i.test(doi))return {doi,title:item.title[0]};
+  }
+ }catch{}
+ return null;
+}
+export async function latexSource(id){
+ const response=await fetch(`https://arxiv.org/src/${id}`,{signal:AbortSignal.timeout(15000),redirect:'error'});if(!response.ok)return '';
+ const length=Number(response.headers.get('content-length'));if(length>15*1024*1024)return '';
+ const raw=Buffer.from(await response.arrayBuffer());if(raw.length>15*1024*1024)return '';
+ const unpacked=raw[0]===0x1f&&raw[1]===0x8b?gunzipSync(raw,{maxOutputLength:20*1024*1024}):raw;
+ if(unpacked.subarray(257,262).toString()!=='ustar')return flattenLatex({'main.tex':unpacked.toString('utf8')});
+ return await new Promise((resolve,reject)=>{const files={};let size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.tex$/i.test(header.name)&&header.size<=2*1024*1024;const chunks=[];stream.on('data',chunk=>{if(use&&size+chunk.length<=2000000){chunks.push(chunk);size+=chunk.length}});stream.on('end',()=>{if(use&&Buffer.concat(chunks).length===header.size)files[header.name]=Buffer.concat(chunks).toString('utf8');next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(flattenLatex(files)));extract.on('error',reject);extract.end(unpacked)});
+}
+const normalizeTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abstract|introduction|references|bibliography)\b/i)[0];
+export async function arxivMetadata(id){
+ const response=await fetch(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`,{signal:AbortSignal.timeout(10000),redirect:'error'});if(!response.ok)return null;
+ const xml=(await response.text()).slice(0,300000);const entry=xml.match(/<entry[\s>][\s\S]*?<\/entry>/i)?.[0];if(!entry)return null;
+ const decode=value=>String(value||'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/\s+/g,' ').trim();
+ const entryId=decode(entry.match(/<id>([\s\S]*?)<\/id>/i)?.[1]);
+ const requested=id.replace(/v\d+$/i,'').toLowerCase();
+ if(!entryId.toLowerCase().replace(/v\d+$/,'').endsWith('/'+requested))return null;
+ const title=decode(entry.match(/<title>([\s\S]*?)<\/title>/i)?.[1]).slice(0,500);
+ const doi=decode(entry.match(/<arxiv:doi(?:\s[^>]*)?>([\s\S]*?)<\/arxiv:doi>/i)?.[1]).toLowerCase();
+ return {title,doi:/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i.test(doi)?doi:null};
+}
+export async function identifyArxiv(text){
+ const first=String(text||'').slice(0,4000);
+ const match=first.match(/arxiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}(?:v\d+)?)/i);
+ if(!match)return {};
+ try{const meta=await arxivMetadata(match[1]);const title=normalizeTitle(meta?.title);if(title.length>=20&&normalizeTitle(paperHeader(first)).includes(title))return {arxivId:match[1],doi:meta.doi,title:meta.title}}catch{}
+ return {};
+}

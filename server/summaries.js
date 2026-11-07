@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 
 const extractText=promisify(execFile);
 
-function demoSummary(text) {
+export function demoSummary(text) {
   const raw=String(text||'');
   const abstract=raw.match(/\babstract\b([\s\S]*?)(?=\n\s*(?:\d+\s+)?introduction\b|$)/i)?.[1]||raw;
   const clean=abstract.replace(/\s+/g,' ').trim();
