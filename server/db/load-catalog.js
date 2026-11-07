@@ -11,7 +11,7 @@ try {
   for await (const line of input) {
     if (!line.trim()) continue;
     const row=JSON.parse(line);
-    if (row.identity_status !== 'verified_title' || !row.verified_arxiv_id) {
+    if (!['verified_title','verified_doi'].includes(row.identity_status) || !row.verified_arxiv_id) {
       if(!/^https:\/\/openalex\.org\/W\d+$/.test(row.openalex_id))throw Error('Invalid pending identifier');
       await pool.query('INSERT INTO catalog_pending(openalex_id,payload) VALUES($1,$2) ON CONFLICT(openalex_id) DO UPDATE SET payload=excluded.payload,observed_at=now()',[row.openalex_id,JSON.stringify(row)]);
       skipped++;continue;
