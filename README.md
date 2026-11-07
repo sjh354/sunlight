@@ -34,7 +34,7 @@ DOI는 PDF 텍스트에서 후보를 찾아 논문 제목과 Crossref 메타데�
 
 공용 카탈로그는 가져오기 메뉴에서 검색할 수 있습니다. 검색한 논문을 열면 arXiv에서 PDF를 가져와 개인 서재에 추가하고 공용 파일로 저장합니다. 인용 카드의 공용 관계는 OpenAlex에서 수집한 정보이며, 피인용 목록은 공용 카탈로그에 적재된 논문 중에서 확인된 관계만 표시합니다. 관계 상대의 PDF는 자동으로 가져오지 않습니다.
 
-관리자는 서버에서 DB에 접근 가능한 계정으로 `DATABASE_URL=... node server/db/load-catalog.js 검증된-목록.jsonl`을 실행해 검증된 외부 목록을 적재할 수 있습니다. ID 또는 주소를 줄 단위로 나열한 파일은 `node scripts/collect-arxiv.mjs ids.txt output.jsonl`로 변환합니다. OpenAlex JSONL은 `scripts/prepare-openalex.mjs`로 정규화하고 `scripts/resolve-arxiv-identities.py`로 arXiv 원본 제목을 대조합니다. 제목이 정확히 일치하지 않거나 식별자가 중복된 항목은 자동 적재하지 않습니다. 수집된 LaTeX 텍스트는 `DATABASE_URL=... node server/db/load-catalog-sources.js`로 별도 수집하며 재실행 시 처리되지 않은 항목부터 계속합니다. 수집 시 arXiv 정책과 호출량을 준수하세요. 명령에 DB 암호를 직접 적지 말고 서버의 보호된 환경 설정을 사용합니다.
+관리자는 서버에서 DB에 접근 가능한 계정으로 `DATABASE_URL=... node server/db/load-catalog.js 검증된-목록.jsonl`을 실행해 검증된 외부 목록을 적재할 수 있습니다. ID 또는 주소를 줄 단위로 나열한 파일은 `node scripts/collect-arxiv.mjs ids.txt output.jsonl`로 변환합니다. OpenAlex JSONL은 `scripts/prepare-openalex.mjs`로 정규화하고 `scripts/resolve-arxiv-identities.py`와 `scripts/resolve-arxiv-doi.py`로 arXiv 원본 제목과 DOI를 대조합니다. 확인되지 않거나 식별자가 중복된 항목은 검토 대기로 보관합니다. 수집된 LaTeX 텍스트는 `DATABASE_URL=... node server/db/load-catalog-sources.js`로 별도 수집하며 재실행 시 처리되지 않은 항목부터 계속합니다. 수집 시 arXiv 정책과 호출량을 준수하세요. 명령에 DB 암호를 직접 적지 말고 서버의 보호된 환경 설정을 사용합니다.
 
 ## Docker 배포
 
