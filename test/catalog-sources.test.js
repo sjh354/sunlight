@@ -27,3 +27,13 @@ test('oversized source is marked for separate handling',async()=>{
   assert.deepEqual(await collectSources(pool,{fetchSource:async()=>{throw error},pause:async()=>{}}),{done:1,failed:0});
   assert.match(calls[1].sql,/source_status='too_large'/);
 });
+
+test('unextractable sources do not prevent later entries from being processed',async()=>{
+  const rows=Array.from({length:21},(_,i)=>({openalex_id:`W${i}`,arxiv_id:String(i)}));
+  const updates=[];
+  const pool={async query(sql,args){if(sql.startsWith('SELECT'))return {rows};updates.push(args);return {rows:[]}}};
+  const result=await collectSources(pool,{fetchSource:async id=>id==='20'?'source':'',pause:async()=>{}});
+  assert.deepEqual(result,{done:21,failed:0});
+  assert.equal(updates.filter(args=>args[2]==='unavailable').length,20);
+  assert.equal(updates.at(-1)[2],'available');
+});
