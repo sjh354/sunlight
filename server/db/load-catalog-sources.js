@@ -13,7 +13,13 @@ export async function collectSources(pool,{fetchSource=latexSource,pause=delay,r
         const source=await fetchSource(row.arxiv_id,{bulk:true});
         await pool.query("UPDATE catalog_entries SET source_text=$2,source_status=$3 WHERE openalex_id=$1 AND (source_status='pending' OR ($4 AND source_status='unavailable'))",[row.openalex_id,source,source?'available':'unavailable',retryUnavailable]);
         return true;
-      }catch(error){console.error('Source fetch failed:',row.arxiv_id,error.name);return false;}
+      }catch(error){
+        if(error.code==='ERR_BUFFER_TOO_LARGE'){
+          await pool.query("UPDATE catalog_entries SET source_status='too_large' WHERE openalex_id=$1 AND (source_status='pending' OR ($2 AND source_status='unavailable'))",[row.openalex_id,retryUnavailable]);
+          console.error('Source exceeds limit:',row.arxiv_id);return true;
+        }
+        console.error('Source fetch failed:',row.arxiv_id,error.name);return false;
+      }
     }));
     done+=results.filter(Boolean).length;failed+=results.filter(ok=>!ok).length;
     errors=results.some(Boolean)?0:errors+1;

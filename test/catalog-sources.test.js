@@ -19,3 +19,11 @@ test('retry includes unextracted sources without clearing them first',async()=>{
   assert.deepEqual(await collectSources(pool,{retryUnavailable:true,fetchSource:async()=> 'source',pause:async()=>{}}),{done:1,failed:0});
   assert.deepEqual(calls[0].args,[true]);assert.equal(calls[1].args[3],true);
 });
+
+test('oversized source is marked for separate handling',async()=>{
+  const calls=[];
+  const pool={async query(sql,args){calls.push({sql,args});return sql.startsWith('SELECT')?{rows:[{openalex_id:'W1',arxiv_id:'1'}]}:{rows:[]}}};
+  const error=Object.assign(new RangeError('limit'),{code:'ERR_BUFFER_TOO_LARGE'});
+  assert.deepEqual(await collectSources(pool,{fetchSource:async()=>{throw error},pause:async()=>{}}),{done:1,failed:0});
+  assert.match(calls[1].sql,/source_status='too_large'/);
+});
