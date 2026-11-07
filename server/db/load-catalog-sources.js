@@ -12,22 +12,24 @@ export async function collectSources(pool,{fetchSource=latexSource,pause=delay,r
       try {
         const source=await fetchSource(row.arxiv_id,{bulk:true});
         await pool.query("UPDATE catalog_entries SET source_text=$2,source_status=$3 WHERE openalex_id=$1 AND (source_status='pending' OR ($4 AND source_status='unavailable'))",[row.openalex_id,source,source?'available':'unavailable',retryUnavailable]);
+        if(!source)console.error('Source unavailable or not extractable:',row.arxiv_id);
         return true;
       }catch(error){
         if(error.code==='ERR_BUFFER_TOO_LARGE'){
           await pool.query("UPDATE catalog_entries SET source_status='too_large' WHERE openalex_id=$1 AND (source_status='pending' OR ($2 AND source_status='unavailable'))",[row.openalex_id,retryUnavailable]);
           console.error('Source exceeds limit:',row.arxiv_id);return true;
         }
-        console.error('Source fetch failed:',row.arxiv_id,error.name);return false;
+        const code=[error.code,error.cause?.code].find(value=>typeof value==='string'&&/^[A-Z0-9_]{1,40}$/.test(value));
+        console.error('Source fetch failed:',row.arxiv_id,error.name,code||'');return false;
       }
     }));
     done+=results.filter(Boolean).length;failed+=results.filter(ok=>!ok).length;
     errors=results.some(Boolean)?0:errors+1;
     if(errors>=5)throw Error('Too many consecutive fetch failures');
-    if((i+4)%100===0)console.log(`Processed ${done}/${rows.length}`);
+    if((i+4)%100===0)console.log(`Attempted ${Math.min(i+4,rows.length)}/${rows.length}, processed ${done}, failed ${failed}`);
     await pause(1000);
   }
-  console.log(`Processed ${done}/${rows.length}`);
+  console.log(`Attempted ${rows.length}/${rows.length}, processed ${done}, failed ${failed}`);
   return {done,failed};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
