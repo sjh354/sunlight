@@ -96,7 +96,7 @@ async function* commonWorks(directory){
     const works=JSON.parse(await readFile(join(directory,name),'utf8'));for(const work of works)yield work;
   }
 }
-export async function runHarvest({directory,pool,pilot=null,fetcher=fetch,pause=delay,resolver=resolveBatch,sourceFetcher}={}){
+export async function runHarvest({directory,pool,pilot=null,fetcher=fetch,pause=delay,resolver=resolveBatch,sourceFetcher,skipSources=false}={}){
   await mkdir(directory,{recursive:true,mode:0o700});
   const lock=await pool.connect();
   try{
@@ -109,6 +109,7 @@ export async function runHarvest({directory,pool,pilot=null,fetcher=fetch,pause=
       const works=[];for await(const work of pilotWorks(pages,pilot))works.push(work);
       if(works.length!==Math.min(pilot,collected.total))throw Error('Incomplete pilot seed set');
       await processBatches(works,join(directory,'seed-identities'),pool,{resolver});
+      if(skipSources)return;
       const result=await collectSources(pool,{limit:pilot,allowedIds:works.map(work=>work.id),fetchSource:sourceFetcher,pause,maxRetryWaitMs:60000});if(result.failed)throw Error('Source pilot incomplete');
       return;
     }
@@ -124,6 +125,7 @@ export async function runHarvest({directory,pool,pilot=null,fetcher=fetch,pause=
     const commonDir=join(directory,'common'),related=await collectCommon({input:seeds,directory:commonDir,pool,fetcher,pause});
     console.log(`Common targets: ${related.candidates}; metadata found: ${related.stored}; missing: ${related.missing}`);
     await processBatches(commonWorks(commonDir),join(directory,'common-identities'),pool,{onlyArxiv:true,resolver});
+    if(skipSources){console.log('Source collection skipped');return}
     const result=await collectSources(pool,{fetchSource:sourceFetcher,pause});if(result.failed)throw Error('Source collection incomplete');
     console.log(`Harvest complete; common targets without metadata: ${related.missing}`);
   }finally{await lock.query("SELECT pg_advisory_unlock(hashtext('sunlight-keyless-catalog'))").catch(()=>{});lock.release()}
@@ -133,5 +135,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   if(pilot!==null&&(!Number.isSafeInteger(pilot)||pilot<1||pilot>100))throw Error('Pilot must contain 1–100 works');
   if(!process.env.DATABASE_URL||!process.env.DATA_ROOT)throw Error('DATABASE_URL and DATA_ROOT are required');
   const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:5});
-  try{await runHarvest({directory:join(process.env.DATA_ROOT,pilot===null?'catalog-keyless-full':'catalog-keyless-pilot'),pool,pilot})}finally{await pool.end()}
+  try{await runHarvest({directory:join(process.env.DATA_ROOT,pilot===null?'catalog-keyless-full':'catalog-keyless-pilot'),pool,pilot,skipSources:process.argv.includes('--skip-sources')})}finally{await pool.end()}
 }

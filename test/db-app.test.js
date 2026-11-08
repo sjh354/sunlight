@@ -25,6 +25,10 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   await pool.query("INSERT INTO catalog_references(citing_id,cited_id) VALUES('https://openalex.org/W1','https://openalex.org/W2')");
   await pool.query("UPDATE library_items SET arxiv_id='1706.03762v1' WHERE id=$1",[a.id]);
   assert.equal((await(await call(alice,`/api/papers/${a.id}/catalog-references`)).json()).items[0].cited_id,'https://openalex.org/W2');
+  await pool.query("INSERT INTO catalog_graph_works(openalex_id,title,citation_count) VALUES('https://openalex.org/W3','Graph paper',501)");
+  await pool.query("INSERT INTO catalog_graph_references(citing_id,cited_id) VALUES('https://openalex.org/W3','https://openalex.org/W1')");
+  const incoming=await(await call(alice,`/api/papers/${a.id}/catalog-references?direction=incoming`)).json();
+  assert.equal(incoming.items[0].title,'Graph paper');
   assert.equal((await call(bob,`/api/papers/${a.id}/catalog-references`)).status,404);
   assert.equal(a.shared_version_id,b.shared_version_id);assert.notEqual(a.id,b.id);assert.equal((await call(bob,`/api/papers/${a.id}`)).status,404);
   assert.equal((await call(alice,`/api/papers/${a.id}/file`)).status,200);

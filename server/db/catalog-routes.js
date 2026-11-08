@@ -17,8 +17,8 @@ export function catalogRoutes(app,pool) {
     const offset=Math.min(100000,Math.max(0,Number.parseInt(req.query.offset,10)||0));
     const incoming=req.query.direction==='incoming';
     const result=await pool.query(incoming
-      ? `SELECT r.citing_id AS cited_id,e.title,e.arxiv_id FROM catalog_entries s JOIN catalog_references r ON r.cited_id=s.openalex_id JOIN catalog_entries e ON e.openalex_id=r.citing_id WHERE s.arxiv_id=$1 ORDER BY r.citing_id LIMIT 101 OFFSET $2`
-      : `SELECT r.cited_id,e.title,e.arxiv_id FROM catalog_entries s JOIN catalog_references r ON r.citing_id=s.openalex_id LEFT JOIN catalog_entries e ON e.openalex_id=r.cited_id WHERE s.arxiv_id=$1 ORDER BY r.cited_id LIMIT 101 OFFSET $2`,[arxivId,offset]);
+      ? `SELECT r.citing_id AS cited_id,COALESCE(g.title,e.title) AS title,e.arxiv_id FROM catalog_entries s JOIN LATERAL (SELECT citing_id,cited_id FROM catalog_references WHERE cited_id=s.openalex_id UNION SELECT citing_id,cited_id FROM catalog_graph_references WHERE cited_id=s.openalex_id) r ON true LEFT JOIN catalog_graph_works g ON g.openalex_id=r.citing_id LEFT JOIN catalog_entries e ON e.openalex_id=r.citing_id WHERE s.arxiv_id=$1 ORDER BY r.citing_id LIMIT 101 OFFSET $2`
+      : `SELECT r.cited_id,COALESCE(g.title,e.title) AS title,e.arxiv_id FROM catalog_entries s JOIN LATERAL (SELECT citing_id,cited_id FROM catalog_references WHERE citing_id=s.openalex_id UNION SELECT citing_id,cited_id FROM catalog_graph_references WHERE citing_id=s.openalex_id) r ON true LEFT JOIN catalog_graph_works g ON g.openalex_id=r.cited_id LEFT JOIN catalog_entries e ON e.openalex_id=r.cited_id WHERE s.arxiv_id=$1 ORDER BY r.cited_id LIMIT 101 OFFSET $2`,[arxivId,offset]);
     res.json({items:result.rows.slice(0,100),more:result.rows.length>100});
   });
 }

@@ -47,3 +47,18 @@ test('keyless workflow stores seeds and one-depth common metadata end to end',{s
   assert.deepEqual(result.rows,[{openalex_id:'https://openalex.org/W100',common_citations:5}]);
  }finally{await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});await rm(dir,{recursive:true,force:true})}
 });
+
+test('OpenAlex graph stores edges without arXiv identities and can be resumed',{skip:!url},async()=>{
+ const {ingestGraph}=await import('../scripts/load-openalex-graph.mjs');
+ const name=`sunlight_graph_${process.pid}`,admin=new pg.Client({connectionString:url}),target=new URL(url);target.pathname=`/${name}`;let pool;
+ try{
+  await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});
+  await pool.query(readFileSync(new URL('../server/db/catalog-migration.sql',import.meta.url),'utf8'));
+  const works=[{id:'https://openalex.org/W1',title:'One',cited_by_count:500,referenced_works:['https://openalex.org/W2','https://openalex.org/W2']}];
+  await ingestGraph(pool,works);await ingestGraph(pool,works);
+  assert.equal((await pool.query('SELECT count(*)::int n FROM catalog_graph_references')).rows[0].n,1);
+  assert.equal((await pool.query('SELECT count(*)::int n FROM catalog_entries')).rows[0].n,0);
+  await assert.rejects(ingestGraph(pool,[...works,{id:'invalid'}]));
+  assert.equal((await pool.query('SELECT count(*)::int n FROM catalog_graph_works')).rows[0].n,1);
+ }finally{await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{})}
+});
