@@ -3,8 +3,9 @@ import pg from 'pg';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {latexSource} from '../metadata.js';
-export async function collectSources(pool,{fetchSource=latexSource,pause=delay,retryUnavailable=false}={}) {
-  const rows=(await pool.query("SELECT openalex_id,arxiv_id FROM catalog_entries WHERE source_status='pending' OR ($1 AND source_status='unavailable') ORDER BY openalex_id",[retryUnavailable])).rows;
+export async function collectSources(pool,{fetchSource=latexSource,pause=delay,retryUnavailable=false,limit=null}={}) {
+  if(limit!==null&&(!Number.isSafeInteger(limit)||limit<1))throw Error('Invalid source collection limit');
+  const rows=(await pool.query("SELECT openalex_id,arxiv_id FROM catalog_entries WHERE source_status='pending' OR ($1 AND source_status='unavailable') ORDER BY openalex_id LIMIT $2",[retryUnavailable,limit])).rows;
   let done=0,errors=0,failed=0,attempted=0,rateLimited=false;
   for(let i=0;i<rows.length;i+=4){
     const batch=rows.slice(i,i+4);
@@ -32,7 +33,7 @@ export async function collectSources(pool,{fetchSource=latexSource,pause=delay,r
     if(errors>=5)throw Error('Too many consecutive fetch failures');
     if(rateLimited){console.error('arXiv rate limit reached; stopping collection');break}
     if((i+4)%100===0)console.log(`Attempted ${attempted}/${rows.length}, processed ${done}, failed ${failed}`);
-    await pause(1000);
+    await pause(3000);
   }
   console.log(`Attempted ${attempted}/${rows.length}, processed ${done}, failed ${failed}`);
   return {done,failed};
@@ -40,6 +41,6 @@ export async function collectSources(pool,{fetchSource=latexSource,pause=delay,r
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
   const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:4});
-  try {const result=await collectSources(pool,{retryUnavailable:process.argv.includes('--retry-unavailable')});if(result.failed)process.exitCode=1;}
+  try {const limitArg=process.argv.find(arg=>arg.startsWith('--limit='));const limit=limitArg?Number(limitArg.slice(8)):null;const result=await collectSources(pool,{retryUnavailable:process.argv.includes('--retry-unavailable'),limit});if(result.failed)process.exitCode=1;}
   finally {await pool.end();}
 }
