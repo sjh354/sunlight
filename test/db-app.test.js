@@ -27,6 +27,9 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   assert.equal((await(await call(alice,`/api/papers/${a.id}/catalog-references`)).json()).items[0].cited_id,'https://openalex.org/W2');
   await pool.query("INSERT INTO catalog_graph_works(openalex_id,title,citation_count) VALUES('https://openalex.org/W3','Graph paper',501)");
   await pool.query("INSERT INTO catalog_graph_references(citing_id,cited_id) VALUES('https://openalex.org/W3','https://openalex.org/W1')");
+  assert.equal((await(await call(alice,'/api/catalog/graph?q=Graph')).json())[0].openalex_id,'https://openalex.org/W3');
+  assert.equal((await(await call(alice,'/api/catalog/graph/W1/references?direction=incoming')).json()).items[0].title,'Graph paper');
+  assert.equal((await fetch(base+'/api/catalog/graph?q=Graph')).status,401);
   const incoming=await(await call(alice,`/api/papers/${a.id}/catalog-references?direction=incoming`)).json();
   assert.equal(incoming.items[0].title,'Graph paper');
   assert.equal((await call(bob,`/api/papers/${a.id}/catalog-references`)).status,404);
