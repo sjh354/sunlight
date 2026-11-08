@@ -1,7 +1,7 @@
 import React, {useEffect,useRef,useState} from 'react';
 import {Link,useNavigate} from 'react-router-dom';
 import {BookOpen,PanelLeft,Library,Search,Plus,Upload,Folder,Trash2,Star,ChevronDown,ChevronRight,Info,RotateCcw,Tag} from 'lucide-react';
-import {CatalogSearch} from './Catalog.jsx';
+import {CatalogSearch,CatalogGraph} from './Catalog.jsx';
 
 export default function LibraryPage({api,json,IconButton}) {
   const [papers,setPapers]=useState([]),[folders,setFolders]=useState([]),[view,setView]=useState('recent');
@@ -37,7 +37,7 @@ export default function LibraryPage({api,json,IconButton}) {
       <label className="tag-filter"><Tag size={15}/><select aria-label="태그로 필터" value={tagFilter} onChange={e=>setTagFilter(e.target.value)}><option value="">모든 태그</option>{tags.map(t=><option key={t}>{t}</option>)}</select></label>
       <div className="upload-controls"><button className="primary" onClick={()=>fileInput.current.click()} disabled={busy}><Upload size={15}/>{busy?'가져오는 중…':'논문 업로드'}</button><button className="primary split" aria-label="가져오기 옵션" onClick={()=>setShowImport(!showImport)}><ChevronDown size={16}/></button></div><input ref={fileInput} type="file" accept="application/pdf,.pdf" hidden onChange={upload}/>
     </div>
-    {showImport&&<><form className="import-box" onSubmit={importArxiv}><label htmlFor="arxiv">arXiv ID 또는 주소</label><div><input id="arxiv" value={arxiv} onChange={e=>setArxiv(e.target.value)} placeholder="예: 1706.03762" required/><button className="primary" disabled={busy}>가져오기</button></div></form><CatalogSearch api={api} json={json} navigate={navigate}/></>}
+    {showImport&&<><form className="import-box" onSubmit={importArxiv}><label htmlFor="arxiv">arXiv ID 또는 주소</label><div><input id="arxiv" value={arxiv} onChange={e=>setArxiv(e.target.value)} placeholder="예: 1706.03762" required/><button className="primary" disabled={busy}>가져오기</button></div></form><CatalogSearch api={api} json={json} navigate={navigate}/><CatalogGraph api={api}/></>}
     {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')} aria-label="오류 닫기">×</button></div>}
     <div className="table-wrap"><table><thead><tr><th>제목</th><th>레이팅</th><th>노트</th><th>태그</th><th>마지막 접근</th><th>관리</th></tr></thead><tbody>
       {shown.map(p=><tr key={p.id} onClick={e=>{if(!e.target.closest("a,button"))setSelected(p)}}><td><Link to={`/paper/${p.id}`}><Library size={16}/> {p.title}</Link></td><td><div className="stars">{[1,2,3,4,5].map(n=><button key={n} aria-label={`${p.title} ${n}점`} onClick={()=>update(p,{rating:p.rating===n?0:n})}><Star size={16} fill={n<=p.rating?'#e8b94f':'none'}/></button>)}</div></td><td className="note-cell">{p.note||'—'}</td><td>{p.tags.join(', ')||'—'}</td><td>{(p.last_opened_at||p.created_at).slice(0,10)}</td><td className="row-actions">{view!=='trash'&&<IconButton title={`${p.title} 정리`} onClick={()=>editOrganization(p)}><Folder/></IconButton>}<IconButton title={`${p.title} ${view==='trash'?'복원':'휴지통으로 이동'}`} onClick={()=>trash(p)}>{view==='trash'?<RotateCcw/>:<Trash2/>}</IconButton></td></tr>)}

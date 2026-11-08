@@ -7,7 +7,7 @@ infra="${INFRA_ROOT:?}"
 release="$srv/state/releases/sunlight"
 marker="$release/postgres-imported"
 if [[ -f "$marker" ]]; then
-  catalog_marker="$release/catalog-v2"
+  catalog_marker="$release/catalog-v3"
   [[ ! -f "$catalog_marker" ]] || exit 0
   image="$(sed -n 's/^IMAGE_APP=//p' "$release/current.env")"
   [[ "$image" == ghcr.io/sjh354/sunlight@sha256:* ]] || { echo 'Invalid candidate image.' >&2; exit 1; }
@@ -54,4 +54,5 @@ mv -f -- "$app_env" "$srv/secrets/sunlight.env"
 printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" > "$marker"
 printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" > "$release/catalog-v1"
 printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" > "$release/catalog-v2"
+printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" > "$release/catalog-v3"
 echo "Sunlight migration completed; snapshot stored in $backup_dir"

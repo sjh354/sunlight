@@ -41,3 +41,5 @@ API 키 없이 피인용 500회 이상의 arXiv 논문과 그중 5편 이상이 
 ## Docker 배포
 
 `docker build -t sunlight .`로 이미지를 빌드합니다. `/data`에 영속 디렉터리를 마운트하고 환경 파일에 `OPENAI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_ORIGIN`, `PUBLIC_HOST`를 설정합니다. Google OAuth의 승인된 리디렉션 URI에 `https://sunlight.sjh354.xyz/api/auth/callback`을 등록해야 합니다. 서비스는 프록시 뒤에서 HTTPS로 공개하며 컨테이너 포트는 3001입니다.
+
+저장된 전체 수집 파일로 arXiv 대조나 원문 요청 없이 OpenAlex 인용 관계와 공통 인용 대상 메타데이터를 적재하려면 DB 마이그레이션 후 `node scripts/load-openalex-graph.mjs`를 실행합니다. 기존 검증된 arXiv 연결로 개인 서재의 관계를 조회하고, 가져오기 메뉴의 인용 관계 검색에서 OpenAlex 그래프를 별도로 조회할 수 있습니다. 전체 기존 수집에서 원문만 생략하려면 `node scripts/run-catalog-keyless.mjs --skip-sources`를 사용합니다.
