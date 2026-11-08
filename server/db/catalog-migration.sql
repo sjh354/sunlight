@@ -20,3 +20,9 @@ CREATE TABLE IF NOT EXISTS catalog_pending (
   payload jsonb NOT NULL,
   observed_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS catalog_related_works (
+  openalex_id text PRIMARY KEY,
+  payload jsonb NOT NULL,
+  common_citations integer NOT NULL CHECK (common_citations >= 5),
+  observed_at timestamptz NOT NULL DEFAULT now()
+);
