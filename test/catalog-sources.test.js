@@ -17,7 +17,15 @@ test('retry includes unextracted sources without clearing them first',async()=>{
   const calls=[];
   const pool={async query(sql,args){calls.push({sql,args});return sql.startsWith('SELECT')?{rows:[{openalex_id:'W1',arxiv_id:'1'}]}:{rows:[]}}};
   assert.deepEqual(await collectSources(pool,{retryUnavailable:true,fetchSource:async()=> 'source',pause:async()=>{}}),{done:1,failed:0});
-  assert.deepEqual(calls[0].args,[true]);assert.equal(calls[1].args[3],true);
+  assert.deepEqual(calls[0].args,[true,null]);assert.equal(calls[1].args[3],true);
+});
+
+test('source collection applies a bounded pilot limit',async()=>{
+  const calls=[];
+  const pool={async query(sql,args){calls.push({sql,args});return {rows:[]}}};
+  await collectSources(pool,{limit:20,pause:async()=>{}});
+  assert.match(calls[0].sql,/LIMIT \$2/);assert.deepEqual(calls[0].args,[false,20]);
+  await assert.rejects(collectSources(pool,{limit:0}),/Invalid source collection limit/);
 });
 
 test('oversized source is marked for separate handling',async()=>{
