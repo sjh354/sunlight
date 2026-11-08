@@ -8,6 +8,7 @@ import {postgresPaperRoutes} from './paper-routes.js';
 import {postgresSummaryRoute} from './summary-route.js';
 import {postgresAiRoutes} from './ai-routes.js';
 import {catalogRoutes} from './catalog-routes.js';
+import {libraryGraphRoutes} from './library-graph.js';
 
 export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:5})}={}) {
   const app=express();
@@ -26,6 +27,7 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   });
   postgresPaperRoutes(app,pool,dataRoot);
   catalogRoutes(app,pool);
+  libraryGraphRoutes(app,pool,dataRoot);
   postgresLibraryRoutes(app,pool);
   postgresSummaryRoute(app,pool,dataRoot);
   postgresAiRoutes(app,pool);
