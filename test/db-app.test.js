@@ -42,6 +42,18 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   const graph2=await(await call(alice,'/api/library/graph?depth=2&minimum=500')).json();
   assert.equal(graph2.nodes.find(n=>n.id.endsWith('W4')).depth,2);
   assert.equal(graph2.nodes.some(n=>n.id.endsWith('W5')),false);
+  await pool.query("INSERT INTO catalog_graph_works(openalex_id,title,citation_count) VALUES('https://openalex.org/W6','Prior research',800),('https://openalex.org/W7','Earlier research',700),('https://openalex.org/W8','Low citation prior',400)");
+  await pool.query("INSERT INTO catalog_graph_references(citing_id,cited_id) VALUES('https://openalex.org/W1','https://openalex.org/W6'),('https://openalex.org/W6','https://openalex.org/W7'),('https://openalex.org/W1','https://openalex.org/W8'),('https://openalex.org/W7','https://openalex.org/W6')");
+  const prior1=await(await call(alice,'/api/library/graph?depth=0&priorDepth=1&minimum=500')).json();
+  assert.deepEqual(new Set(prior1.nodes.map(n=>n.id)),new Set(['https://openalex.org/W1','https://openalex.org/W6']));
+  assert.deepEqual(prior1.edges,[{source:'https://openalex.org/W6',target:'https://openalex.org/W1'}]);
+  const prior2=await(await call(alice,'/api/library/graph?depth=0&priorDepth=2&minimum=500')).json();
+  assert.equal(prior2.nodes.find(n=>n.id.endsWith('W7')).depth,2);
+  assert.equal(prior2.nodes.some(n=>n.id.endsWith('W8')),false);
+  const both=await(await call(alice,'/api/library/graph?depth=1&priorDepth=2&minimum=500')).json();
+  assert.deepEqual(new Set(both.nodes.map(n=>n.id)),new Set(['https://openalex.org/W1','https://openalex.org/W3','https://openalex.org/W6','https://openalex.org/W7']));
+  assert.equal((await call(alice,'/api/library/graph?priorDepth=6')).status,400);
+  assert.equal((await call(alice,'/api/library/graph?priorDepth=-1')).status,400);
   const bobGraph=await(await call(bob,'/api/library/graph?depth=1&minimum=500')).json();
   assert.equal(bobGraph.nodes.find(n=>n.id.endsWith('W1')).paper.id,b.id);
   await pool.query("INSERT INTO catalog_entries(openalex_id,arxiv_id,title,citation_count) VALUES('https://openalex.org/W9','1901.00001','Other identity',600)");
