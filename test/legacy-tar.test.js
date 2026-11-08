@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import tar from 'tar-stream';
-import {latexSource,legacyTarLatex} from '../server/metadata.js';
+import {latexSource,legacyTarLatex,retryAfterMs} from '../server/metadata.js';
 
 async function archive(entries){
   const pack=tar.pack(),chunks=[];
@@ -11,6 +11,15 @@ async function archive(entries){
   await new Promise((resolve,reject)=>{pack.on('end',resolve);pack.on('error',reject)});
   return Buffer.concat(chunks);
 }
+test('Retry-After accepts seconds and HTTP dates',()=>{
+  assert.equal(retryAfterMs('12',0),12000);
+  assert.equal(retryAfterMs('Wed, 21 Oct 2015 07:28:00 GMT',Date.parse('Wed, 21 Oct 2015 07:27:50 GMT')),10000);
+  assert.equal(retryAfterMs('invalid',0),null);
+});
+test('arXiv errors preserve a Retry-After response header',async()=>{
+  const previous=globalThis.fetch;globalThis.fetch=async()=>new Response('',{status:429,headers:{'Retry-After':'12'}});
+  try{await assert.rejects(latexSource('test',{bulk:true}),{code:'HTTP_429',retryAfterMs:12000})}finally{globalThis.fetch=previous}
+});
 test('legacy archive picks a single titled root without executing source',async()=>{
   const data=await archive({'paper.tex':'\\begin{document}\\title{Paper}Main text\\end{document}','table.tex':'\\begin{document}Table\\end{document}'});
   assert.match(legacyTarLatex(data),/Main text/);

@@ -36,6 +36,8 @@ DOI는 PDF 텍스트에서 후보를 찾아 논문 제목과 Crossref 메타데�
 
 관리자는 서버에서 DB에 접근 가능한 계정으로 `DATABASE_URL=... node server/db/load-catalog.js 검증된-목록.jsonl`을 실행해 검증된 외부 목록을 적재할 수 있습니다. ID 또는 주소를 줄 단위로 나열한 파일은 `node scripts/collect-arxiv.mjs ids.txt output.jsonl`로 변환합니다. OpenAlex JSONL은 `scripts/prepare-openalex.mjs`로 정규화하고 `scripts/resolve-arxiv-identities.py`와 `scripts/resolve-arxiv-doi.py`로 arXiv 원본 제목과 DOI를 대조합니다. 확인되지 않거나 식별자가 중복된 항목은 검토 대기로 보관합니다. 수집된 LaTeX 텍스트는 `DATABASE_URL=... node server/db/load-catalog-sources.js`로 별도 수집하며 재실행 시 처리되지 않은 항목부터 계속합니다. `--retry-unavailable`을 추가하면 이전에 추출하지 못한 항목도 재검사합니다. 수집 시 arXiv 정책과 호출량을 준수하세요. 명령에 DB 암호를 직접 적지 말고 서버의 보호된 환경 설정을 사용합니다.
 
+API 키 없이 피인용 500회 이상의 arXiv 논문과 그중 5편 이상이 공통으로 인용한 대상의 메타데이터를 모으려면 DB 마이그레이션 후 `DATA_ROOT`와 `DATABASE_URL`이 설정된 환경에서 `node scripts/run-catalog-keyless.mjs`를 실행합니다. `--pilot=20`은 별도 작업 디렉터리에서 최대 20개 기준 논문만 시험합니다. 결과와 재개 지점은 `DATA_ROOT/catalog-keyless-full`에 보관하며 같은 DB에 대한 중복 실행은 차단합니다. 원문 요청은 한 번에 한 건씩, 요청 사이 최소 3초입니다. 429 또는 5xx에 Retry-After가 있으면 최대 1시간까지 기다린 뒤 한 번 재시도하며, 더 긴 대기나 재시도 후에도 제한이 지속되면 중단합니다. 429에 재시도 시간이 없어도 중단합니다. 연도별 결과가 바뀌거나 1만 건을 넘으면 불완전한 결과를 승인하지 않고 중단하므로 기존 작업 디렉터리를 보존한 채 새 수집을 시작해야 합니다. OpenAlex 데이터는 조회 도중 변할 수 있어 결과는 원자적 스냅샷이 아닙니다. 자동 배포로 앱 컨테이너가 교체되면 수집이 중단될 수 있으며 재실행 시 저장된 페이지와 검증 묶음을 재사용합니다.
+
 ## Docker 배포
 
 `docker build -t sunlight .`로 이미지를 빌드합니다. `/data`에 영속 디렉터리를 마운트하고 환경 파일에 `OPENAI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_ORIGIN`, `PUBLIC_HOST`를 설정합니다. Google OAuth의 승인된 리디렉션 URI에 `https://sunlight.sjh354.xyz/api/auth/callback`을 등록해야 합니다. 서비스는 프록시 뒤에서 HTTPS로 공개하며 컨테이너 포트는 3001입니다.
