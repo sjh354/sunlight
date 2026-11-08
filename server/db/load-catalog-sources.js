@@ -32,7 +32,7 @@ export async function collectSources(pool,{fetchSource=latexSource,pause=delay,r
     if(errors>=5)throw Error('Too many consecutive fetch failures');
     if(rateLimited){console.error('arXiv rate limit reached; stopping collection');break}
     if((i+4)%100===0)console.log(`Attempted ${attempted}/${rows.length}, processed ${done}, failed ${failed}`);
-    await pause(1000);
+    await pause(3000);
   }
   console.log(`Attempted ${attempted}/${rows.length}, processed ${done}, failed ${failed}`);
   return {done,failed};
