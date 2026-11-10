@@ -31,6 +31,7 @@ export async function mergeWork(client,from,into) {
   await client.query('UPDATE work_sources SET work_id=$2 WHERE work_id=$1 AND NOT EXISTS (SELECT 1 FROM work_sources WHERE work_id=$2)',[from,into]);
   await client.query('DELETE FROM work_sources WHERE work_id=$1',[from]);
   await client.query('DELETE FROM enrichment_jobs WHERE work_id=$1',[from]);
+  await client.query('DELETE FROM identity_jobs WHERE work_id=$1',[from]);
   await client.query(`UPDATE works w SET title=CASE WHEN w.title='' THEN f.title ELSE w.title END,
     citation_count=COALESCE(w.citation_count,f.citation_count),observed_at=COALESCE(w.observed_at,f.observed_at) FROM works f WHERE w.id=$2 AND f.id=$1`,[from,into]);
   await client.query('DELETE FROM works WHERE id=$1',[from]);
@@ -100,6 +101,30 @@ export async function saveOpenAlexWork(client,work,{workId=null}={}) {
       WHERE NOT EXISTS (SELECT 1 FROM work_identifiers wi WHERE wi.kind='openalex' AND wi.value=r) ON CONFLICT DO NOTHING`,[target,references]);
   }
   return target;
+}
+
+// Attaches identifiers verified after upload. An existing owner of the arXiv ID, or else
+// of the DOI, absorbs the work; owners are never merged with each other. The caller holds lockCatalog.
+export async function attachIdentifiers(client,workId,{doi,arxivId,title=''}) {
+  const ids=normalizedIdentifiers({doi,arxivId}).sort(([a],[b])=>a==='arxiv'?-1:b==='arxiv'?1:0);
+  let target=workId;
+  for(const [kind,value] of ids) {
+    const owner=(await client.query('SELECT work_id FROM work_identifiers WHERE kind=$1 AND value=$2',[kind,value])).rows[0]?.work_id;
+    if(owner){target=owner;break;}
+  }
+  if(target!==workId)await mergeWork(client,workId,target);
+  for(const [kind,value] of ids)await client.query('INSERT INTO work_identifiers(kind,value,work_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[kind,value,target]);
+  if(title)await client.query("UPDATE works SET title=$2 WHERE id=$1 AND title=''",[target,title]);
+  await client.query('DELETE FROM identity_jobs WHERE work_id=$1',[workId]);
+  await enqueueEnrichment(client,target);
+  return target;
+}
+
+// Queues an identity check for a work that has no DOI, arXiv or OpenAlex ID.
+export async function enqueueIdentity(client,workId,title='') {
+  await client.query(`INSERT INTO identity_jobs(work_id,title) SELECT $1::uuid,$2 WHERE NOT EXISTS (SELECT 1 FROM work_identifiers WHERE work_id=$1::uuid)
+    ON CONFLICT (work_id) DO UPDATE SET title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE identity_jobs.title END,status='pending',attempts=0,next_run_at=now(),last_error=NULL
+    WHERE identity_jobs.status<>'running'`,[workId,title]);
 }
 
 // Queues an OpenAlex lookup for a work that has no OpenAlex ID yet.

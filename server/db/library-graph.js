@@ -15,13 +15,13 @@ export function libraryGraphRoutes(app,pool){
      COALESCE(array_agg(DISTINCT t.tag) FILTER (WHERE t.tag IS NOT NULL),'{}') tags
      FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN paper_tags t ON t.library_item_id=i.id
      WHERE i.user_id=$1 AND i.deleted_at IS NULL GROUP BY i.id,v.work_id ORDER BY i.id`,[req.userId])).rows;
-   const works=(await client.query(`SELECT w.id,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id,j.status
-     FROM works w LEFT JOIN enrichment_jobs j ON j.work_id=w.id WHERE w.id=ANY($1::uuid[])`,[[...new Set(papers.map(p=>p.work_id))]])).rows;
+   const works=(await client.query(`SELECT w.id,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id,j.status,ij.status AS identity_status
+     FROM works w LEFT JOIN enrichment_jobs j ON j.work_id=w.id LEFT JOIN identity_jobs ij ON ij.work_id=w.id WHERE w.id=ANY($1::uuid[])`,[[...new Set(papers.map(p=>p.work_id))]])).rows;
    const byId=new Map(works.map(work=>[work.id,work])),own=new Map(),unmatched=[];
    for(const paper of papers){
     const work=byId.get(paper.work_id);
     // Upload papers wait for the OpenAlex lookup; the status says why one is missing.
-    if(!work?.openalex_id){unmatched.push({id:paper.id,title:paper.title,status:['not_found','no_identifier','failed'].includes(work?.status)?work.status:'pending'});continue;}
+    if(!work?.openalex_id){unmatched.push({id:paper.id,title:paper.title,status:['pending','running'].includes(work?.identity_status)?'identifying':['not_found','no_identifier','failed'].includes(work?.status)?work.status:'pending'});continue;}
     if(!own.has(work.id))own.set(work.id,paper);
    }
    const roots=[...own.keys()].sort(),nodes=new Map(),edges=new Map();
