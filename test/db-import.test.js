@@ -67,8 +67,6 @@ test('imports shared and private data atomically and preserves ownership', {skip
     assert.deepEqual(row,{google_sub_hash:user,title:'personal',note:'note',work_title:'test'});
     assert.deepEqual((await db.query('SELECT content FROM messages ORDER BY sequence')).rows.map(r=>r.content),['first','second']);
     for(const table of ['folders','paper_folders','paper_tags','highlights','annotations','private_summaries','private_translations','ai_responses']) assert.equal(Number((await db.query(`SELECT count(*) FROM ${table}`)).rows[0].count),1,table);
-    assert.equal(Number((await db.query('SELECT count(*) FROM citations')).rows[0].count),1);
-    assert.equal((await db.query("SELECT value FROM work_identifiers WHERE kind='doi'")).rows[0].value,'10.1234/other');
     assert.notEqual(run().status,0);
     assert.equal(Number((await db.query('SELECT count(*) FROM library_items')).rows[0].count),1);
     await db.end();

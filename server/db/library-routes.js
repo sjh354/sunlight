@@ -70,16 +70,6 @@ export function postgresLibraryRoutes(app,pool) {
         await c.query('COMMIT');res.status(201).json(output);
       }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}
     });
-    app.post(`/api/papers/:id/${type}`,async(req,res)=>{
-      if(!await owned(pool,req,req.params.id))return res.sendStatus(404);
-      const {page,text,rects,body,color}=req.body;
-      if(!Number.isInteger(page)||page<1||!text||!Array.isArray(rects)||(annotation&&!String(body||'').trim()))return res.status(400).json({error:'선택 영역을 확인해 주세요.'});
-      const id=randomUUID();
-      const result=annotation
-        ? await pool.query('INSERT INTO annotations(id,library_item_id,page,selected_text,body,rects) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,library_item_id AS paper_id,page,selected_text AS text,body,rects::text AS rects,created_at',[id,req.params.id,page,String(text).slice(0,10000),String(body).slice(0,10000),JSON.stringify(rects)])
-        : await pool.query('INSERT INTO highlights(id,library_item_id,page,selected_text,rects,color) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,library_item_id AS paper_id,page,selected_text AS text,rects::text AS rects,color,created_at',[id,req.params.id,page,String(text).slice(0,10000),JSON.stringify(rects),String(color||'yellow').slice(0,30)]);
-      res.status(201).json(result.rows[0]);
-    });
     app.delete(`/api/${type}/:id`,async(req,res)=>{
       if(!validId(req.params.id))return res.sendStatus(404);
       const result=await pool.query(`DELETE FROM ${type} t USING library_items i WHERE t.id=$1 AND t.library_item_id=i.id AND i.user_id=$2`,[req.params.id,req.userId]);

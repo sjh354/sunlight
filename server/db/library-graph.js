@@ -37,7 +37,8 @@ export function libraryGraphRoutes(app,pool,dataRoot){
    const hasDois=papers.some(p=>p.dois.length);
    if(hasDois&&!seedIndex)seedIndex=seedDois(dataRoot).catch(error=>{seedIndex=null;throw error});
    const seeds=hasDois?await seedIndex:new Map();
-   const verified=(await client.query('SELECT openalex_id,arxiv_id FROM catalog_entries')).rows;
+   const wantedArxiv=[...new Set(papers.flatMap(p=>[p.arxiv_id,...p.arxiv_ids].map(arxivKey)).filter(Boolean))];
+   const verified=(await client.query('SELECT openalex_id,arxiv_id FROM catalog_entries WHERE lower(arxiv_id)=ANY($1::text[])',[wantedArxiv])).rows;
    const arxiv=new Map();for(const row of verified)add(arxiv,arxivKey(row.arxiv_id),row.openalex_id);
    const wantedDois=[...new Set(papers.flatMap(p=>p.dois.map(doiKey)).filter(Boolean))];
    const related=hasDois?(await client.query(`SELECT openalex_id,payload->>'doi' AS doi FROM catalog_related_works

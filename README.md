@@ -18,7 +18,7 @@ npm run server
 npm run dev
 ```
 
-Google Cloud에서 OAuth 동의 화면을 설정하고 웹 애플리케이션 클라이언트를 생성한 뒤 승인된 리디렉션 URI에 `http://127.0.0.1:5173/api/auth/callback`을 등록합니다. 발급받은 값을 `.env`의 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`에 입력합니다. 테스트 상태의 OAuth 앱은 Google Cloud에서 테스트 사용자를 등록해야 합니다. 브라우저에서 http://127.0.0.1:5173 을 열고 Google로 로그인합니다. 서버를 재시작하면 다시 로그인해야 합니다.
+Google Cloud에서 OAuth 동의 화면을 설정하고 웹 애플리케이션 클라이언트를 생성한 뒤 승인된 리디렉션 URI에 `http://127.0.0.1:5173/api/auth/callback`을 등록합니다. 발급받은 값을 `.env`의 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`에 입력합니다. 테스트 상태의 OAuth 앱은 Google Cloud에서 테스트 사용자를 등록해야 합니다. `.env`의 `ALLOWED_EMAILS`에 이메일을 쉼표로 나열하면 Google이 확인한 해당 이메일만 로그인할 수 있습니다. 비워두면 OAuth 앱 설정이 허용하는 모든 Google 계정이 로그인하므로 공개 서비스에서는 설정하세요. 브라우저에서 http://127.0.0.1:5173 을 열고 Google로 로그인합니다. 서버를 재시작하면 다시 로그인해야 합니다.
 
 공용 논문·판본·식별자와 공용 분석 결과, 계정별 서재·기록은 PostgreSQL에 보관합니다. PDF 원본은 데이터 디렉터리의 `shared/`에 저장하므로 운영 환경에서는 디렉터리를 영속 볼륨으로 연결해야 합니다. 기존 SQLite 데이터는 서비스를 중단하고 백업한 뒤 `DATABASE_URL=... node server/db/import-sqlite.js DATA_ROOT`로 빈 DB에 이전합니다. 오류가 발생하면 DB 변경은 롤백되며 원본 파일은 변경하지 않습니다. 공용 판본 연결이 없거나 PDF가 없거나 무결성이 맞지 않는 기존 항목은 자동으로 건너뛰지 않고 이전을 중단합니다.
 
@@ -40,6 +40,6 @@ API 키 없이 피인용 500회 이상의 arXiv 논문과 그중 5편 이상이 
 
 ## Docker 배포
 
-`docker build -t sunlight .`로 이미지를 빌드합니다. `/data`에 영속 디렉터리를 마운트하고 환경 파일에 `OPENAI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_ORIGIN`, `PUBLIC_HOST`를 설정합니다. Google OAuth의 승인된 리디렉션 URI에 `https://sunlight.sjh354.xyz/api/auth/callback`을 등록해야 합니다. 서비스는 프록시 뒤에서 HTTPS로 공개하며 컨테이너 포트는 3001입니다.
+`docker build -t sunlight .`로 이미지를 빌드합니다. `/data`에 영속 디렉터리를 마운트하고 환경 파일에 `OPENAI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_ORIGIN`, `PUBLIC_HOST`, `ALLOWED_EMAILS`를 설정합니다. Google OAuth의 승인된 리디렉션 URI에 `https://sunlight.sjh354.xyz/api/auth/callback`을 등록해야 합니다. 서비스는 프록시 뒤에서 HTTPS로 공개하며 컨테이너 포트는 3001입니다.
 
 저장된 전체 수집 파일로 arXiv 대조나 원문 요청 없이 OpenAlex 인용 관계와 공통 인용 대상 메타데이터를 적재하려면 DB 마이그레이션 후 `node scripts/load-openalex-graph.mjs`를 실행합니다. 기존 검증된 arXiv 연결로 개인 서재의 관계를 조회하고, 가져오기 메뉴의 인용 관계 검색에서 OpenAlex 그래프를 별도로 조회할 수 있습니다. 전체 기존 수집에서 원문만 생략하려면 `node scripts/run-catalog-keyless.mjs --skip-sources`를 사용합니다.

@@ -29,9 +29,9 @@ test('PostgreSQL private routes isolate folders and annotations across accounts'
     assert.equal((await call(a,`/api/papers/${paper}/organization`,'PUT',{folders:[fb.id]})).status,400);
     assert.equal((await call(a,`/api/papers/${paper}/organization`,'PUT',{folders:[fa.id],tags:['first']})).status,200);
     assert.equal((await call(b,`/api/papers/${paper}/organization`)).status,404);
-    assert.equal((await call(a,`/api/papers/${paper}/annotations`,'POST',{page:1,text:'text',rects:[],body:'private'})).status,201);
+    assert.equal((await call(a,`/api/papers/${paper}/annotations/batch`,'POST',{groups:[{page:1,text:'text',rects:[{x:0.1,y:0.1,w:0.2,h:0.05}]}],body:'private'})).status,201);
     const annotations=await(await call(a,`/api/papers/${paper}/annotations`)).json();
-    assert.equal(annotations[0].body,'private');assert.equal(annotations[0].rects,'[]');
+    assert.equal(annotations[0].body,'private');assert.deepEqual(JSON.parse(annotations[0].rects),[{x:0.1,y:0.1,w:0.2,h:0.05}]);
     assert.equal((await call(b,`/api/annotations/${annotations[0].id}`,'DELETE')).status,404);
     assert.equal((await(await call(a,`/api/papers/${paper}/annotations`)).json()).length,1);
   } finally {
