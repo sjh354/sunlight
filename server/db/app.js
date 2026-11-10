@@ -20,16 +20,17 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   app.use(express.static(resolve('dist')));
   app.get('/{*path}',(req,res,next)=>{if(req.path.startsWith('/api/'))return next();res.sendFile(resolve('dist/index.html'));});
   app.use(express.json({limit:'2mb'}));
+  const userIds=new Map(); // Account IDs never change, so look each one up once per process.
   app.use('/api',async(req,res,next)=>{
     const hash=createHash('sha256').update(req.user.sub).digest('hex');
-    const result=await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2) ON CONFLICT (google_sub_hash) DO UPDATE SET google_sub_hash=EXCLUDED.google_sub_hash RETURNING id',[randomUUID(),hash]);
-    req.userId=result.rows[0].id;next();
+    if(!userIds.has(hash)){const result=await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2) ON CONFLICT (google_sub_hash) DO UPDATE SET google_sub_hash=EXCLUDED.google_sub_hash RETURNING id',[randomUUID(),hash]);userIds.set(hash,result.rows[0].id);}
+    req.userId=userIds.get(hash);next();
   });
   postgresPaperRoutes(app,pool,dataRoot);
   catalogRoutes(app,pool);
   libraryGraphRoutes(app,pool,dataRoot);
   postgresLibraryRoutes(app,pool);
-  postgresSummaryRoute(app,pool,dataRoot);
+  postgresSummaryRoute(app,pool);
   postgresAiRoutes(app,pool);
   app.use((err,req,res,next)=>{console.error('request failed:',err.code||err.name);res.status(400).json({error:err.code==='LIMIT_FILE_SIZE'?'파일 크기는 30MB 이하여야 합니다.':'요청을 처리하지 못했습니다.'});});
   return {app,pool};

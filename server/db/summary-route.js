@@ -1,14 +1,17 @@
 import {createHash} from 'node:crypto';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-import {resolve} from 'node:path';
 import {callLlm,presetFingerprint} from '../llm/client.js';
 import {flattenLatex,prepareLatex} from '../latex.js';
-import {demoSummary} from '../summaries.js';
 import {getPaper} from './paper-routes.js';
 
-const extractText=promisify(execFile);
-export function postgresSummaryRoute(app,pool,root) {
+function demoSummary(text) {
+  const raw=String(text||'');
+  const abstract=raw.match(/\babstract\b([\s\S]*?)(?=\n\s*(?:\d+\s+)?introduction\b|$)/i)?.[1]||raw;
+  const clean=abstract.replace(/\s+/g,' ').trim();
+  if(!clean)return {short_summary:'데모 모드: 문서에서 추출한 텍스트가 없습니다.',summary:'데모 모드: 문서에서 추출한 텍스트가 없습니다.'};
+  const sentences=(clean.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g)||[clean]).map(s=>s.trim()).filter(Boolean);
+  return {short_summary:'데모 모드 · 원문 발췌\n'+sentences.slice(0,3).map((s,i)=>`${i+1}. ${s}`).join('\n'),summary:'데모 모드 · 원문 발췌\n\n'+clean.slice(0,1200)};
+}
+export function postgresSummaryRoute(app,pool) {
   const pending=new Map(), enabled=process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY);
   app.post('/api/papers/:id/summary',async(req,res)=>{
     const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
@@ -22,8 +25,7 @@ export function postgresSummaryRoute(app,pool,root) {
         if(existing.rowCount)return {...existing.rows[0],demo:!enabled,cached:true};
         const equivalent=await pool.query('SELECT s.short_summary,s.summary,s.keywords FROM shared_summaries s JOIN versions v ON v.id=s.version_id WHERE v.work_id=$1 AND v.extracted_text=$2 AND v.source_text=$3 AND s.mode=$4 LIMIT 1',[p.work_id,p.text,p.source_text,mode]);
         if(equivalent.rowCount)return {...equivalent.rows[0],demo:!enabled,cached:true};
-        let reading=p.text;
-        try {reading=(await extractText('pdftotext',[resolve(root,'shared',p.filename),'-'],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:30000})).stdout.slice(0,1000000);}catch{}
+        const reading=p.text;
         let result;
         if(!enabled)result=demoSummary(reading);
         else {
