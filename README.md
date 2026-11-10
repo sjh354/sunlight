@@ -28,7 +28,7 @@ AI 기능을 사용하면 선택된 본문과 논문 텍스트 일부가 OpenAI 
 
 ## 검증
 
-`npm run build`, `npm test`. PostgreSQL 통합 검증은 데이터베이스 생성 권한이 있는 테스트 전용 인스턴스에서 `SUNLIGHT_TEST_POSTGRES=postgresql://... npm test`로 실행합니다. PDF는 최대 30MB입니다. arXiv 가져오기는 PDF를 저장하고, 공개 LaTeX 원본이 제공되면 AI의 문서 맥락에 활용합니다.
+`npm run build`, `npm test`. PostgreSQL 통합 검증은 데이터베이스 생성 권한이 있는 테스트 전용 인스턴스에서 `SUNLIGHT_TEST_POSTGRES=postgresql://... npm test`로 실행합니다. PDF는 최대 100MB입니다(Cloudflare 요청 본문 한도). arXiv 가져오기는 PDF를 저장하고, 공개 LaTeX 원본이 제공되면 AI의 문서 맥락에 활용합니다.
 
 DOI는 PDF 텍스트에서 후보를 찾아 논문 제목과 Crossref 메타데이터를 대조합니다. 후보가 없을 때 PDF의 제목·저자가 본문과 일치하면 Crossref에서 검색합니다. arXiv 가져오기와 확인된 arXiv ID도 논문 식별에 사용합니다. 외부 메타데이터가 없거나 대조에 실패한 파일은 임의로 다른 논문과 합치지 않습니다. PDF 바이트 해시는 동일 파일을 한 번만 저장하는 데 사용하고, 파일이 다른 판본은 별도로 보관합니다.
 

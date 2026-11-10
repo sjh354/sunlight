@@ -1,13 +1,19 @@
 import multer from 'multer';
 import {randomUUID} from 'node:crypto';
-import {mkdirSync,writeFileSync,unlinkSync} from 'node:fs';
+import {closeSync,createWriteStream,mkdirSync,openSync,readSync,rmSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {addVersion,enqueueEnrichment,enqueueIdentity,lockCatalog} from './catalog.js';
+import {Readable,Transform} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
+import {addVersion,enqueueEnrichment,enqueueIdentity,fileHash,lockCatalog} from './catalog.js';
 import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv,pdfTitle,arxivCandidate} from '../metadata.js';
 
 const run=promisify(execFile);
+// Uploads pass through Cloudflare, which rejects request bodies over 100MB.
+export const MAX_PDF_BYTES=100*1024*1024;
+const tooLarge='파일 크기는 100MB 이하여야 합니다.';
+const isPdf=path=>{const fd=openSync(path,'r');try{const head=Buffer.alloc(5);readSync(fd,head,0,5,0);return head.equals(Buffer.from('%PDF-'))}finally{closeSync(fd)}};
 // LaTeX source is only needed by server-side AI routes.
 const withoutSource=({source_text,...paper})=>paper;
 const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -34,13 +40,14 @@ async function addToLibrary(c,userId,v,{arxivId,metaTitle,title}) {
 }
 export function postgresPaperRoutes(app,pool,root) {
   const sharedRoot=resolve(root,'shared');
-  const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:30*1024*1024}});
-  async function addPdf(userId,buffer,title,arxivId=null,knownMetadata=null,sourceText='') {
-    if(!buffer.subarray(0,5).equals(Buffer.from('%PDF-'))) throw new Error('유효한 PDF 파일을 선택해 주세요.');
-    mkdirSync(sharedRoot,{recursive:true,mode:0o700});
-    const temp=resolve(sharedRoot,`.import-${randomUUID()}.pdf`);
-    writeFileSync(temp,buffer,{mode:0o600,flag:'wx'});
+  const tempPath=prefix=>{mkdirSync(sharedRoot,{recursive:true,mode:0o700});return resolve(sharedRoot,`.${prefix}-${randomUUID()}.pdf`)};
+  // Files are written to disk as they arrive instead of being held in memory.
+  const upload=multer({storage:multer.diskStorage({destination:(_req,_file,cb)=>{mkdirSync(sharedRoot,{recursive:true,mode:0o700});cb(null,sharedRoot)},filename:(_req,_file,cb)=>cb(null,`.upload-${randomUUID()}.pdf`)}),limits:{fileSize:MAX_PDF_BYTES}});
+  // Takes ownership of the temporary file at `temp` and removes it when done.
+  async function addPdf(userId,temp,title,arxivId=null,knownMetadata=null,sourceText='') {
     try {
+      if(!isPdf(temp)) throw new Error('유효한 PDF 파일을 선택해 주세요.');
+      const hash=await fileHash(temp);
       const content=await run('pdftotext',[temp,'-'],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:30000}).then(r=>r.stdout.slice(0,1000000),()=>'');
       const info=await run('pdfinfo',[temp],{encoding:'utf8',maxBuffer:1024*1024,timeout:10000}).catch(error=>error);
       const identity=arxivId?{arxivId,...knownMetadata}:await identifyArxiv(content);
@@ -49,7 +56,7 @@ export function postgresPaperRoutes(app,pool,root) {
       try {
         await c.query('BEGIN');
         const verifiedTitle=meta?.title||identity.title||'';
-        const v=await addVersion(c,sharedRoot,buffer,{title:verifiedTitle,text:content,sourceText,arxivId:identity.arxivId,doi:meta?.doi,origin:arxivId?'arxiv':'upload'});
+        const v=await addVersion(c,sharedRoot,{path:temp,hash},{title:verifiedTitle,text:content,sourceText,arxivId:identity.arxivId,doi:meta?.doi,origin:arxivId?'arxiv':'upload'});
         // 공용 레지스트리 제목은 외부에서 확인한 값만 쓰고, PDF 자체 제목은 개인 서재 표시에만 쓴다.
         const documentTitle=pdfTitle(info.stdout,content);
         const id=await addToLibrary(c,userId,v,{arxivId:identity.arxivId,metaTitle:verifiedTitle||documentTitle,title});
@@ -57,7 +64,7 @@ export function postgresPaperRoutes(app,pool,root) {
         if(arxivCandidate(content)||documentTitle)await enqueueIdentity(c,v.work_id,documentTitle);
         await c.query('COMMIT');return withoutSource(await getPaper(pool,userId,id));
       }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}
-    } finally {unlinkSync(temp);}
+    } finally {rmSync(temp,{force:true});}
   }
   app.get('/api/config',(_,res)=>res.json({ai:process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY),model:process.env.OPENAI_MODEL||'gpt-6-luna'}));
   app.get('/api/papers',async(req,res)=>{
@@ -67,7 +74,7 @@ export function postgresPaperRoutes(app,pool,root) {
       FROM library_items i WHERE i.user_id=$1 AND (i.deleted_at IS NOT NULL)=$2 ORDER BY COALESCE(i.last_opened_at,i.created_at) DESC`,[req.userId,req.query.trash==='1'])).rows);
   });
   app.post('/api/papers',upload.single('file'),async(req,res)=>{
-    try {if(!req.file)throw new Error('PDF 파일이 필요합니다.');res.status(201).json(await addPdf(req.userId,req.file.buffer,req.file.originalname.replace(/\.pdf$/i,'')));}
+    try {if(!req.file)throw new Error('PDF 파일이 필요합니다.');res.status(201).json(await addPdf(req.userId,req.file.path,req.file.originalname.replace(/\.pdf$/i,'')));}
     catch(error){res.status(400).json({error:error.message});}
   });
   app.post('/api/import/arxiv',async(req,res)=>{
@@ -86,12 +93,15 @@ export function postgresPaperRoutes(app,pool,root) {
           if(itemId)return res.status(201).json(withoutSource(await getPaper(pool,req.userId,itemId)));
         } catch(error) {await c.query('ROLLBACK');throw error;} finally {c.release();}
       }
-      const response=await fetch(`https://arxiv.org/pdf/${id}`,{signal:AbortSignal.timeout(30000),redirect:'error'});
+      const response=await fetch(`https://arxiv.org/pdf/${id}`,{signal:AbortSignal.timeout(120000),redirect:'error'});
       if(!response.ok)throw new Error('arXiv에서 논문을 가져오지 못했습니다.');
-      if(Number(response.headers.get('content-length'))>30*1024*1024)throw new Error('파일 크기가 30MB를 초과합니다.');
-      const bytes=Buffer.from(await response.arrayBuffer());if(bytes.length>30*1024*1024)throw new Error('파일 크기가 30MB를 초과합니다.');
+      if(Number(response.headers.get('content-length'))>MAX_PDF_BYTES)throw new Error(tooLarge);
+      const temp=tempPath('import');let size=0;
+      const limit=new Transform({transform(chunk,_encoding,done){size+=chunk.length;done(size>MAX_PDF_BYTES?new Error(tooLarge):null,chunk)}});
+      try {await pipeline(Readable.fromWeb(response.body),limit,createWriteStream(temp,{flags:'wx',mode:0o600}));}
+      catch(error){rmSync(temp,{force:true});throw error;}
       const [source,metadata]=await Promise.all([latexSource(id).catch(error=>{console.error('arXiv source fetch failed:',id,error.code||error.name);return ''}),arxivMetadata(id).catch(error=>{console.error('arXiv metadata fetch failed:',id,error.code||error.name);return null})]);
-      res.status(201).json(await addPdf(req.userId,bytes,`arXiv ${id}`,id,metadata,source));
+      res.status(201).json(await addPdf(req.userId,temp,`arXiv ${id}`,id,metadata,source));
     }catch(error){res.status(400).json({error:error.message});}
   });
   app.post('/api/reading-list',async(req,res)=>{

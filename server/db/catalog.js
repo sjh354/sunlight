@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, mkdirSync, renameSync, unlinkSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const openalexId=/^https:\/\/openalex\.org\/W\d+$/;
@@ -37,16 +37,23 @@ export async function mergeWork(client,from,into) {
   await client.query('DELETE FROM works WHERE id=$1',[from]);
 }
 
-// The caller provides a pooled connection and guarantees commit or rollback.
-export async function addVersion(client,root,buffer,{title='',text='',sourceText='',doi,arxivId,origin='upload'}) {
+// Streams the file so large PDFs never sit in memory.
+export async function fileHash(path) {
+  const hash=createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+// Stores the PDF at `file.path` whose SHA-256 is `file.hash`. The caller provides a
+// pooled connection and guarantees commit or rollback.
+export async function addVersion(client,root,{path:source,hash},{title='',text='',sourceText='',doi,arxivId,origin='upload'}) {
   await lockCatalog(client);
-  const hash=createHash('sha256').update(buffer).digest('hex');
   const ids=normalizedIdentifiers({doi,arxivId});
   mkdirSync(root,{recursive:true,mode:0o700});
   const filename=`${hash}.pdf`, path=resolve(root,filename);
-  if (!existsSync(path) || createHash('sha256').update(readFileSync(path)).digest('hex')!==hash) {
+  if (!existsSync(path) || await fileHash(path)!==hash) {
     const temporary=resolve(root,`.${randomUUID()}.tmp`);
-    try { writeFileSync(temporary,buffer,{mode:0o600,flag:'wx'}); renameSync(temporary,path); }
+    try { copyFileSync(source,temporary); renameSync(temporary,path); }
     finally { if(existsSync(temporary)) unlinkSync(temporary); }
   }
   const existing=(await client.query('SELECT * FROM versions WHERE pdf_hash=$1',[hash])).rows[0];

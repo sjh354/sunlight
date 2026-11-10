@@ -32,6 +32,6 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   postgresLibraryRoutes(app,pool);
   postgresSummaryRoute(app,pool);
   postgresAiRoutes(app,pool);
-  app.use((err,req,res,next)=>{console.error('request failed:',err.code||err.name);res.status(400).json({error:err.code==='LIMIT_FILE_SIZE'?'파일 크기는 30MB 이하여야 합니다.':'요청을 처리하지 못했습니다.'});});
+  app.use((err,req,res,next)=>{console.error('request failed:',err.code||err.name);res.status(400).json({error:err.code==='LIMIT_FILE_SIZE'?'파일 크기는 100MB 이하여야 합니다.':'요청을 처리하지 못했습니다.'});});
   return {app,pool};
 }

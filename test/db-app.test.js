@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,readdirSync,rmSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -120,5 +120,22 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   assert.equal((await call(carol,'/api/reading-list','POST',{workId:privateWork})).status,404);
   assert.equal(await runEnrichmentOnce(pool,{fetcher:async()=>{throw Error('no lookup expected')}}),true);
   assert.equal((await(await call(carol,'/api/library/graph')).json()).unmatched[0].status,'no_identifier');
+  // PDFs are streamed to temporary files, which are removed on every outcome.
+  const temporary=()=>readdirSync(join(root,'shared')).filter(f=>f.startsWith('.'));
+  const form=new FormData();form.append('file',new Blob(['not a pdf']),'paper.pdf');
+  assert.equal((await fetch(base+'/api/papers',{method:'POST',headers:{cookie:carol},body:form})).status,400);
+  const realFetch=globalThis.fetch;let arxivPdf;
+  globalThis.fetch=async(address,options)=>{const u=String(address);if(u.startsWith(base))return realFetch(address,options);return u.includes('arxiv.org/pdf/')?arxivPdf():new Response('',{status:404})};
+  try{
+   arxivPdf=async()=>new Response(await samplePdf('A streamed arXiv paper.').arrayBuffer());
+   const streamed=await call(carol,'/api/import/arxiv','POST',{id:'2101.00002'});assert.equal(streamed.status,201);
+   assert.match(await(await call(carol,`/api/papers/${(await streamed.json()).id}/file`)).text(),/A streamed arXiv paper/);
+   arxivPdf=()=>new Response('',{headers:{'content-length':String(101*1024*1024)}});
+   assert.equal((await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00003'})).json()).error,'파일 크기는 100MB 이하여야 합니다.');
+   const chunk=new Uint8Array(1024*1024);let sent=0;
+   arxivPdf=()=>new Response(new ReadableStream({pull(controller){if(sent++>101)controller.close();else controller.enqueue(chunk)}}));
+   assert.equal((await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00004'})).json()).error,'파일 크기는 100MB 이하여야 합니다.');
+  }finally{globalThis.fetch=realFetch}
+  assert.deepEqual(temporary(),[]);
  }finally{if(server)await new Promise(r=>server.close(r));await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});rmSync(root,{recursive:true,force:true});}
 });
