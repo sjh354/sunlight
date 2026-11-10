@@ -41,7 +41,8 @@ export async function lookupDoi(info,text){
  const authorParts=author.toLowerCase().match(/[a-z]{3,}/g)||[];
  if(!first.includes(normalized)||!authorParts.some(part=>first.includes(part)))return null;
  try {
-  const query=new URLSearchParams({'query.bibliographic':`${title} ${author}`,rows:'3'});
+  // 외부 검색에는 제목만 보내고 저자는 결과 대조에만 쓴다.
+  const query=new URLSearchParams({'query.bibliographic':title,rows:'3'});
   const r=await fetch(`https://api.crossref.org/works?${query}`,{signal:AbortSignal.timeout(5000),redirect:'error'});if(!r.ok){console.error('Crossref search failed:',r.status);return null}
   const data=await r.json();
   for(const item of data.message?.items||[]){
@@ -72,13 +73,13 @@ export async function latexSource(id,{bulk=false}={}){
  if(unpacked.subarray(257,262).toString()!=='ustar')return flattenLatex({'main.tex':unpacked.toString('utf8')});
  try{return await new Promise((resolve,reject)=>{const files={};let size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.(?:tex|macro)$/i.test(header.name)&&header.size<=2*1024*1024;const chunks=[];stream.on('data',chunk=>{if(use&&size+chunk.length<=2000000){chunks.push(chunk);size+=chunk.length}});stream.on('end',()=>{if(use&&Buffer.concat(chunks).length===header.size)files[header.name]=Buffer.concat(chunks).toString('utf8');next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(flattenLatex(files)));extract.on('error',reject);extract.end(unpacked)});}catch{return legacyTarLatex(unpacked)}
 }
-const normalizeTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
-const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abstract|introduction|references|bibliography)\b/i)[0];
+export const normalizeTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+export const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abstract|introduction|references|bibliography)\b/i)[0];
 // 429·5xx는 Retry-After(최대 10초, 없으면 3초)만큼 기다려 한 번 재시도하고, 계속되면 오류로 알린다.
-export async function arxivMetadata(id){
+export async function arxivMetadata(id,{fetcher=fetch}={}){
  let response;
  for(let attempt=0;;attempt++){
-  response=await fetch(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`,{signal:AbortSignal.timeout(10000),redirect:'error'});
+  response=await fetcher(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`,{signal:AbortSignal.timeout(10000),redirect:'error'});
   if(response.status!==429&&response.status<500)break;
   const wait=retryAfterMs(response.headers.get('retry-after'))??3000;
   if(attempt||wait>10000)throw Object.assign(Error('arXiv metadata temporarily unavailable'),{code:`HTTP_${response.status}`,retryAfterMs:wait});
@@ -94,10 +95,14 @@ export async function arxivMetadata(id){
  const doi=decode(entry.match(/<arxiv:doi(?:\s[^>]*)?>([\s\S]*?)<\/arxiv:doi>/i)?.[1]).toLowerCase();
  return {title,doi:/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i.test(doi)?doi:null};
 }
+// 첫 페이지에 인쇄된 arXiv ID. 다른 논문의 인용일 수 있어 확인 전에는 후보일 뿐이다.
+export const arxivCandidate=text=>String(text||'').slice(0,4000).match(/arxiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}(?:v\d+)?)/i)?.[1]||'';
+// arXiv 제목이 첫 페이지 머리말에 있을 때만 확인된 식별자를 돌려준다. 일시 오류는 던진다.
+export async function verifyArxiv(id,text,options){
+ const meta=await arxivMetadata(id,options),title=normalizeTitle(meta?.title);
+ return title.length>=20&&normalizeTitle(paperHeader(text)).includes(title)?{arxivId:id,doi:meta.doi,title:meta.title}:null;
+}
 export async function identifyArxiv(text){
- const first=String(text||'').slice(0,4000);
- const match=first.match(/arxiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}(?:v\d+)?)/i);
- if(!match)return {};
- try{const meta=await arxivMetadata(match[1]);const title=normalizeTitle(meta?.title);if(title.length>=20&&normalizeTitle(paperHeader(first)).includes(title))return {arxivId:match[1],doi:meta.doi,title:meta.title}}catch(error){console.error('arXiv identification failed:',match[1],error.code||error.name)}
- return {};
+ const id=arxivCandidate(text);if(!id)return {};
+ try{return await verifyArxiv(id,text)||{}}catch(error){console.error('arXiv identification failed:',id,error.code||error.name);return {}}
 }

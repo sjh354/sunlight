@@ -4,8 +4,8 @@ import {mkdirSync,writeFileSync,unlinkSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {addVersion,enqueueEnrichment,lockCatalog} from './catalog.js';
-import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv,pdfTitle} from '../metadata.js';
+import {addVersion,enqueueEnrichment,enqueueIdentity,lockCatalog} from './catalog.js';
+import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv,pdfTitle,arxivCandidate} from '../metadata.js';
 
 const run=promisify(execFile);
 // LaTeX source is only needed by server-side AI routes.
@@ -51,7 +51,10 @@ export function postgresPaperRoutes(app,pool,root) {
         const verifiedTitle=meta?.title||identity.title||'';
         const v=await addVersion(c,sharedRoot,buffer,{title:verifiedTitle,text:content,sourceText,arxivId:identity.arxivId,doi:meta?.doi,origin:arxivId?'arxiv':'upload'});
         // 공용 레지스트리 제목은 외부에서 확인한 값만 쓰고, PDF 자체 제목은 개인 서재 표시에만 쓴다.
-        const id=await addToLibrary(c,userId,v,{arxivId:identity.arxivId,metaTitle:verifiedTitle||pdfTitle(info.stdout,content),title});
+        const documentTitle=pdfTitle(info.stdout,content);
+        const id=await addToLibrary(c,userId,v,{arxivId:identity.arxivId,metaTitle:verifiedTitle||documentTitle,title});
+        // 확인하지 못한 arXiv ID나 PDF 제목이 있으면 식별 확인 큐가 나중에 다시 확인한다.
+        if(arxivCandidate(content)||documentTitle)await enqueueIdentity(c,v.work_id,documentTitle);
         await c.query('COMMIT');return withoutSource(await getPaper(pool,userId,id));
       }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}
     } finally {unlinkSync(temp);}

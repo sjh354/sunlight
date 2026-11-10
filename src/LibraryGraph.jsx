@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {forceCenter,forceCollide,forceLink,forceManyBody,forceSimulation} from 'd3-force';
 
-const unmatchedStatus={pending:'OpenAlex 연결 대기',not_found:'OpenAlex에서 찾지 못함',no_identifier:'DOI·arXiv 식별자 없음',failed:'연결 실패'};
+const unmatchedStatus={identifying:'식별자 확인 중',pending:'OpenAlex 연결 대기',not_found:'OpenAlex에서 찾지 못함',no_identifier:'DOI·arXiv 식별자 없음',failed:'연결 실패'};
 
 export default function LibraryGraph({api,onSelect,revision}){
  const [depth,setDepth]=useState(2),[priorDepth,setPriorDepth]=useState(1),[minimum,setMinimum]=useState(500),[settings,setSettings]=useState({depth:2,priorDepth:1,minimum:500});

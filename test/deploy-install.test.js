@@ -14,8 +14,9 @@ test('cutover requires a backup after stopping and keeps secrets out of output',
   write(join(srv,'state/releases/sunlight/current.env'),'IMAGE_APP=ghcr.io/sjh354/sunlight@sha256:abc\n');
   write(join(srv,'secrets/sunlight.env'),'EXISTING=preserved\n');
   write(join(bin,'flock'),'#!/bin/sh\nexit 0\n');
-  write(join(bin,'docker'),`#!/bin/sh\ncase "$*" in\n *"service inspect"*) echo 0;;\n *"cat /data/.postgres-maintenance-start"*) echo "\${MOCK_STOP}";;\n *"psql"*) echo '';;\n *"tar -C /data"*) echo archive;;\n *"import-sqlite.js"*) echo imported;;\n *) exit 1;;\nesac\n`);
+  write(join(bin,'docker'),`#!/bin/sh\ncase "$*" in\n *"service inspect"*) echo 0;;\n *"cat /data/.postgres-maintenance-start"*) echo "\${MOCK_STOP}";;\n *"psql"*) echo '';;\n *"tar -C /data"*) echo archive;;\n *"import-sqlite.js"*) echo imported;;\n *"migrate-identity.js"*) echo identity;;\n *) exit 1;;\nesac\n`);
   write(join(bin,'systemctl'),`#!/bin/sh\ncase "$*" in\n *"-p Result"*) echo success;;\n *"-p ExecMainStartTimestamp"*) echo '2026-01-01 00:00:01 UTC';;\n *"is-active"*) echo inactive;;\n *) exit 1;;\nesac\n`);
+  write(join(infra,'scripts/backup.sh'),'#!/bin/sh\nexit 0\n');
   write(join(infra,'scripts/provision-db.sh'),`#!/bin/sh\nprintf 'ownerpass' > "$SRV_ROOT/secrets/db/sunlight_migrator.password"\nprintf 'apppass' > "$SRV_ROOT/secrets/db/sunlight_app.password"\n`);
   const env={...process.env,PATH:`${bin}:${process.env.PATH}`,SRV_ROOT:srv,INFRA_ROOT:infra};
   const run=stop=>spawnSync('bash',[resolve('server/deploy/install.sh'),'a'.repeat(40)],{env:{...env,MOCK_STOP:stop},encoding:'utf8'});
@@ -43,7 +44,10 @@ test('catalogue migration backs up before migration and runs once',{skip:process
   const env={...process.env,PATH:`${bin}:${process.env.PATH}`,SRV_ROOT:srv,INFRA_ROOT:infra,ACTION_LOG:log};
   const run=()=>spawnSync('bash',[resolve('server/deploy/install.sh'),'a'.repeat(40)],{env,encoding:'utf8'});
   const result=run();assert.equal(result.status,0,result.stderr);assert.doesNotMatch(result.stdout+result.stderr,/test-secret/);
-  assert.equal(readFileSync(log,'utf8'),'backup\nmigrate\n');assert.equal(run().status,0);
-  assert.equal(readFileSync(log,'utf8'),'backup\nmigrate\n');
+  // Catalogue and identity migrations share one backup and each runs once.
+  assert.equal(readFileSync(log,'utf8'),'backup\nmigrate\nmigrate\n');assert.equal(run().status,0);
+  assert.equal(readFileSync(log,'utf8'),'backup\nmigrate\nmigrate\n');
+  rmSync(join(srv,'state/releases/sunlight/identity-v1'));assert.equal(run().status,0);
+  assert.equal(readFileSync(log,'utf8'),'backup\nmigrate\nmigrate\nbackup\nmigrate\n');
  } finally {rmSync(root,{recursive:true,force:true});}
 });
