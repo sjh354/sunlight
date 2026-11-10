@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
-import { addVersion } from '../server/db/catalog.js';
+import { addVersion, fileHash } from '../server/db/catalog.js';
 import {applySchema} from '../server/db/schema.js';
 
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
@@ -19,7 +20,7 @@ test('catalog links works and preserves citation edges across merges', {skip:!ur
     await applySchema(pool);
     async function add(buffer,meta) {
       const c=await pool.connect();
-      try {await c.query('BEGIN');const result=await addVersion(c,root,Buffer.from(buffer),meta);await c.query('COMMIT');return result;}
+      try {await c.query('BEGIN');const path=join(root,`input-${randomUUID()}`);writeFileSync(path,buffer);const result=await addVersion(c,root,{path,hash:await fileHash(path)},meta);await c.query('COMMIT');return result;}
       catch(e) {await c.query('ROLLBACK');throw e;} finally {c.release();}
     }
     const a=await add('first',{title:'first',text:'References\n[1] Other doi:10.1234/other',doi:'10.1234/first'});
