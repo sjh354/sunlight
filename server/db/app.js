@@ -28,7 +28,7 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   });
   postgresPaperRoutes(app,pool,dataRoot);
   catalogRoutes(app,pool);
-  libraryGraphRoutes(app,pool,dataRoot);
+  libraryGraphRoutes(app,pool);
   postgresLibraryRoutes(app,pool);
   postgresSummaryRoute(app,pool);
   postgresAiRoutes(app,pool);

@@ -4,18 +4,33 @@ import {mkdirSync,writeFileSync,unlinkSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {addVersion} from './catalog.js';
+import {addVersion,enqueueEnrichment,lockCatalog} from './catalog.js';
 import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv} from '../metadata.js';
 
 const run=promisify(execFile);
 // LaTeX source is only needed by server-side AI routes.
 const withoutSource=({source_text,...paper})=>paper;
 const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-export async function getPaper(pool,userId,id) {
+// Reading-list items have a work but no PDF version yet.
+export async function getLibraryItem(pool,userId,id) {
   if(!isId(id))return null;
-  return (await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.updated_at,i.last_opened_at,i.deleted_at,
-    v.id AS shared_version_id,v.work_id,v.filename,v.extracted_text AS text,v.source_text FROM library_items i
-    JOIN versions v ON v.id=i.version_id WHERE i.id=$1 AND i.user_id=$2`,[id,userId])).rows[0]||null;
+  return (await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.updated_at,i.last_opened_at,i.deleted_at,i.version_id IS NOT NULL AS has_pdf,
+    v.id AS shared_version_id,COALESCE(v.work_id,i.work_id) AS work_id,v.filename,v.extracted_text AS text,v.source_text FROM library_items i
+    LEFT JOIN versions v ON v.id=i.version_id WHERE i.id=$1 AND i.user_id=$2`,[id,userId])).rows[0]||null;
+}
+// Reader and AI routes need the shared PDF version.
+export async function getPaper(pool,userId,id) {
+  const item=await getLibraryItem(pool,userId,id);
+  return item?.has_pdf?item:null;
+}
+// Reuses the user's item for this PDF, then a reading-list item for the same work.
+async function addToLibrary(c,userId,v,{arxivId,metaTitle,title}) {
+  const existing=(await c.query('SELECT id FROM library_items WHERE user_id=$1 AND (version_id=$2 OR work_id=$3) ORDER BY version_id IS NULL,created_at LIMIT 1',[userId,v.id,v.work_id])).rows[0];
+  const id=existing?.id||randomUUID();
+  if(existing)await c.query("UPDATE library_items SET version_id=$6,work_id=NULL,deleted_at=NULL,arxiv_id=COALESCE(arxiv_id,$3),title=CASE WHEN title=$4 AND $5<>'' THEN $5 ELSE title END WHERE id=$1 AND user_id=$2",[id,userId,arxivId||null,`arXiv ${arxivId}`,metaTitle||'',v.id]);
+  else await c.query('INSERT INTO library_items(id,user_id,version_id,title,arxiv_id) VALUES($1,$2,$3,$4,$5)',[id,userId,v.id,(metaTitle||title).slice(0,500),arxivId||null]);
+  await enqueueEnrichment(c,v.work_id);
+  return id;
 }
 export function postgresPaperRoutes(app,pool,root) {
   const sharedRoot=resolve(root,'shared');
@@ -33,18 +48,15 @@ export function postgresPaperRoutes(app,pool,root) {
       const c=await pool.connect();
       try {
         await c.query('BEGIN');
-        const v=await addVersion(c,sharedRoot,buffer,{title:meta?.title||identity.title||'',text:content,sourceText,arxivId:identity.arxivId,doi:meta?.doi});
-        const existing=await c.query('SELECT id FROM library_items WHERE user_id=$1 AND version_id=$2 ORDER BY created_at LIMIT 1',[userId,v.id]);
-        const id=existing.rows[0]?.id||randomUUID();
-        if(existing.rowCount)await c.query("UPDATE library_items SET deleted_at=NULL, arxiv_id=COALESCE(arxiv_id,$3), title=CASE WHEN title=$4 AND $5<>'' THEN $5 ELSE title END WHERE id=$1 AND user_id=$2",[id,userId,identity.arxivId||null,`arXiv ${identity.arxivId}`,meta?.title||identity.title||'']);
-        else await c.query('INSERT INTO library_items(id,user_id,version_id,title,arxiv_id) VALUES($1,$2,$3,$4,$5)',[id,userId,v.id,(meta?.title||identity.title||title).slice(0,500),identity.arxivId||null]);
+        const v=await addVersion(c,sharedRoot,buffer,{title:meta?.title||identity.title||'',text:content,sourceText,arxivId:identity.arxivId,doi:meta?.doi,origin:arxivId?'arxiv':'upload'});
+        const id=await addToLibrary(c,userId,v,{arxivId:identity.arxivId,metaTitle:meta?.title||identity.title||'',title});
         await c.query('COMMIT');return withoutSource(await getPaper(pool,userId,id));
       }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}
     } finally {unlinkSync(temp);}
   }
   app.get('/api/config',(_,res)=>res.json({ai:process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY),model:process.env.OPENAI_MODEL||'gpt-6-luna'}));
   app.get('/api/papers',async(req,res)=>{
-    res.json((await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.last_opened_at,i.deleted_at,
+    res.json((await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.last_opened_at,i.deleted_at,i.version_id IS NOT NULL AS has_pdf,
       ARRAY(SELECT tag FROM paper_tags t WHERE t.library_item_id=i.id ORDER BY tag) AS tags,
       ARRAY(SELECT folder_id::text FROM paper_folders f WHERE f.library_item_id=i.id) AS folders
       FROM library_items i WHERE i.user_id=$1 AND (i.deleted_at IS NOT NULL)=$2 ORDER BY COALESCE(i.last_opened_at,i.created_at) DESC`,[req.userId,req.query.trash==='1'])).rows);
@@ -57,6 +69,18 @@ export function postgresPaperRoutes(app,pool,root) {
     try {
       let id=String(req.body.id||'').trim().replace(/^https?:\/\/arxiv\.org\/(abs|pdf)\//,'').replace(/\.pdf$/,'');
       if(!/^(\d{4}\.\d{4,5}(v\d+)?|[a-z-]+(\.[A-Z]{2})?\/\d{7}(v\d+)?)$/.test(id))throw new Error('올바른 arXiv ID 또는 주소를 입력해 주세요.');
+      // A PDF fetched from arXiv before is shared; uploaded PDFs never are.
+      if(!/v\d+$/.test(id)){
+        const c=await pool.connect();
+        try {
+          await c.query('BEGIN');await lockCatalog(c);
+          const v=(await c.query(`SELECT v.id,v.work_id,w.title FROM versions v JOIN works w ON w.id=v.work_id JOIN work_identifiers wi ON wi.work_id=v.work_id
+            WHERE wi.kind='arxiv' AND wi.value=$1 AND v.origin='arxiv' ORDER BY v.id LIMIT 1`,[id.toLowerCase()])).rows[0];
+          const itemId=v&&await addToLibrary(c,req.userId,v,{arxivId:id,metaTitle:v.title,title:`arXiv ${id}`});
+          await c.query('COMMIT');
+          if(itemId)return res.status(201).json(withoutSource(await getPaper(pool,req.userId,itemId)));
+        } catch(error) {await c.query('ROLLBACK');throw error;} finally {c.release();}
+      }
       const response=await fetch(`https://arxiv.org/pdf/${id}`,{signal:AbortSignal.timeout(30000),redirect:'error'});
       if(!response.ok)throw new Error('arXiv에서 논문을 가져오지 못했습니다.');
       if(Number(response.headers.get('content-length'))>30*1024*1024)throw new Error('파일 크기가 30MB를 초과합니다.');
@@ -65,14 +89,26 @@ export function postgresPaperRoutes(app,pool,root) {
       res.status(201).json(await addPdf(req.userId,bytes,`arXiv ${id}`,id,metadata,source));
     }catch(error){res.status(400).json({error:error.message});}
   });
+  app.post('/api/reading-list',async(req,res)=>{
+    const workId=String(req.body.workId||'');if(!isId(workId))return res.status(400).json({error:'논문을 확인해 주세요.'});
+    // Only registry works with OpenAlex metadata are public.
+    const work=(await pool.query(`SELECT w.title,(SELECT value FROM work_identifiers WHERE work_id=w.id AND kind='arxiv' ORDER BY value LIMIT 1) AS arxiv_id
+      FROM works w WHERE w.id=$1 AND w.citation_count IS NOT NULL`,[workId])).rows[0];
+    if(!work)return res.sendStatus(404);
+    const existing=(await pool.query('SELECT i.id FROM library_items i LEFT JOIN versions v ON v.id=i.version_id WHERE i.user_id=$1 AND COALESCE(v.work_id,i.work_id)=$2 ORDER BY i.created_at LIMIT 1',[req.userId,workId])).rows[0];
+    const id=existing?.id||randomUUID();
+    if(existing)await pool.query('UPDATE library_items SET deleted_at=NULL WHERE id=$1',[id]);
+    else await pool.query('INSERT INTO library_items(id,user_id,work_id,title,arxiv_id) VALUES($1,$2,$3,$4,$5)',[id,req.userId,workId,(work.title||'제목 없는 논문').slice(0,500),work.arxiv_id]);
+    res.status(existing?200:201).json(withoutSource(await getLibraryItem(pool,req.userId,id)));
+  });
   app.get('/api/papers/:id',async(req,res)=>{
-    const paper=await getPaper(pool,req.userId,req.params.id);if(!paper)return res.sendStatus(404);
+    const paper=await getLibraryItem(pool,req.userId,req.params.id);if(!paper)return res.sendStatus(404);
     await pool.query('UPDATE library_items SET last_opened_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2',[paper.id,req.userId]);res.json(withoutSource(paper));
   });
   app.patch('/api/papers/:id',async(req,res)=>{
-    const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
+    const p=await getLibraryItem(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
     const title=String(req.body.title??p.title).slice(0,500),note=String(req.body.note??p.note).slice(0,10000),rating=Math.max(0,Math.min(5,Number(req.body.rating??p.rating)||0));
-    await pool.query('UPDATE library_items SET title=$1,note=$2,rating=$3,updated_at=CURRENT_TIMESTAMP WHERE id=$4 AND user_id=$5',[title,note,rating,p.id,req.userId]);res.json(withoutSource(await getPaper(pool,req.userId,p.id)));
+    await pool.query('UPDATE library_items SET title=$1,note=$2,rating=$3,updated_at=CURRENT_TIMESTAMP WHERE id=$4 AND user_id=$5',[title,note,rating,p.id,req.userId]);res.json(withoutSource(await getLibraryItem(pool,req.userId,p.id)));
   });
   app.get('/api/papers/:id/file',async(req,res)=>{
     const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);

@@ -1,41 +1,40 @@
-import { getPaper } from './paper-routes.js';
+import { getLibraryItem } from './paper-routes.js';
+
+const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+export const identifierOf=(kind,alias)=>`(SELECT value FROM work_identifiers WHERE work_id=${alias}.id AND kind='${kind}' ORDER BY value LIMIT 1)`;
 
 export function catalogRoutes(app,pool) {
+  // Only works with OpenAlex metadata are public; unverified uploads stay private.
   app.get('/api/catalog',async(req,res)=>{
     const query=String(req.query.q||'').trim().slice(0,200);
     if(query.length<2)return res.json([]);
     const escaped=query.replace(/[\\%_]/g,'\\$&');
-    const result=await pool.query(`SELECT openalex_id,arxiv_id,title,citation_count FROM catalog_entries
-      WHERE title ILIKE $1 ESCAPE '\\' OR arxiv_id ILIKE $1 ESCAPE '\\'
-      ORDER BY citation_count DESC,openalex_id LIMIT 30`,[`%${escaped}%`]);
+    const result=await pool.query(`SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id,
+      EXISTS(SELECT 1 FROM library_items i LEFT JOIN versions v ON v.id=i.version_id WHERE i.user_id=$2 AND i.deleted_at IS NULL AND COALESCE(v.work_id,i.work_id)=w.id) AS in_library
+      FROM works w WHERE w.citation_count IS NOT NULL AND (w.title ILIKE $1 ESCAPE '\\'
+        OR EXISTS(SELECT 1 FROM work_identifiers wi WHERE wi.work_id=w.id AND wi.kind='arxiv' AND wi.value ILIKE $1 ESCAPE '\\'))
+      ORDER BY w.citation_count DESC,w.id LIMIT 30`,[`%${escaped}%`,req.userId]);
     res.json(result.rows);
   });
-  app.get('/api/catalog/graph',async(req,res)=>{
-    const query=String(req.query.q||'').trim().slice(0,200);
-    if(query.length<2)return res.json([]);
-    const escaped=query.replace(/[\\%_]/g,'\\$&');
-    const result=await pool.query(`SELECT openalex_id,title,citation_count FROM catalog_graph_works WHERE title ILIKE $1 ESCAPE '\\' ORDER BY citation_count DESC,openalex_id LIMIT 30`,[`%${escaped}%`]);
-    res.json(result.rows);
-  });
-  app.get('/api/catalog/graph/:id/references',async(req,res)=>{
-    if(!/^W\d+$/.test(req.params.id))return res.sendStatus(400);
-    const id=`https://openalex.org/${req.params.id}`;
+  // Outgoing lists also show cited OpenAlex IDs that are not registry works yet.
+  async function neighbors(workId,req) {
     const offset=Math.min(100000,Math.max(0,Number.parseInt(req.query.offset,10)||0));
-    const incoming=req.query.direction==='incoming';
-    const result=await pool.query(incoming
-      ? `SELECT r.citing_id AS cited_id,g.title FROM catalog_graph_references r LEFT JOIN catalog_graph_works g ON g.openalex_id=r.citing_id WHERE r.cited_id=$1 ORDER BY r.citing_id LIMIT 101 OFFSET $2`
-      : `SELECT r.cited_id,g.title FROM catalog_graph_references r LEFT JOIN catalog_graph_works g ON g.openalex_id=r.cited_id WHERE r.citing_id=$1 ORDER BY r.cited_id LIMIT 101 OFFSET $2`,[id,offset]);
-    res.json({items:result.rows.slice(0,100),more:result.rows.length>100});
+    const rows=(await pool.query(req.query.direction==='incoming'
+      ? `SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id FROM citations c JOIN works w ON w.id=c.citing_work_id
+         WHERE c.cited_work_id=$1 AND w.citation_count IS NOT NULL ORDER BY w.citation_count DESC,w.id LIMIT 101 OFFSET $2`
+      : `SELECT * FROM (SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id FROM citations c JOIN works w ON w.id=c.cited_work_id
+           WHERE c.citing_work_id=$1 AND w.citation_count IS NOT NULL
+         UNION ALL SELECT NULL,NULL,NULL,cited_openalex_id FROM pending_references WHERE citing_work_id=$1) r
+         ORDER BY citation_count DESC NULLS LAST,openalex_id LIMIT 101 OFFSET $2`,[workId,offset])).rows;
+    return {items:rows.slice(0,100),more:rows.length>100};
+  }
+  app.get('/api/works/:id/references',async(req,res)=>{
+    if(!isId(req.params.id))return res.sendStatus(400);
+    res.json(await neighbors(req.params.id,req));
   });
   app.get('/api/papers/:id/catalog-references',async(req,res)=>{
-    const paper=await getPaper(pool,req.userId,req.params.id);
+    const paper=await getLibraryItem(pool,req.userId,req.params.id);
     if(!paper)return res.sendStatus(404);
-    const arxivId=String(paper.arxiv_id||'').replace(/v\d+$/i,'').toLowerCase();
-    const offset=Math.min(100000,Math.max(0,Number.parseInt(req.query.offset,10)||0));
-    const incoming=req.query.direction==='incoming';
-    const result=await pool.query(incoming
-      ? `SELECT r.citing_id AS cited_id,COALESCE(g.title,e.title) AS title,e.arxiv_id FROM catalog_entries s JOIN LATERAL (SELECT citing_id,cited_id FROM catalog_references WHERE cited_id=s.openalex_id UNION SELECT citing_id,cited_id FROM catalog_graph_references WHERE cited_id=s.openalex_id) r ON true LEFT JOIN catalog_graph_works g ON g.openalex_id=r.citing_id LEFT JOIN catalog_entries e ON e.openalex_id=r.citing_id WHERE s.arxiv_id=$1 ORDER BY r.citing_id LIMIT 101 OFFSET $2`
-      : `SELECT r.cited_id,COALESCE(g.title,e.title) AS title,e.arxiv_id FROM catalog_entries s JOIN LATERAL (SELECT citing_id,cited_id FROM catalog_references WHERE citing_id=s.openalex_id UNION SELECT citing_id,cited_id FROM catalog_graph_references WHERE citing_id=s.openalex_id) r ON true LEFT JOIN catalog_graph_works g ON g.openalex_id=r.cited_id LEFT JOIN catalog_entries e ON e.openalex_id=r.cited_id WHERE s.arxiv_id=$1 ORDER BY r.cited_id LIMIT 101 OFFSET $2`,[arxivId,offset]);
-    res.json({items:result.rows.slice(0,100),more:result.rows.length>100});
+    res.json(await neighbors(paper.work_id,req));
   });
 }

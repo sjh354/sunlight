@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
 import { addVersion } from '../server/db/catalog.js';
+import {applySchema} from '../server/db/schema.js';
 
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
 test('catalog links works and preserves citation edges across merges', {skip:!url}, async()=>{
@@ -15,7 +16,7 @@ test('catalog links works and preserves citation edges across merges', {skip:!ur
   try {
     await admin.connect(); await admin.query(`CREATE DATABASE "${name}"`);
     pool=new pg.Pool({connectionString:target.href});
-    await pool.query(readFileSync(new URL('../server/db/schema.sql',import.meta.url),'utf8'));
+    await applySchema(pool);
     async function add(buffer,meta) {
       const c=await pool.connect();
       try {await c.query('BEGIN');const result=await addVersion(c,root,Buffer.from(buffer),meta);await c.query('COMMIT');return result;}

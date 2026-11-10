@@ -12,6 +12,7 @@ import {collectOpenAlex,exportOpenAlex} from './collect-openalex-keyless.mjs';
 import {collectCommon} from './collect-common-citations.mjs';
 import {prepareWork} from './prepare-openalex.mjs';
 import {collectSources} from '../server/db/load-catalog-sources.js';
+import {lockCatalog,mergeWork,saveOpenAlexWork} from '../server/db/catalog.js';
 
 async function exists(path){try{await access(path);return true}catch(error){if(error.code==='ENOENT')return false;throw error}}
 async function fileHash(path){const hash=createHash('sha256');for await(const chunk of createReadStream(path))hash.update(chunk);return hash.digest('hex')}
@@ -55,20 +56,26 @@ export async function ingestVerified(pool,rows){
     if(!/^https:\/\/openalex\.org\/W\d+$/.test(row.openalex_id||'')||typeof row.title!=='string'||!Number.isSafeInteger(row.citation_count)||row.citation_count<0||!Array.isArray(row.references)||row.references.some(id=>!/^https:\/\/openalex\.org\/W\d+$/.test(id))||(row.verified_arxiv_id&&!/^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})$/i.test(row.verified_arxiv_id)))throw Error('Invalid verified work');
     const client=await pool.connect();
     try{
-      await client.query('BEGIN');
-      if(row.verified_arxiv_id){
-        const match=await client.query('SELECT openalex_id,arxiv_id FROM catalog_entries WHERE openalex_id=$1 OR arxiv_id=$2',[row.openalex_id,row.verified_arxiv_id]);
-        if(match.rows.some(x=>x.openalex_id!==row.openalex_id||x.arxiv_id!==row.verified_arxiv_id)){row.verified_arxiv_id=null;row.identity_status='duplicate_arxiv_id'}
+      await client.query('BEGIN');await lockCatalog(client);
+      // The citation graph does not depend on arXiv verification.
+      const workId=await saveOpenAlexWork(client,{id:row.openalex_id,title:row.title,cited_by_count:row.citation_count,doi:row.doi,referenced_works:row.references});
+      let verified=['verified_title','verified_doi'].includes(row.identity_status)&&Boolean(row.verified_arxiv_id);
+      if(verified){
+        const arxiv=row.verified_arxiv_id.toLowerCase();
+        const holder=(await client.query("SELECT work_id FROM work_identifiers WHERE kind='arxiv' AND value=$1",[arxiv])).rows[0]?.work_id;
+        if(!holder)await client.query("INSERT INTO work_identifiers(kind,value,work_id) VALUES('arxiv',$1,$2)",[arxiv,workId]);
+        // An upload identified only by this arXiv ID joins the OpenAlex work; another OpenAlex work keeps it.
+        else if(holder!==workId){
+          if((await client.query("SELECT 1 FROM work_identifiers WHERE work_id=$1 AND kind='openalex'",[holder])).rowCount){row.verified_arxiv_id=null;row.identity_status='duplicate_arxiv_id';verified=false}
+          else await mergeWork(client,holder,workId);
+        }
       }
-      if(!['verified_title','verified_doi'].includes(row.identity_status)||!row.verified_arxiv_id){
-        const exists=await client.query('SELECT 1 FROM catalog_entries WHERE openalex_id=$1',[row.openalex_id]);
-        if(!exists.rowCount)await client.query('INSERT INTO catalog_pending(openalex_id,payload) VALUES($1,$2) ON CONFLICT(openalex_id) DO UPDATE SET payload=excluded.payload,observed_at=now()',[row.openalex_id,JSON.stringify(row)]);
-      }else{
-        await client.query(`INSERT INTO catalog_entries(openalex_id,arxiv_id,title,citation_count) VALUES($1,$2,$3,$4)
-          ON CONFLICT(openalex_id) DO UPDATE SET title=excluded.title,citation_count=excluded.citation_count,observed_at=now() WHERE catalog_entries.arxiv_id=excluded.arxiv_id`,[row.openalex_id,row.verified_arxiv_id,row.title,row.citation_count]);
-        await client.query('INSERT INTO catalog_references(citing_id,cited_id) SELECT $1,x FROM unnest($2::text[]) x ON CONFLICT DO NOTHING',[row.openalex_id,row.references]);
-        await client.query('DELETE FROM catalog_pending WHERE openalex_id=$1',[row.openalex_id]);
+      if(verified){
+        await client.query('INSERT INTO work_sources(work_id,arxiv_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[workId,row.verified_arxiv_id.toLowerCase()]);
+        await client.query('DELETE FROM identity_candidates WHERE openalex_id=$1',[row.openalex_id]);
         saved++;
+      }else if(!(await client.query("SELECT 1 FROM work_identifiers WHERE work_id=$1 AND kind='arxiv'",[workId])).rowCount){
+        await client.query('INSERT INTO identity_candidates(openalex_id,payload) VALUES($1,$2) ON CONFLICT(openalex_id) DO UPDATE SET payload=excluded.payload,observed_at=now()',[row.openalex_id,JSON.stringify(row)]);
       }
       await client.query('COMMIT');
     }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}

@@ -5,7 +5,8 @@ import {pathToFileURL} from 'node:url';
 import {latexSource} from '../metadata.js';
 export async function collectSources(pool,{fetchSource=latexSource,pause=delay,retryUnavailable=false,limit=null,allowedIds=null,maxRetryWaitMs=3600000}={}) {
   if(limit!==null&&(!Number.isSafeInteger(limit)||limit<1))throw Error('Invalid source collection limit');
-  const rows=(await pool.query("SELECT openalex_id,arxiv_id FROM catalog_entries WHERE (source_status='pending' OR ($1 AND source_status='unavailable')) AND ($3::text[] IS NULL OR openalex_id=ANY($3)) ORDER BY openalex_id LIMIT $2",[retryUnavailable,limit,allowedIds])).rows;
+  const rows=(await pool.query(`SELECT s.work_id,s.arxiv_id FROM work_sources s WHERE (s.status='pending' OR ($1 AND s.status='unavailable'))
+    AND ($3::text[] IS NULL OR EXISTS (SELECT 1 FROM work_identifiers wi WHERE wi.work_id=s.work_id AND wi.kind='openalex' AND wi.value=ANY($3))) ORDER BY s.arxiv_id LIMIT $2`,[retryUnavailable,limit,allowedIds])).rows;
   let done=0,errors=0,failed=0,attempted=0,rateLimited=false;
   async function collect(row){
     let stage='fetch';
@@ -20,13 +21,13 @@ export async function collectSources(pool,{fetchSource=latexSource,pause=delay,r
       }
       source=source.replaceAll('\0','');
       stage='store';
-      await pool.query("UPDATE catalog_entries SET source_text=$2,source_status=$3 WHERE openalex_id=$1 AND (source_status='pending' OR ($4 AND source_status='unavailable'))",[row.openalex_id,source,source?'available':'unavailable',retryUnavailable]);
+      await pool.query("UPDATE work_sources SET body=$2,status=$3,observed_at=now() WHERE work_id=$1 AND (status='pending' OR ($4 AND status='unavailable'))",[row.work_id,source,source?'available':'unavailable',retryUnavailable]);
       if(!source)console.error('Source unavailable or not extractable:',row.arxiv_id);
       return true;
     }catch(error){
       if(stage==='fetch'&&(error.code==='HTTP_429'||(/^HTTP_5\d\d$/.test(error.code||'')&&Number.isFinite(error.retryAfterMs)))){rateLimited=true;if(Number.isFinite(error.retryAfterMs))console.error('Retry-After (ms):',error.retryAfterMs)}
       if(stage==='fetch'&&error.code==='ERR_BUFFER_TOO_LARGE'){
-        await pool.query("UPDATE catalog_entries SET source_status='too_large' WHERE openalex_id=$1 AND (source_status='pending' OR ($2 AND source_status='unavailable'))",[row.openalex_id,retryUnavailable]);
+        await pool.query("UPDATE work_sources SET status='too_large',observed_at=now() WHERE work_id=$1 AND (status='pending' OR ($2 AND status='unavailable'))",[row.work_id,retryUnavailable]);
         console.error('Source exceeds limit:',row.arxiv_id);return true;
       }
       const code=[error.code,error.cause?.code].find(value=>typeof value==='string'&&/^[A-Z0-9_]{1,40}$/.test(value));

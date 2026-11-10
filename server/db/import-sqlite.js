@@ -79,6 +79,8 @@ try {
     for (const r of rows(db,'page_translations')) await insert('private_translations',['library_item_id','page','source_hash','mode','translations','created_at'],[r.paper_id,r.page,r.source_hash,r.mode,r.translations,r.created_at]);
     for (const r of rows(db,'ai_responses')) await insert('ai_responses',['library_item_id','cache_key','response','created_at'],[r.paper_id,r.cache_key,r.text,r.created_at]);
   }
+  // Applied after the import so imported papers are queued for OpenAlex linking.
+  await client.query(readFileSync(new URL('./registry-migration.sql', import.meta.url), 'utf8'));
   await client.query('COMMIT');
   console.log(JSON.stringify(counts));
 } catch (error) {

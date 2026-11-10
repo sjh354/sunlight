@@ -32,9 +32,11 @@ AI 기능을 사용하면 선택된 본문과 논문 텍스트 일부가 OpenAI 
 
 DOI는 PDF 텍스트에서 후보를 찾아 논문 제목과 Crossref 메타데이터를 대조합니다. 후보가 없을 때 PDF의 제목·저자가 본문과 일치하면 Crossref에서 검색합니다. arXiv 가져오기와 확인된 arXiv ID도 논문 식별에 사용합니다. 외부 메타데이터가 없거나 대조에 실패한 파일은 임의로 다른 논문과 합치지 않습니다. PDF 바이트 해시는 동일 파일을 한 번만 저장하는 데 사용하고, 파일이 다른 판본은 별도로 보관합니다.
 
-공용 카탈로그는 가져오기 메뉴에서 검색할 수 있습니다. 검색한 논문을 열면 arXiv에서 PDF를 가져와 개인 서재에 추가하고 공용 파일로 저장합니다. 인용 카드의 공용 관계는 OpenAlex에서 수집한 정보이며, 피인용 목록은 공용 카탈로그에 적재된 논문 중에서 확인된 관계만 표시합니다. 관계 상대의 PDF는 자동으로 가져오지 않습니다.
+가져오기 메뉴의 공용 논문 검색은 OpenAlex 메타데이터가 있는 공용 논문만 보여줍니다. 검색 결과나 그래프의 논문은 PDF 없이 읽을 목록에 추가할 수 있고, arXiv 논문이면 PDF를 가져올 수 있습니다. 이전에 arXiv에서 받은 PDF는 다시 내려받지 않고 공유하며, 직접 업로드한 PDF는 다른 사용자에게 공유하지 않습니다. 읽을 목록 항목은 arXiv에서 가져오거나 같은 논문으로 확인되는 PDF를 업로드하면 같은 항목에 PDF가 연결됩니다. 인용 카드와 그래프의 관계는 OpenAlex에서 수집한 정보이며 관계 상대의 PDF는 자동으로 가져오지 않습니다.
 
-관리자는 서버에서 DB에 접근 가능한 계정으로 `DATABASE_URL=... node server/db/load-catalog.js 검증된-목록.jsonl`을 실행해 검증된 외부 목록을 적재할 수 있습니다. ID 또는 주소를 줄 단위로 나열한 파일은 `node scripts/collect-arxiv.mjs ids.txt output.jsonl`로 변환합니다. OpenAlex JSONL은 `scripts/prepare-openalex.mjs`로 정규화하고 `scripts/resolve-arxiv-identities.py`와 `scripts/resolve-arxiv-doi.py`로 arXiv 원본 제목과 DOI를 대조합니다. 확인되지 않거나 식별자가 중복된 항목은 검토 대기로 보관합니다. 수집된 LaTeX 텍스트는 `DATABASE_URL=... node server/db/load-catalog-sources.js`로 별도 수집하며 재실행 시 처리되지 않은 항목부터 계속합니다. `--retry-unavailable`을 추가하면 이전에 추출하지 못한 항목도 재검사합니다. 수집 시 arXiv 정책과 호출량을 준수하세요. 명령에 DB 암호를 직접 적지 말고 서버의 보호된 환경 설정을 사용합니다.
+업로드한 논문은 서버가 백그라운드에서 DOI 또는 arXiv DOI로 OpenAlex를 정확히 조회해 공용 인용 그래프에 연결합니다. 요청은 한 번에 하나씩 최소 1초 간격으로 보냅니다. 찾지 못했거나 식별자가 없는 논문은 그래프 화면에 이유와 함께 표시됩니다.
+
+관리자는 서버에서 DB에 접근 가능한 계정으로 `DATABASE_URL=... node server/db/load-catalog.js 검증된-목록.jsonl`을 실행해 검증된 외부 목록을 적재할 수 있습니다. ID 또는 주소를 줄 단위로 나열한 파일은 `node scripts/collect-arxiv.mjs ids.txt output.jsonl`로 변환합니다. OpenAlex JSONL은 `scripts/prepare-openalex.mjs`로 정규화하고 `scripts/resolve-arxiv-identities.py`와 `scripts/resolve-arxiv-doi.py`로 arXiv 원본 제목과 DOI를 대조합니다. 확인되지 않거나 식별자가 중복된 항목도 인용 관계는 저장하고 arXiv 연결만 검토 대기로 보관합니다. 수집된 LaTeX 텍스트는 `DATABASE_URL=... node server/db/load-catalog-sources.js`로 별도 수집하며 재실행 시 처리되지 않은 항목부터 계속합니다. `--retry-unavailable`을 추가하면 이전에 추출하지 못한 항목도 재검사합니다. 수집 시 arXiv 정책과 호출량을 준수하세요. 명령에 DB 암호를 직접 적지 말고 서버의 보호된 환경 설정을 사용합니다.
 
 API 키 없이 피인용 500회 이상의 arXiv 논문과 그중 5편 이상이 공통으로 인용한 대상의 메타데이터를 모으려면 DB 마이그레이션 후 `DATA_ROOT`와 `DATABASE_URL`이 설정된 환경에서 `node scripts/run-catalog-keyless.mjs`를 실행합니다. `--pilot=20`은 별도 작업 디렉터리에서 최대 20개 기준 논문만 시험합니다. 결과와 재개 지점은 `DATA_ROOT/catalog-keyless-full`에 보관하며 같은 DB에 대한 중복 실행은 차단합니다. 원문 요청은 한 번에 한 건씩, 요청 사이 최소 3초입니다. 429 또는 5xx에 Retry-After가 있으면 최대 1시간까지 기다린 뒤 한 번 재시도하며, 더 긴 대기나 재시도 후에도 제한이 지속되면 중단합니다. 429에 재시도 시간이 없어도 중단합니다. 연도별 결과가 바뀌거나 1만 건을 넘으면 불완전한 결과를 승인하지 않고 중단하므로 기존 작업 디렉터리를 보존한 채 새 수집을 시작해야 합니다. OpenAlex 데이터는 조회 도중 변할 수 있어 결과는 원자적 스냅샷이 아닙니다. 자동 배포로 앱 컨테이너가 교체되면 수집이 중단될 수 있으며 재실행 시 저장된 페이지와 검증 묶음을 재사용합니다.
 
@@ -42,4 +44,6 @@ API 키 없이 피인용 500회 이상의 arXiv 논문과 그중 5편 이상이 
 
 `docker build -t sunlight .`로 이미지를 빌드합니다. `/data`에 영속 디렉터리를 마운트하고 환경 파일에 `OPENAI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_ORIGIN`, `PUBLIC_HOST`, `ALLOWED_EMAILS`를 설정합니다. Google OAuth의 승인된 리디렉션 URI에 `https://sunlight.sjh354.xyz/api/auth/callback`을 등록해야 합니다. 서비스는 프록시 뒤에서 HTTPS로 공개하며 컨테이너 포트는 3001입니다.
 
-저장된 전체 수집 파일로 arXiv 대조나 원문 요청 없이 OpenAlex 인용 관계와 공통 인용 대상 메타데이터를 적재하려면 DB 마이그레이션 후 `node scripts/load-openalex-graph.mjs`를 실행합니다. 기존 검증된 arXiv 연결로 개인 서재의 관계를 조회하고, 가져오기 메뉴의 인용 관계 검색에서 OpenAlex 그래프를 별도로 조회할 수 있습니다. 전체 기존 수집에서 원문만 생략하려면 `node scripts/run-catalog-keyless.mjs --skip-sources`를 사용합니다.
+저장된 전체 수집 파일로 arXiv 대조나 원문 요청 없이 OpenAlex 인용 관계와 공통 인용 대상 메타데이터를 적재하려면 DB 마이그레이션 후 `node scripts/load-openalex-graph.mjs`를 실행합니다. 수집 파일의 DOI도 공용 식별자로 저장되어, DOI로 확인된 업로드 논문이 같은 OpenAlex 논문과 합쳐집니다.
+
+기존 DB는 `node server/db/migrate-catalog.js`로 공용 논문 레지스트리로 이관합니다. 자동 배포는 백업 후 이 명령을 한 번 실행합니다. 수집 작업이 실행 중이면 이관을 거부하므로 먼저 중지하세요. 이관은 한 트랜잭션으로 실행되며, 운영 규모의 합성 데이터(논문 약 6만 편, 인용 관계 약 148만 건)로 개발 환경에서 측정했을 때 약 30초가 걸렸습니다. 그동안 논문·서재 테이블이 잠겨 요청이 대기합니다. 이전 `catalog_*` 테이블은 이관 후 사용하지 않지만 삭제하지 않고 남겨 둡니다. 전체 기존 수집에서 원문만 생략하려면 `node scripts/run-catalog-keyless.mjs --skip-sources`를 사용합니다.
