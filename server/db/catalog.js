@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { saveCitations } from './citations.js';
 
 function normalizedIdentifiers({doi, arxivId}) {
   const ids=[];
@@ -11,12 +10,11 @@ function normalizedIdentifiers({doi, arxivId}) {
 }
 
 // The caller provides a pooled connection and guarantees commit or rollback.
+// The global lock is held until commit, so it serializes every catalogue write.
 export async function addVersion(client,root,buffer,{title='',text='',sourceText='',doi,arxivId}) {
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sunlight:catalog',0))");
   const hash=createHash('sha256').update(buffer).digest('hex');
   const ids=normalizedIdentifiers({doi,arxivId});
-  const lockKeys=[`pdf:${hash}`,...ids.map(([kind,value])=>`${kind}:${value}`)].sort();
-  for (const key of lockKeys) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`sunlight:${key}`]);
   mkdirSync(root,{recursive:true,mode:0o700});
   const filename=`${hash}.pdf`, path=resolve(root,filename);
   if (!existsSync(path) || createHash('sha256').update(readFileSync(path)).digest('hex')!==hash) {
@@ -52,6 +50,5 @@ export async function addVersion(client,root,buffer,{title='',text='',sourceText
   } else {
     version=(await client.query('INSERT INTO versions(id,work_id,pdf_hash,filename,extracted_text,source_text) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[randomUUID(),workId,hash,filename,text,sourceText])).rows[0];
   }
-  await saveCitations(client,workId,text);
   return version;
 }

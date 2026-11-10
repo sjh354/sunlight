@@ -4,7 +4,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pg from 'pg';
-import { saveCitations } from './citations.js';
 
 const root = resolve(process.argv[2] || '');
 if (!process.argv[2] || !process.env.DATABASE_URL) throw new Error('Usage: DATABASE_URL=... node server/db/import-sqlite.js DATA_ROOT');
@@ -58,7 +57,6 @@ try {
   }
   for (const r of rows(shared,'summaries')) await insert('shared_summaries',['version_id','mode','short_summary','summary','keywords'],[r.version_id,r.mode,r.short_summary,r.summary,r.keywords || '[]']);
   for (const r of rows(shared,'translations')) await insert('shared_translations',['version_id','page','source_hash','mode','translations'],[r.version_id,r.page,r.source_hash,r.mode,r.translations]);
-  for (const r of rows(shared,'versions')) await saveCitations(client,r.work_id,r.text);
   const usersRoot = resolve(root,'users');
   const dirs = existsSync(usersRoot) ? readdirSync(usersRoot,{withFileTypes:true}).filter(x=>x.isDirectory()) : [];
   for (const dir of dirs) {

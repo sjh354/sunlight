@@ -28,8 +28,8 @@ test('catalog links works and preserves citation edges across merges', {skip:!ur
     const merged=await add('first',{title:'first',text:'References\n[1] Other doi:10.1234/other',doi:'10.1234/first',arxivId:'2401.12345v2'});
     assert.equal(merged.work_id,a.work_id);
     assert.equal((await pool.query('SELECT work_id FROM versions WHERE id=$1',[b.id])).rows[0].work_id,a.work_id);
-    assert.equal(Number((await pool.query('SELECT count(*) FROM work_identifiers')).rows[0].count),3);
-    assert.equal(Number((await pool.query('SELECT count(*) FROM citations WHERE citing_work_id=$1',[a.work_id])).rows[0].count),2);
+    assert.equal(Number((await pool.query('SELECT count(*) FROM work_identifiers')).rows[0].count),2);
+    assert.equal(Number((await pool.query('SELECT count(*) FROM citations WHERE citing_work_id=$1',[a.work_id])).rows[0].count),1);
     const [x,y]=await Promise.all([add('same',{title:'same'}),add('same',{title:'same'})]);
     assert.equal(x.id,y.id);
   } finally {

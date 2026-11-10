@@ -49,6 +49,7 @@ function prepareSeed(work){
   }
 }
 export async function ingestVerified(pool,rows){
+  let saved=0;
   for(const original of rows){
     const row={...original};
     if(!/^https:\/\/openalex\.org\/W\d+$/.test(row.openalex_id||'')||typeof row.title!=='string'||!Number.isSafeInteger(row.citation_count)||row.citation_count<0||!Array.isArray(row.references)||row.references.some(id=>!/^https:\/\/openalex\.org\/W\d+$/.test(id))||(row.verified_arxiv_id&&!/^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})$/i.test(row.verified_arxiv_id)))throw Error('Invalid verified work');
@@ -67,10 +68,12 @@ export async function ingestVerified(pool,rows){
           ON CONFLICT(openalex_id) DO UPDATE SET title=excluded.title,citation_count=excluded.citation_count,observed_at=now() WHERE catalog_entries.arxiv_id=excluded.arxiv_id`,[row.openalex_id,row.verified_arxiv_id,row.title,row.citation_count]);
         await client.query('INSERT INTO catalog_references(citing_id,cited_id) SELECT $1,x FROM unnest($2::text[]) x ON CONFLICT DO NOTHING',[row.openalex_id,row.references]);
         await client.query('DELETE FROM catalog_pending WHERE openalex_id=$1',[row.openalex_id]);
+        saved++;
       }
       await client.query('COMMIT');
     }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
   }
+  return saved;
 }
 async function processBatches(works,directory,pool,{onlyArxiv=false,resolver=resolveBatch}={}){
   let batch=[],count=0,index=0;
