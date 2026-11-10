@@ -5,17 +5,16 @@ import {createInterface} from 'node:readline';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {collectCommon} from './collect-common-citations.mjs';
+import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
 
-const validId=/^https:\/\/openalex\.org\/W\d+$/;
+// Seeds and their references go into the shared registry, independent of arXiv verification.
 export async function ingestGraph(pool,works){
   const client=await pool.connect();
   try{
-    await client.query('BEGIN');
+    await client.query('BEGIN');await lockCatalog(client);
     for(const work of works){
-      if(!validId.test(work.id||'')||typeof work.title!=='string'||!Number.isSafeInteger(work.cited_by_count)||work.cited_by_count<0||!Array.isArray(work.referenced_works)||work.referenced_works.some(id=>!validId.test(id)))throw Error('Invalid OpenAlex work');
-      await client.query(`INSERT INTO catalog_graph_works(openalex_id,title,citation_count) VALUES($1,$2,$3)
-        ON CONFLICT(openalex_id) DO UPDATE SET title=excluded.title,citation_count=excluded.citation_count,observed_at=now()`,[work.id,work.title,work.cited_by_count]);
-      await client.query(`INSERT INTO catalog_graph_references(citing_id,cited_id) SELECT $1,x FROM unnest($2::text[]) x ON CONFLICT DO NOTHING`,[work.id,[...new Set(work.referenced_works)]]);
+      if(!Array.isArray(work.referenced_works))throw Error('Invalid OpenAlex work');
+      await saveOpenAlexWork(client,{id:work.id,title:work.title,cited_by_count:work.cited_by_count,doi:work.doi,referenced_works:work.referenced_works});
     }
     await client.query('COMMIT');
   }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
@@ -32,10 +31,6 @@ export async function loadGraph({pool,input,directory,fetcher=fetch,pause}={}){
     }
     if(batch.length){await ingestGraph(pool,batch);count+=batch.length;console.log(`Graph works processed: ${count}`)}
     const related=await collectCommon({input,directory,pool,fetcher,...(pause?{pause}:{})});
-    await pool.query(`INSERT INTO catalog_graph_works(openalex_id,title,citation_count)
-      SELECT openalex_id,COALESCE(payload->>'title',''),(payload->>'cited_by_count')::integer FROM catalog_related_works
-      WHERE jsonb_typeof(payload->'cited_by_count')='number' AND (payload->>'cited_by_count')::numeric BETWEEN 0 AND 2147483647
-      ON CONFLICT(openalex_id) DO NOTHING`);
     console.log(`Graph complete: ${count} seeds, ${related.stored} common metadata, ${related.missing} missing`);
   }finally{await lock.query("SELECT pg_advisory_unlock(hashtext('sunlight-keyless-catalog'))").catch(()=>{});lock.release()}
 }

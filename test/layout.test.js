@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import pg from 'pg';
 import { protectText,restoreText,shouldTranslate } from '../shared/layout.js';
 import { postgresAiRoutes } from '../server/db/ai-routes.js';
+import {applySchema} from '../server/db/schema.js';
 
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
 
@@ -31,7 +32,7 @@ test('PostgreSQL layout translation is batched, protected, cached and never uses
  let pool,server,mock,requests=0,dropToken=false,lastBody,lastInput=[];
  for(const key of ['SUNLIGHT_AI','OPENAI_API_KEY','OPENAI_BASE_URL','OPENAI_MODEL'])before[key]=process.env[key];
  try{
-  await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await pool.query(readFileSync(new URL('../server/db/schema.sql',import.meta.url),'utf8'));
+  await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
   mock=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;requests++;lastBody=JSON.parse(body);const input=JSON.parse(lastBody.input);lastInput=input.segments;const segments=input.segments.map(s=>({id:s.id,text:'번역 '+(dropToken?s.text.replace(/⟦P0⟧/,''):s.text)}));res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'resp_test',object:'response',status:'completed',output:[{id:'msg_test',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:JSON.stringify({segments}),annotations:[]}]}]}))});
   await new Promise(r=>mock.listen(0,'127.0.0.1',r));
   Object.assign(process.env,{SUNLIGHT_AI:'true',OPENAI_API_KEY:'mock-only',OPENAI_MODEL:'gpt-6-luna',OPENAI_BASE_URL:`http://127.0.0.1:${mock.address().port}/v1`});

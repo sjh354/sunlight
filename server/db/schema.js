@@ -1,0 +1,6 @@
+import {readFileSync} from 'node:fs';
+
+// Base schema followed by every migration, in deployment order.
+export async function applySchema(db) {
+  for(const file of ['schema.sql','catalog-migration.sql','registry-migration.sql'])await db.query(readFileSync(new URL(`./${file}`,import.meta.url),'utf8'));
+}

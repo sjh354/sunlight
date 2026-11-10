@@ -7,6 +7,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import pg from 'pg';
+import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
 
 const validId=/^https:\/\/openalex\.org\/W\d+$/;
 export async function commonCitations(input){
@@ -55,12 +56,12 @@ export async function collectCommon({input,directory,pool,fetcher=fetch,pause=de
     const byId=new Map(works.map(w=>[w.id,w]));
     const client=await pool.connect();
     try{
-      await client.query('BEGIN');
-      for(const [id,count] of group){
-        const payload=byId.get(id)||{id,collection_status:'not_returned'};
-        await client.query(`INSERT INTO catalog_related_works(openalex_id,payload,common_citations) VALUES($1,$2,$3)
-          ON CONFLICT(openalex_id) DO UPDATE SET payload=excluded.payload,common_citations=excluded.common_citations,observed_at=now()`,[id,JSON.stringify(payload),count]);
-        if(byId.has(id))stored++;else missing++;
+      await client.query('BEGIN');await lockCatalog(client);
+      // Common targets keep metadata only; their own references are not collected.
+      for(const [id] of group){
+        const work=byId.get(id);
+        if(!Number.isSafeInteger(work?.cited_by_count)||work.cited_by_count<0){missing++;continue}
+        await saveOpenAlexWork(client,{id,title:work.title||'',cited_by_count:work.cited_by_count,doi:work.doi});stored++;
       }
       await client.query('COMMIT');
     }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}

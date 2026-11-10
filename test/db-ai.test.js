@@ -1,18 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
 import express from 'express';
 import pg from 'pg';
 import {postgresAiRoutes} from '../server/db/ai-routes.js';
+import {applySchema} from '../server/db/schema.js';
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
 test('PostgreSQL AI responses are cached per account and chat remains private',{skip:!url},async()=>{
  const name=`sunlight_ai_${process.pid}`,admin=new pg.Client({connectionString:url}),target=new URL(url),before={};target.pathname=`/${name}`;
  let pool,server,mock,calls=0;
  for(const key of ['SUNLIGHT_AI','OPENAI_API_KEY','OPENAI_BASE_URL'])before[key]=process.env[key];
  try {
-  await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await pool.query(readFileSync(new URL('../server/db/schema.sql',import.meta.url),'utf8'));
+  await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
   mock=createServer(async(req,res)=>{calls++;for await(const chunk of req){}res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'resp_test',object:'response',status:'completed',output:[{id:'message',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'테스트 응답',annotations:[]}]}]}));});await new Promise(r=>mock.listen(0,'127.0.0.1',r));
   Object.assign(process.env,{SUNLIGHT_AI:'true',OPENAI_API_KEY:'test-key',OPENAI_BASE_URL:`http://127.0.0.1:${mock.address().port}/v1`});
   const [a,b,work,version,pa,pb]=Array.from({length:6},()=>randomUUID());
