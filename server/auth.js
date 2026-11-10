@@ -4,8 +4,10 @@ import { OAuth2Client } from 'google-auth-library';
 const token=()=>randomBytes(32).toString('base64url');
 const cookies=req=>Object.fromEntries((req.headers.cookie||'').split(';').map(v=>v.trim().split('=')));
 
-export function authRoutes(app, { client=new OAuth2Client(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,`${process.env.PUBLIC_ORIGIN||'http://127.0.0.1:5173'}/api/auth/callback`), clientId=process.env.GOOGLE_CLIENT_ID, clientSecret=process.env.GOOGLE_CLIENT_SECRET }={}) {
+export function authRoutes(app, { client=new OAuth2Client(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,`${process.env.PUBLIC_ORIGIN||'http://127.0.0.1:5173'}/api/auth/callback`), clientId=process.env.GOOGLE_CLIENT_ID, clientSecret=process.env.GOOGLE_CLIENT_SECRET, allowedEmails=process.env.ALLOWED_EMAILS }={}) {
  const pending=new Map(),sessions=new Map();
+ // Empty means any Google account may sign in.
+ const allowed=String(allowedEmails||'').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean);
  const cookieOptions={secure:Boolean(process.env.PUBLIC_ORIGIN?.startsWith('https://')),httpOnly:true,sameSite:'lax',path:'/',maxAge:7*24*60*60*1000};
  const configured=Boolean(clientId&&clientSecret);
  function user(req){const id=cookies(req).sunlight_session;const entry=sessions.get(id);if(entry&&entry.expires>Date.now())return entry.user;if(entry)sessions.delete(id);return null}
@@ -23,6 +25,7 @@ export function authRoutes(app, { client=new OAuth2Client(process.env.GOOGLE_CLI
   try{
    const {tokens}=await client.getToken(req.query.code);const ticket=await client.verifyIdToken({idToken:tokens.id_token,audience:clientId});const profile=ticket.getPayload();
    if(!profile?.sub||profile.nonce!==entry.nonce)throw Error('Invalid identity');
+   if(allowed.length&&!(profile.email_verified&&allowed.includes(String(profile.email||'').toLowerCase())))return res.status(403).send('허용되지 않은 계정입니다.');
    const id=token();sessions.set(id,{user:{sub:profile.sub,name:profile.name||'',email:profile.email||''},expires:Date.now()+cookieOptions.maxAge});
    res.cookie('sunlight_session',id,cookieOptions);res.redirect('/');
   }catch{res.status(401).send('Google 로그인에 실패했습니다.')}
