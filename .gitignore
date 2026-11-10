@@ -1,8 +1,4 @@
 node_modules/
 dist/
 .data/
-playwright-report/
-test-results/
-replica/screens/
-replica/clone-screens/
 .env
