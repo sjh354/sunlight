@@ -1,6 +1,7 @@
 import { gunzipSync } from 'node:zlib';
 import tar from 'tar-stream';
 import {spawnSync} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
 import { flattenLatex } from './latex.js';
 
 export function legacyTarLatex(buffer){
@@ -29,7 +30,7 @@ export async function verifiedDoi(text){
  const candidates=[...new Set((first.match(/10\.\d{4,9}\/[-._;()/:a-z0-9]+/gi)||[]).map(x=>x.replace(/[.,;:]+$/,'').toLowerCase()))].slice(0,3);
  const normalize=value=>value.toLowerCase().replace(/[^a-z0-9]+/g,'');
  for(const doi of candidates){
-  try{const r=await fetch(`https://api.crossref.org/works/${encodeURIComponent(doi)}`,{signal:AbortSignal.timeout(5000),redirect:'error'});if(!r.ok)continue;const data=await r.json();const title=normalize(data.message?.title?.[0]||'');if(title.length>=20&&normalize(header).includes(title))return {doi,title:data.message.title[0]}}catch{}
+  try{const r=await fetch(`https://api.crossref.org/works/${encodeURIComponent(doi)}`,{signal:AbortSignal.timeout(5000),redirect:'error'});if(!r.ok){if(r.status!==404)console.error('Crossref DOI lookup failed:',r.status);continue}const data=await r.json();const title=normalize(data.message?.title?.[0]||'');if(title.length>=20&&normalize(header).includes(title))return {doi,title:data.message.title[0]}}catch(error){console.error('Crossref DOI lookup failed:',error.code||error.name)}
  }
  return null;
 }
@@ -41,7 +42,7 @@ export async function lookupDoi(info,text){
  if(!first.includes(normalized)||!authorParts.some(part=>first.includes(part)))return null;
  try {
   const query=new URLSearchParams({'query.bibliographic':`${title} ${author}`,rows:'3'});
-  const r=await fetch(`https://api.crossref.org/works?${query}`,{signal:AbortSignal.timeout(5000),redirect:'error'});if(!r.ok)return null;
+  const r=await fetch(`https://api.crossref.org/works?${query}`,{signal:AbortSignal.timeout(5000),redirect:'error'});if(!r.ok){console.error('Crossref search failed:',r.status);return null}
   const data=await r.json();
   for(const item of data.message?.items||[]){
    if(normalizeTitle(item.title?.[0])!==normalized)continue;
@@ -49,8 +50,13 @@ export async function lookupDoi(info,text){
    if(!families.some(x=>normalizeTitle(author).includes(x)&&first.includes(x)))continue;
    const doi=String(item.DOI||'').toLowerCase();if(/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i.test(doi))return {doi,title:item.title[0]};
   }
- }catch{}
+ }catch(error){console.error('Crossref search failed:',error.code||error.name)}
  return null;
+}
+// PDF 문서 정보의 제목은 첫 페이지 머리말에 그대로 나올 때만 믿는다.
+export function pdfTitle(info,text){
+ const title=String(info||'').match(/^Title:\s*(.+)$/mi)?.[1]?.trim()||'',normalized=normalizeTitle(title);
+ return title.length<=500&&normalized.length>=10&&normalizeTitle(paperHeader(text)).includes(normalized)?title:'';
 }
 export function retryAfterMs(value,now=Date.now()){
  if(!value)return null;
@@ -68,8 +74,17 @@ export async function latexSource(id,{bulk=false}={}){
 }
 const normalizeTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
 const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abstract|introduction|references|bibliography)\b/i)[0];
+// 429·5xx는 Retry-After(최대 10초, 없으면 3초)만큼 기다려 한 번 재시도하고, 계속되면 오류로 알린다.
 export async function arxivMetadata(id){
- const response=await fetch(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`,{signal:AbortSignal.timeout(10000),redirect:'error'});if(!response.ok)return null;
+ let response;
+ for(let attempt=0;;attempt++){
+  response=await fetch(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`,{signal:AbortSignal.timeout(10000),redirect:'error'});
+  if(response.status!==429&&response.status<500)break;
+  const wait=retryAfterMs(response.headers.get('retry-after'))??3000;
+  if(attempt||wait>10000)throw Object.assign(Error('arXiv metadata temporarily unavailable'),{code:`HTTP_${response.status}`,retryAfterMs:wait});
+  await delay(wait);
+ }
+ if(!response.ok)return null;
  const xml=(await response.text()).slice(0,300000);const entry=xml.match(/<entry[\s>][\s\S]*?<\/entry>/i)?.[0];if(!entry)return null;
  const decode=value=>String(value||'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/\s+/g,' ').trim();
  const entryId=decode(entry.match(/<id>([\s\S]*?)<\/id>/i)?.[1]);
@@ -83,6 +98,6 @@ export async function identifyArxiv(text){
  const first=String(text||'').slice(0,4000);
  const match=first.match(/arxiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}(?:v\d+)?)/i);
  if(!match)return {};
- try{const meta=await arxivMetadata(match[1]);const title=normalizeTitle(meta?.title);if(title.length>=20&&normalizeTitle(paperHeader(first)).includes(title))return {arxivId:match[1],doi:meta.doi,title:meta.title}}catch{}
+ try{const meta=await arxivMetadata(match[1]);const title=normalizeTitle(meta?.title);if(title.length>=20&&normalizeTitle(paperHeader(first)).includes(title))return {arxivId:match[1],doi:meta.doi,title:meta.title}}catch(error){console.error('arXiv identification failed:',match[1],error.code||error.name)}
  return {};
 }

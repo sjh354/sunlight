@@ -60,18 +60,24 @@ export function postgresAiRoutes(app,pool) {
       if(!pending.has(key))pending.set(key,(async()=>{
         const existing=shared?await pool.query('SELECT translations FROM shared_translations WHERE version_id=$1 AND page=$2 AND source_hash=$3 AND mode=$4',[p.shared_version_id,page,sourceHash,mode]):{rows:[]};
         if(existing.rows.length)return {translations:existing.rows[0].translations,demo:!enabled,cached:true};
-        let translations=safe.map(s=>({id:s.id,text:s.text}));
+        let translations=safe.map(s=>({id:s.id,text:s.text})),partial=false;
         const translatable=safe.filter(s=>shouldTranslate(s.text));
         if(enabled&&translatable.length){
           const unique=new Map();for(const item of translatable)if(!unique.has(item.text))unique.set(item.text,item);
           const protectedItems=[...unique.values()].map(s=>({id:s.id,source:s.text,...protectText(s.text)})),input=protectedItems.map(({id,text})=>({id,text}));
           const latex=p.source_text?flattenLatex({'main.tex':p.source_text}):'';
           const parsed=await callLlm({preset:'layout-translation',maxOutputTokens:4096,input:JSON.stringify({segments:input,latex_context:latex?latexSourceContext(prepareLatex(latex),input):''})});
-          if(!Array.isArray(parsed.segments)||parsed.segments.length!==input.length)throw new Error('invalid translation');
-          const output=new Map();for(const segment of parsed.segments){if(typeof segment.id!=='string'||typeof segment.text!=='string'||!segment.text.trim()||segment.text.length>4000||output.has(segment.id))throw new Error('invalid translation');output.set(segment.id,segment.text);}
-          const bySource=new Map();for(const item of protectedItems){if(!output.has(item.id))throw new Error('missing translation');bySource.set(item.source,restoreText(output.get(item.id),item.values));}
+          if(!Array.isArray(parsed.segments))throw new Error('invalid translation');
+          const output=new Map();for(const segment of parsed.segments){if(typeof segment?.id!=='string'||typeof segment.text!=='string'||segment.text.length>4000||output.has(segment.id))throw new Error('invalid translation');output.set(segment.id,segment.text);}
+          // 빈·누락·보존 항목이 깨진 조각은 원문을 유지한다. 이런 결과는 캐시하지 않아 다음 요청에서 다시 번역한다.
+          const bySource=new Map(),kept=[];
+          for(const item of protectedItems){const text=output.get(item.id);if(!text?.trim()){kept.push(`${item.id}:${text===undefined?'missing':'empty'}`);continue;}try{bySource.set(item.source,restoreText(text,item.values));}catch{kept.push(`${item.id}:placeholder`);}}
+          if(kept.length)console.error('layout translation kept originals:',p.id,page,kept.join(','));
+          if(!bySource.size)throw new Error('no segment translated');
+          partial=kept.length>0;
           translations=safe.map(s=>({id:s.id,text:bySource.get(s.text)||s.text}));
         }
+        if(partial)return {translations,demo:false,cached:false};
         if(shared)await pool.query('INSERT INTO shared_translations(version_id,page,source_hash,mode,translations) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[p.shared_version_id,page,sourceHash,mode,JSON.stringify(translations)]);
         else await pool.query('INSERT INTO private_translations(library_item_id,page,source_hash,mode,translations) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[p.id,page,sourceHash,mode,JSON.stringify(translations)]);
         return {translations,demo:!enabled,cached:false};

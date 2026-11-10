@@ -29,11 +29,11 @@ test('an unclosed bracket of digits does not stall citation protection',()=>{
 
 test('PostgreSQL layout translation is batched, protected, cached and never uses a real API',{skip:!url},async()=>{
  const name=`sunlight_layout_${process.pid}`,admin=new pg.Client({connectionString:url}),target=new URL(url),before={};target.pathname=`/${name}`;
- let pool,server,mock,requests=0,dropToken=false,lastBody,lastInput=[];
+ let pool,server,mock,requests=0,dropToken=false,blank=false,lastBody,lastInput=[];
  for(const key of ['SUNLIGHT_AI','OPENAI_API_KEY','OPENAI_BASE_URL','OPENAI_MODEL'])before[key]=process.env[key];
  try{
   await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
-  mock=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;requests++;lastBody=JSON.parse(body);const input=JSON.parse(lastBody.input);lastInput=input.segments;const segments=input.segments.map(s=>({id:s.id,text:'번역 '+(dropToken?s.text.replace(/⟦P0⟧/,''):s.text)}));res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'resp_test',object:'response',status:'completed',output:[{id:'msg_test',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:JSON.stringify({segments}),annotations:[]}]}]}))});
+  mock=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;requests++;lastBody=JSON.parse(body);const input=JSON.parse(lastBody.input);lastInput=input.segments;const segments=input.segments.map((s,i)=>({id:s.id,text:blank&&i===0?'':'번역 '+(dropToken?s.text.replace(/⟦P0⟧/,''):s.text)}));res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'resp_test',object:'response',status:'completed',output:[{id:'msg_test',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:JSON.stringify({segments}),annotations:[]}]}]}))});
   await new Promise(r=>mock.listen(0,'127.0.0.1',r));
   Object.assign(process.env,{SUNLIGHT_AI:'true',OPENAI_API_KEY:'mock-only',OPENAI_MODEL:'gpt-6-luna',OPENAI_BASE_URL:`http://127.0.0.1:${mock.address().port}/v1`});
   const segments=[{id:'s0',text:'The model reaches 93.5% accuracy [7].'},{id:'s1',text:'E = mc²'},{id:'s2',text:'The method improves performance.'},{id:'s3',text:'The method improves performance.'}];
@@ -48,8 +48,12 @@ test('PostgreSQL layout translation is batched, protected, cached and never uses
   assert.equal(result.demo,false);assert.equal(lastBody.store,false);assert.equal(lastBody.model,'gpt-6-luna');
   assert.equal(result.translations[0].text,'번역 The model reaches 93.5% accuracy [7].');assert.equal(result.translations[1].text,'E = mc²');assert.equal(result.translations[3].text,'번역 The method improves performance.');
   assert.equal(lastInput.length,2);assert.equal(requests,1);assert.equal((await(await post(1)).json()).cached,true);assert.equal(requests,1);
-  dropToken=true;assert.equal((await post(2)).status,502);assert.equal(requests,2);dropToken=false;assert.equal((await post(2)).status,200);assert.equal(requests,3);
-  assert.equal((await post(0)).status,400);assert.equal((await post(3,[segments[0],segments[0]])).status,400);assert.equal(requests,3);
+  // A broken placeholder or an empty segment keeps that segment's original text and the page is not cached.
+  dropToken=true;let partial=await post(2);assert.equal(partial.status,200);partial=await partial.json();assert.equal(partial.translations[0].text,segments[0].text);assert.equal(partial.translations[2].text,'번역 The method improves performance.');assert.equal(requests,2);
+  assert.equal((await post(5,[segments[0]])).status,502);assert.equal(requests,3);dropToken=false;
+  blank=true;partial=await(await post(2)).json();assert.equal(partial.translations[0].text,segments[0].text);assert.equal(partial.translations[2].text,'번역 The method improves performance.');assert.equal(requests,4);blank=false;
+  assert.equal((await(await post(2)).json()).translations[0].text,'번역 The model reaches 93.5% accuracy [7].');assert.equal(requests,5);assert.equal((await(await post(2)).json()).cached,true);assert.equal(requests,5);
+  assert.equal((await post(0)).status,400);assert.equal((await post(3,[segments[0],segments[0]])).status,400);assert.equal(requests,5);
   assert.equal(Number((await pool.query('SELECT count(*) FROM shared_translations')).rows[0].count),2);
   assert.equal((await post(4,[{id:'s0',text:'A sentence that is not in the paper.'}])).status,200);
   assert.equal(Number((await pool.query('SELECT count(*) FROM private_translations')).rows[0].count),1);

@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {addVersion,enqueueEnrichment,lockCatalog} from './catalog.js';
-import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv} from '../metadata.js';
+import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv,pdfTitle} from '../metadata.js';
 
 const run=promisify(execFile);
 // LaTeX source is only needed by server-side AI routes.
@@ -48,8 +48,10 @@ export function postgresPaperRoutes(app,pool,root) {
       const c=await pool.connect();
       try {
         await c.query('BEGIN');
-        const v=await addVersion(c,sharedRoot,buffer,{title:meta?.title||identity.title||'',text:content,sourceText,arxivId:identity.arxivId,doi:meta?.doi,origin:arxivId?'arxiv':'upload'});
-        const id=await addToLibrary(c,userId,v,{arxivId:identity.arxivId,metaTitle:meta?.title||identity.title||'',title});
+        const verifiedTitle=meta?.title||identity.title||'';
+        const v=await addVersion(c,sharedRoot,buffer,{title:verifiedTitle,text:content,sourceText,arxivId:identity.arxivId,doi:meta?.doi,origin:arxivId?'arxiv':'upload'});
+        // 공용 레지스트리 제목은 외부에서 확인한 값만 쓰고, PDF 자체 제목은 개인 서재 표시에만 쓴다.
+        const id=await addToLibrary(c,userId,v,{arxivId:identity.arxivId,metaTitle:verifiedTitle||pdfTitle(info.stdout,content),title});
         await c.query('COMMIT');return withoutSource(await getPaper(pool,userId,id));
       }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}
     } finally {unlinkSync(temp);}
@@ -85,7 +87,7 @@ export function postgresPaperRoutes(app,pool,root) {
       if(!response.ok)throw new Error('arXiv에서 논문을 가져오지 못했습니다.');
       if(Number(response.headers.get('content-length'))>30*1024*1024)throw new Error('파일 크기가 30MB를 초과합니다.');
       const bytes=Buffer.from(await response.arrayBuffer());if(bytes.length>30*1024*1024)throw new Error('파일 크기가 30MB를 초과합니다.');
-      const [source,metadata]=await Promise.all([latexSource(id).catch(()=>''),arxivMetadata(id).catch(()=>null)]);
+      const [source,metadata]=await Promise.all([latexSource(id).catch(error=>{console.error('arXiv source fetch failed:',id,error.code||error.name);return ''}),arxivMetadata(id).catch(error=>{console.error('arXiv metadata fetch failed:',id,error.code||error.name);return null})]);
       res.status(201).json(await addPdf(req.userId,bytes,`arXiv ${id}`,id,metadata,source));
     }catch(error){res.status(400).json({error:error.message});}
   });
