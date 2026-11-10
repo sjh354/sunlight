@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {callLlm,presetFingerprint} from '../llm/client.js';
+import {callLlm,describeError,presetFingerprint} from '../llm/client.js';
 import {relevantContext,latexSourceContext} from '../context.js';
 import {flattenLatex,prepareLatex} from '../latex.js';
 import {shouldTranslate,protectText,restoreText} from '../../shared/layout.js';
@@ -29,7 +29,7 @@ export function postgresAiRoutes(app,pool) {
     const rows=action==='ask'?(await pool.query('SELECT role,content FROM messages WHERE library_item_id=$1 ORDER BY sequence DESC LIMIT 8',[p.id])).rows.reverse():[];
     const history=rows.map(item=>`${item.role}: ${item.content.slice(0,800)}`).join('\n');
     const generate=()=>callLlm({preset:action,maxOutputTokens:action==='translate'?Math.min(1600,Math.max(350,Math.ceil(selection.length*.7))):1000,input:`논문 제목: ${p.title}\n\n관련 문맥:\n${context}\n\n선택한 텍스트:\n${selection}\n\n최근 대화:\n${history}\n\n질문: ${question}`});
-    try{const key=hash({model,version:1,action,selection,context,question,title:p.title,preset:presetFingerprint(action)});const result=action==='ask'?{text:await generate(),cached:false}:await cached(p,key,generate);if(!result.text)throw new Error('empty response');if(action==='ask')await saveMessages(p,question,result.text);res.json({demo:false,...result});}catch{res.status(502).json({error:'OpenAI API 요청에 실패했습니다. 키, 모델 접근 권한 및 네트워크를 확인해 주세요.'});}
+    try{const key=hash({model,version:1,action,selection,context,question,title:p.title,preset:presetFingerprint(action)});const result=action==='ask'?{text:await generate(),cached:false}:await cached(p,key,generate);if(!result.text)throw new Error('empty response');if(action==='ask')await saveMessages(p,question,result.text);res.json({demo:false,...result});}catch(error){console.error('ai request failed:',p.id,describeError(error));res.status(502).json({error:'OpenAI API 요청에 실패했습니다. 키, 모델 접근 권한 및 네트워크를 확인해 주세요.'});}
   });
   app.post('/api/image-explanation',async(req,res)=>{
     const p=await getPaper(pool,req.userId,req.body.paperId);if(!p)return res.sendStatus(404);
@@ -40,7 +40,7 @@ export function postgresAiRoutes(app,pool) {
       const context=pageText?`선택된 이미지와 같은 페이지의 텍스트 (연결 여부 미확인):\n${pageText.slice(0,4500)}`:relevantContext(source,'figure table method results',4500);
       const key=hash({model,version:1,action:'image',image,context,title:p.title,preset:presetFingerprint('image-explanation')});
       const result=await cached(p,key,()=>callLlm({preset:'image-explanation',maxOutputTokens:1000,input:[{role:'user',content:[{type:'input_text',text:`논문: ${p.title}\n본문 맥락: ${context}`},{type:'input_image',image_url:image,detail:'auto'}]}]}));res.json({demo:false,...result});
-    }catch{res.status(502).json({error:'이미지 설명을 생성하지 못했습니다.'});}
+    }catch(error){console.error('image explanation failed:',p.id,describeError(error));res.status(502).json({error:'이미지 설명을 생성하지 못했습니다.'});}
   });
   app.post('/api/papers/:id/layout-translation',async(req,res)=>{
     const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
@@ -77,6 +77,6 @@ export function postgresAiRoutes(app,pool) {
         return {translations,demo:!enabled,cached:false};
       })().finally(()=>pending.delete(key)));
       res.json(await pending.get(key));
-    }catch{res.status(502).json({error:'번역 결과의 형식이나 보존 항목을 확인하지 못했습니다. 원본은 변경되지 않았습니다.'});}
+    }catch(error){console.error('layout translation failed:',p.id,describeError(error));res.status(502).json({error:'번역 결과의 형식이나 보존 항목을 확인하지 못했습니다. 원본은 변경되지 않았습니다.'});}
   });
 }

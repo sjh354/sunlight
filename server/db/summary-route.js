@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {callLlm,presetFingerprint} from '../llm/client.js';
+import {callLlm,describeError,presetFingerprint} from '../llm/client.js';
 import {flattenLatex,prepareLatex} from '../latex.js';
 import {getPaper} from './paper-routes.js';
 
@@ -38,6 +38,6 @@ export function postgresSummaryRoute(app,pool) {
         return {...result,keywords:result.keywords||[],demo:!enabled,cached:false};
       })().finally(()=>pending.delete(key)));
       res.json(await pending.get(key));
-    }catch {res.status(502).json({error:'요약을 생성하지 못했습니다. 잠시 후 다시 시도해 주세요.'});}
+    }catch(error){console.error('summary failed:',p.id,describeError(error));res.status(502).json({error:'요약을 생성하지 못했습니다. 잠시 후 다시 시도해 주세요.'});}
   });
 }

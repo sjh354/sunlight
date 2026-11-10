@@ -8,11 +8,15 @@ export function presetFingerprint(name){
   if(!presets[name])throw new Error('Unknown LLM preset');
   return createHash('sha256').update(JSON.stringify(presets[name])).digest('hex').slice(0,16);
 }
+// 잘린 문자열의 짝 없는 서로게이트는 API가 잘못된 JSON으로 거부하므로 U+FFFD로 바꾼다.
+const wellFormed=value=>typeof value==='string'?value.toWellFormed():Array.isArray(value)?value.map(wellFormed):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([key,item])=>[key,wellFormed(item)])):value;
+// 실패 원인 진단용 로그 문자열. 오류 메시지에 섞일 수 있는 API 키는 가린다.
+export const describeError=error=>[error?.name,error?.status??error?.code,String(error?.message??error).replace(/sk-[\w*.-]+/g,'sk-***').slice(0,300)].filter(x=>x!==undefined&&x!=='').join(' ');
 export async function callLlm({preset,input,maxOutputTokens}){
   const config=presets[preset];if(!config)throw new Error('Unknown LLM preset');
   if(Array.isArray(input)&&input.some(message=>Array.isArray(message.content)&&message.content.some(part=>part.type==='input_file'||(part.type==='input_image'&&preset!=='image-explanation'))))throw new Error('Image or file input is not allowed for this preset');
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,maxRetries:0,timeout:60000});
-  const response=await client.responses.create({model:process.env.OPENAI_MODEL||'gpt-6-luna',store:false,max_output_tokens:maxOutputTokens,reasoning:{effort:'none'},instructions:config.system_prompt,input,...(config.response_format?{text:{format:config.response_format}}:{})});
+  const response=await client.responses.create({model:process.env.OPENAI_MODEL||'gpt-6-luna',store:false,max_output_tokens:maxOutputTokens,reasoning:{effort:'none'},instructions:config.system_prompt,input:wellFormed(input),...(config.response_format?{text:{format:config.response_format}}:{})});
   if(response.status!=='completed')throw new Error(`LLM response incomplete: ${response.incomplete_details?.reason||response.status}`);
   if(response.output?.some(item=>item.type==='message'&&item.content?.some(part=>part.type==='refusal')))throw new Error('LLM response refused');
   const result=response.output_text?.trim();if(!result)throw new Error('LLM response empty');
