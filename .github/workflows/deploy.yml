@@ -1,8 +1,10 @@
 name: Verify local CI and deploy
 on:
   pull_request:
+    paths-ignore: ['planning/**']
   push:
     branches: [main]
+    paths-ignore: ['planning/**']
   workflow_dispatch:
 permissions:
   contents: read
