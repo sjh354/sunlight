@@ -130,6 +130,8 @@ def publish(result, source, policy, directory):
 def run(args):
     docker('buildx', 'version', capture_output=True)
     if git(ROOT, 'status', '--porcelain').strip(): raise RuntimeError('먼저 변경 사항을 커밋하세요.')
+    node_version=command(['node','--version'],capture_output=True).stdout.decode().strip()
+    if int(node_version.lstrip('v').split('.')[0])<24: raise RuntimeError('브라우저 검사는 Node.js 24 이상이 필요합니다.')
     commit = git(ROOT, 'rev-parse', 'HEAD').decode().strip(); digest = source_digest(ROOT, commit)
     policy = json.loads((ROOT / POLICY).read_text())
     if args.publish and not (KEY_DIR / 'key.pem').exists(): raise RuntimeError('먼저 ./scripts/ci.sh init-key를 실행하세요.')
@@ -139,17 +141,25 @@ def run(args):
         except BlockingIOError: raise RuntimeError('다른 로컬 CI가 실행 중입니다.') from None
         result = {'schema':'sunlight-ci/v1','repository':policy['repository'],'commit_sha':commit,
                   'source_digest':digest,'policy_digest':policy_digest(ROOT),'toolchain':policy['toolchain'],
-                  'created_at':datetime.now(timezone.utc).isoformat(),'runner':socket.gethostname(),'checks':{},'artifacts':{}}
+                  'created_at':datetime.now(timezone.utc).isoformat(),'runner':socket.gethostname(),'browser_node':node_version,'checks':{},'artifacts':{}}
         with tempfile.TemporaryDirectory(prefix='source-', dir=directory) as temporary:
             source = Path(temporary); snapshot(ROOT, commit, source)
+            # Browser tests run on the Mac with Chromium's sandbox enabled; no production environment is passed.
+            with tempfile.TemporaryDirectory(prefix='browser-', dir=directory) as browser_dir:
+                browser_source=Path(browser_dir);snapshot(ROOT,commit,browser_source)
+                env={key:os.environ[key] for key in ('PATH','HOME','USER','TMPDIR') if key in os.environ};env['CI']='1'
+                command(['npm','ci'],cwd=browser_source,env=env)
+                command(['npx','playwright','install','--only-shell','chromium'],cwd=browser_source,env=env)
+                command(['node','--test','test/pdf-reader.browser.test.js'],cwd=browser_source,env=env)
+                verify_snapshot(ROOT,commit,browser_source)
             tool = 'sunlight-ci-test:' + sha((source / 'scripts/ci/Dockerfile').read_bytes()+canonical(policy['toolchain'])+native_platform().encode()).split(':')[1][:20]
             docker('buildx','build','--load','--platform',native_platform(),'--build-arg','NODE_IMAGE='+policy['toolchain']['node_image'],'-t',tool,'-f',source/'scripts/ci/Dockerfile',source/'scripts/ci')
             network='sunlight-ci-'+uuid.uuid4().hex[:12]; docker('network','create',network,capture_output=True)
             try:
                 with database(policy,network) as url:
                     docker('run','--rm','--network',network,'--memory=3g','--cpus=2','-v',f'{source}:/workspace','-w','/workspace',
-                           '-e','SUNLIGHT_TEST_POSTGRES='+url,'-e','SUNLIGHT_AI=false','-e','PLAYWRIGHT_BROWSERS_PATH=/ms-playwright',tool,'bash','-ec',
-                           'npm ci; PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install --only-shell chromium; chmod -R a+rX /ms-playwright; chown -R node:node /workspace; runuser -u node -- bash -ec "npm test; python3 test/test_local_ci.py; python3 test/resolve-arxiv-identities.test.py; python3 test/resolve-arxiv-doi.test.py; npm run build"')
+                           '-e','SUNLIGHT_TEST_POSTGRES='+url,'-e','SUNLIGHT_AI=false',tool,'bash','-ec',
+                           "npm ci; node --test --test-skip-pattern='^(PDF selection|library title)' ; python3 test/test_local_ci.py; python3 test/resolve-arxiv-identities.test.py; python3 test/resolve-arxiv-doi.test.py; npm run build")
                     result['checks']['tests']='passed'
                     image=policy['images']['app']+':source-'+digest.split(':')[1]
                     docker('buildx','build','--load','--provenance=false','--platform',policy['toolchain']['platform'],

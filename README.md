@@ -44,7 +44,7 @@ API 키 없이 피인용 500회 이상의 arXiv 논문과 그중 5편 이상이 
 
 ## 로컬 CI와 자동 배포
 
-코드를 커밋한 뒤 `./scripts/ci.sh run --publish`를 실행하면 커밋 스냅샷을 Docker에서 검사하고, 격리된 PostgreSQL과 브라우저 테스트 및 운영 이미지 검사를 마친 뒤 이미지와 서명된 완료 기록을 GHCR에 게시합니다. 검사는 기존 운영 데이터나 비밀을 사용하지 않습니다. Docker Buildx, Git, Python 3, OpenSSL 3, GitHub CLI와 GHCR 게시 권한이 필요합니다. 테스트는 PC의 CPU에 맞는 Linux에서, 운영 이미지는 `linux/amd64`로 빌드합니다.
+코드를 커밋한 뒤 `./scripts/ci.sh run --publish`를 실행하면 커밋 스냅샷을 Docker와 Mac에서 검사하고, 격리된 PostgreSQL·샌드박스 브라우저 테스트 및 운영 이미지 검사를 마친 뒤 이미지와 서명된 완료 기록을 GHCR에 게시합니다. 검사는 기존 운영 데이터나 비밀을 사용하지 않습니다. Docker Buildx, Git, Python 3, OpenSSL 3, GitHub CLI와 GHCR 게시 권한이 필요합니다. DB 및 서버 검사는 PC의 CPU에 맞는 Linux Docker에서, 브라우저 검사는 Mac의 Chromium 샌드박스에서 실행합니다. 운영 이미지는 `linux/amd64`로 빌드합니다.
 
 처음 설정할 때 `./scripts/ci.sh init-key`로 이 PC의 서명 키를 만들고 공개 키 파일을 커밋합니다. 개인 키는 `~/.config/sunlight/local-ci/`에만 보관합니다. 검사 컨테이너에는 개인 키와 GitHub 인증을 전달하지 않습니다. 기록은 PC의 실행 결과 선언이며 독립적인 실행 증명은 아닙니다.
 
