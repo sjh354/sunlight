@@ -21,3 +21,20 @@ export function latexSourceContext(source,segments,limit=1200){
   for(let i=0;i<text.length;i+=1000){const chunk=text.slice(i,i+1400);const lower=chunk.toLowerCase();const score=terms.reduce((n,term)=>n+(lower.includes(term)?1:0),0);if(score>bestScore){bestScore=score;best=chunk}}
   return best.slice(0,limit);
 }
+
+// Match only a distinctive caption; an inferred match is sent as context, not a fact.
+export function figureSourceContext(source,caption,limit=4500){
+  const latex=String(source||''),terms=words(String(caption||'').replace(/^(?:fig(?:ure)?\.?|table)\s*\d+[.:]?/i,''));
+  if(terms.length<3)return '';
+  let best=null,bestScore=0;
+  for(const match of latex.matchAll(/\\begin\{(figure|table)\*?\}([\s\S]*?)\\end\{\1\*?\}/g)){
+    const body=match[0],cap=/\\caption(?:\[[^\]]*\])?\s*\{/g.exec(body);if(!cap)continue;
+    let depth=1,end=cap.index+cap[0].length;const start=end;for(;end<body.length&&depth;end++){if(body[end]==='{')depth++;else if(body[end]==='}')depth--}if(depth)continue;
+    const candidate=body.slice(start,end-1).toLowerCase(),score=terms.filter(term=>candidate.includes(term)).length/terms.length;
+    if(score>bestScore){bestScore=score;best=body}
+  }
+  if(!best||bestScore<.6)return '';
+  const label=best.match(/\\label\s*\{([^{}]+)\}/)?.[1];
+  const references=label?latex.split(/\n\s*\n/).filter(part=>part.includes(`{${label}}`)&&!part.includes('\\label')).slice(0,3).join('\n'):'';
+  return (`LaTeX에서 캡션을 기준으로 추정한 관련 그림 또는 표:\n${best}\n관련 본문:\n${references}`).slice(0,limit);
+}
