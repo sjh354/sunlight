@@ -1,0 +1,44 @@
+# Sunlight 기획
+
+Sunlight가 사용자에게 무엇을 보여주고 어떤 규칙으로 동작해야 하는지 정하는 기획 문서다. 구현 방식과 기술 선택은 [DESIGN.md](../DESIGN.md), 준비·실행 방법은 [README.md](../README.md)에 둔다.
+
+## 서비스 개요
+
+- 대상: 영어 논문을 많이 읽는 연구자·학생. 운영자가 허용한 Google 계정만 사용한다.
+- 해결할 문제: PDF 뷰어, 번역기, 챗봇, 서지 관리 도구를 오가며 읽느라 흐름이 끊긴다.
+- 핵심 가치
+  - 원본 지면을 그대로 둔 채 선택한 문장을 번역·설명하고 논문에 대해 질문한다.
+  - 하이라이트·주석·노트·대화가 논문 단위로 쌓인다.
+  - 인용 관계를 따라 다음에 읽을 논문을 찾는다.
+
+## 기능 범위
+
+| 영역 | 현재 제공 | 제공하지 않음 |
+|---|---|---|
+| 라이브러리 | PDF 업로드, arXiv 가져오기, 공용 논문 검색, 읽을 목록, 폴더·태그·레이팅·노트, 휴지통 복원 | 영구 삭제, 다른 사용자와 서재 공유 |
+| 리더 | PDF 보기·확대·문서 검색, 선택 메뉴(설명·하이라이트·주석·번역·질문), 레이아웃 유지 번역, 이미지 설명, 요약·키워드, 대화, 인용 카드 | 다른 사용자와 주석 공유 |
+| 그래프 | 내 라이브러리 기준 인용 그래프, 탐색 깊이·피인용수 하한, 미연결 논문과 이유 | 관계 상대 PDF 자동 가져오기, 제목 유사도로 논문 연결 |
+
+## 문서 목록
+
+| 문서 | 내용 |
+|---|---|
+| [policy/account-and-data.md](policy/account-and-data.md) | 로그인, 공용·개인 데이터 범위, 삭제, 입력 제한 |
+| [policy/paper-identity.md](policy/paper-identity.md) | 논문 식별·병합, 외부 전송 범위, 공개 범위 |
+| [policy/ai.md](policy/ai.md) | AI 모드, 기능별 동작, 비용·전송, 실패 처리 |
+| [screens.md](screens.md) | 화면별 구성과 동작 명세 |
+| [flows/user-flow.drawio](flows/user-flow.drawio) | 화면 흐름 |
+| [flows/paper-identity.drawio](flows/paper-identity.drawio) | 업로드 논문 식별 흐름 |
+| [wireframes/](wireframes/) | 라이브러리·그래프·리더 와이어프레임(`.excalidraw`) |
+
+## 열어보는 방법
+
+- VS Code: 저장소를 열면 추천 확장으로 Excalidraw(`pomdtr.excalidraw-editor`)와 Draw.io Integration(`hediet.vscode-drawio`)이 표시된다. 설치하면 `.excalidraw`, `.drawio` 파일을 편집기에서 바로 열고 고칠 수 있다.
+- 웹: 확장 없이 [excalidraw.com](https://excalidraw.com), [app.diagrams.net](https://app.diagrams.net)에서 파일을 열 수 있다.
+- Claude Code: 프로젝트 설정(`.claude/settings.json`)에 draw.io 플러그인이 등록되어 있어 흐름도를 `.drawio` 파일로 만들고 고칠 수 있다.
+
+## 작성 규칙
+
+- 정책이 바뀌면 `policy/`를 먼저 고친 뒤 구현한다. 구현 방식의 결정은 DESIGN.md에 쓴다.
+- 와이어프레임의 번호(①②…)는 screens.md의 항목 번호와 맞춘다.
+- 정하지 않은 사항은 각 문서 끝의 `열린 질문`에 둔다. 결정하면 본문으로 옮기고 질문에서 지운다.
