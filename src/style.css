@@ -37,3 +37,4 @@ input,textarea,select{background-color:var(--surface);color:var(--text)}.chat te
 @media(max-width:800px){.library-main.graph-view{overflow:auto}.graph-section{flex:none;min-height:650px}.graph-canvas{min-height:360px}.graph-zoom button{min-width:44px;min-height:44px}.note-cell{max-width:none;white-space:normal}}
 .text-reader{width:min(100%,760px);color:var(--text)}.text-notice{line-height:1.5;color:var(--text-2)}.text-page{width:100%;padding:24px;margin:0 0 16px;background:var(--surface);border-radius:8px}.text-page h2{font-size:14px;color:var(--text-3)}.text-page p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:16px}
 .pdf-scroll::after{content:'';display:block;flex:none;width:1px;height:calc(100% - 30px)}
+.text-annotation{text-decoration:underline dotted var(--primary);text-decoration-thickness:2px;cursor:pointer}
