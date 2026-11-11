@@ -26,6 +26,7 @@ Sunlight가 사용자에게 무엇을 보여주고 어떤 규칙으로 동작해
 | [policy/account-and-data.md](policy/account-and-data.md) | 로그인, 공용·개인 데이터 범위, 삭제, 입력 제한 |
 | [policy/paper-identity.md](policy/paper-identity.md) | 논문 식별·병합, 외부 전송 범위, 공개 범위 |
 | [policy/ai.md](policy/ai.md) | AI 모드, 기능별 동작, 비용·전송, 실패 처리 |
+| [design.md](design.md) | 디자인 시스템: 색 토큰(라이트·다크), 글꼴, 형태, 로고 |
 | [screens.md](screens.md) | 화면별 구성과 동작 명세 |
 | [flows/user-flow.drawio](flows/user-flow.drawio) | 화면 흐름 |
 | [flows/paper-identity.drawio](flows/paper-identity.drawio) | 업로드 논문 식별 흐름 |
