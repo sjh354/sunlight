@@ -48,23 +48,6 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   await page.getByRole('button',{name:'번역과 도구'}).click();assert.equal(await page.locator('.assistant-panel').count(),1);
   await page.getByRole('button',{name:'번역과 도구'}).click();assert.equal(await page.locator('.assistant-panel').count(),0);
   assert.equal(await page.getByRole('button',{name:'우측 사이드바 열기'}).isVisible(),false);
-  const oldWidth=await page.locator('#page-1').evaluate(el=>el.getBoundingClientRect().width);
-  await page.locator('.pdf-scroll').evaluate(el=>{
-    const r=el.getBoundingClientRect(),x=r.left+80,y=r.top+80;
-    const touch=(id,cx)=>new Touch({identifier:id,target:el,clientX:cx,clientY:y});
-    el.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[touch(1,x),touch(2,x+80)]}));
-    el.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[touch(1,x-30),touch(2,x+110)]}));
-    el.dispatchEvent(new TouchEvent('touchend',{bubbles:true,touches:[],changedTouches:[touch(1,x-30),touch(2,x+110)]}));
-  });
-  await page.waitForFunction(width=>document.querySelector('#page-1').getBoundingClientRect().width>width*1.3,oldWidth);
-  await page.waitForFunction(()=>{const slot=document.querySelector('#page-1'),layer=slot.querySelector('.textLayer');return layer&&Math.abs(Number(layer.style.getPropertyValue('--scale-factor'))-slot.getBoundingClientRect().width/612)<.01&&layer.querySelectorAll('span').length>=2});
-  const pinchWidth=await page.locator('#page-1').evaluate(el=>el.getBoundingClientRect().width);
-  await page.locator('.pdf-scroll').evaluate(el=>{const r=el.getBoundingClientRect(),t=new Touch({identifier:1,target:el,clientX:r.left+80,clientY:r.top+80});for(let i=0;i<2;i++){el.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[t]}));el.dispatchEvent(new TouchEvent('touchend',{bubbles:true,cancelable:true,touches:[],changedTouches:[t]}))}});
-  await page.waitForFunction(width=>document.querySelector('#page-1').getBoundingClientRect().width>width*1.5,pinchWidth);
-  await page.waitForFunction(()=>{const slot=document.querySelector('#page-1'),layer=slot.querySelector('.textLayer');return layer&&Math.abs(Number(layer.style.getPropertyValue('--scale-factor'))-slot.getBoundingClientRect().width/612)<.01&&layer.querySelectorAll('span').length>=2});
-
-
-
   assert.equal(await page.getByRole('button',{name:'텍스트 보기'}).count(),0);
   await page.locator('#page-2 .textLayer span').first().waitFor();
   const selectPdf=async (startPage,startIndex,endPage=startPage,endIndex=startIndex)=>page.evaluate(({startPage,startIndex,endPage,endIndex})=>{
@@ -87,6 +70,25 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   await page.locator('.dialog textarea').fill('주석 내용');await page.getByRole('button',{name:'저장',exact:true}).click();
   await page.locator('#page-1 .annotation-marker').waitFor();
   await page.locator('#page-1 .annotation-marker').click();assert.match(await page.locator('.result-popup').innerText(),/주석 내용/);
+  await page.setViewportSize({width:390,height:844});await page.locator('.scale-label').click();await page.locator('#page-1').scrollIntoViewIfNeeded();
+  const oldWidth=await page.locator('#page-1').evaluate(el=>el.getBoundingClientRect().width);
+  await page.locator('.pdf-scroll').evaluate(el=>{
+    const r=el.getBoundingClientRect(),x=r.left+80,y=r.top+80;
+    const touch=(id,cx)=>new Touch({identifier:id,target:el,clientX:cx,clientY:y});
+    el.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[touch(1,x),touch(2,x+80)]}));
+    el.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[touch(1,x-30),touch(2,x+110)]}));
+    el.dispatchEvent(new TouchEvent('touchend',{bubbles:true,touches:[],changedTouches:[touch(1,x-30),touch(2,x+110)]}));
+  });
+  await page.waitForFunction(width=>document.querySelector('#page-1').getBoundingClientRect().width>width*1.3,oldWidth);
+  await page.waitForFunction(()=>{const slot=document.querySelector('#page-1'),layer=slot.querySelector('.textLayer');return layer&&Math.abs(Number(layer.style.getPropertyValue('--scale-factor'))-slot.getBoundingClientRect().width/612)<.01&&layer.querySelectorAll('span').length>=2});
+  const pinchWidth=await page.locator('#page-1').evaluate(el=>el.getBoundingClientRect().width);
+  await page.locator('.pdf-scroll').evaluate(el=>{const r=el.getBoundingClientRect(),t=new Touch({identifier:1,target:el,clientX:r.left+80,clientY:r.top+80});for(let i=0;i<2;i++){el.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[t]}));el.dispatchEvent(new TouchEvent('touchend',{bubbles:true,cancelable:true,touches:[],changedTouches:[t]}))}});
+  await page.waitForFunction(width=>document.querySelector('#page-1').getBoundingClientRect().width>width*1.5,pinchWidth);
+  await page.waitForFunction(()=>{const slot=document.querySelector('#page-1'),layer=slot.querySelector('.textLayer');return layer&&Math.abs(Number(layer.style.getPropertyValue('--scale-factor'))-slot.getBoundingClientRect().width/612)<.01&&layer.querySelectorAll('span').length>=2});
+
+
+
+
 });
 
 test('library title alone opens PDF while the rest of its row opens details',async t=>{
