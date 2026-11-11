@@ -46,6 +46,12 @@ export function postgresLibraryRoutes(app,pool) {
     const result=await pool.query(`UPDATE library_items SET deleted_at=${value} WHERE id=$1 AND user_id=$2`,[req.params.id,req.userId]);
     res.sendStatus(result.rowCount?204:404);
   });
+  // Permanent delete only empties the trash; personal records cascade, shared registry data stays.
+  app.delete('/api/papers/:id',async(req,res)=>{
+    if(!validId(req.params.id))return res.sendStatus(404);
+    const result=await pool.query('DELETE FROM library_items WHERE id=$1 AND user_id=$2 AND deleted_at IS NOT NULL',[req.params.id,req.userId]);
+    res.sendStatus(result.rowCount?204:404);
+  });
   for(const type of ['highlights','annotations']) {
     const annotation=type==='annotations';
     app.get(`/api/papers/:id/${type}`,async(req,res)=>{

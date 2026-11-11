@@ -1,5 +1,12 @@
 import {identifierOf} from './catalog-routes.js';
 
+// Why a library paper is or is not in the shared citation graph yet.
+export function linkStatus(work){
+ if(work?.openalex_id)return 'linked';
+ if(['pending','running'].includes(work?.identity_status))return 'identifying';
+ return ['not_found','no_identifier','failed'].includes(work?.status)?work.status:'pending';
+}
+
 // Library papers join the shared citation graph through their registry work.
 export function libraryGraphRoutes(app,pool){
  let active=0;
@@ -21,7 +28,7 @@ export function libraryGraphRoutes(app,pool){
    for(const paper of papers){
     const work=byId.get(paper.work_id);
     // Upload papers wait for the OpenAlex lookup; the status says why one is missing.
-    if(!work?.openalex_id){unmatched.push({id:paper.id,title:paper.title,status:['pending','running'].includes(work?.identity_status)?'identifying':['not_found','no_identifier','failed'].includes(work?.status)?work.status:'pending'});continue;}
+    if(!work?.openalex_id){unmatched.push({id:paper.id,title:paper.title,status:linkStatus(work)});continue;}
     if(!own.has(work.id))own.set(work.id,paper);
    }
    const roots=[...own.keys()].sort(),nodes=new Map(),edges=new Map();
