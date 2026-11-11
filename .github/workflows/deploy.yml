@@ -11,7 +11,7 @@ permissions:
   packages: write
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     services:
       postgres:
         image: postgres:17-alpine
