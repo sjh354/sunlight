@@ -42,6 +42,14 @@ DOI는 PDF 텍스트에서 후보를 찾아 논문 제목과 Crossref 메타데�
 
 API 키 없이 피인용 500회 이상의 arXiv 논문과 그중 5편 이상이 공통으로 인용한 대상의 메타데이터를 모으려면 DB 마이그레이션 후 `DATA_ROOT`와 `DATABASE_URL`이 설정된 환경에서 `node scripts/run-catalog-keyless.mjs`를 실행합니다. `--pilot=20`은 별도 작업 디렉터리에서 최대 20개 기준 논문만 시험합니다. 결과와 재개 지점은 `DATA_ROOT/catalog-keyless-full`에 보관하며 같은 DB에 대한 중복 실행은 차단합니다. 원문 요청은 한 번에 한 건씩, 요청 사이 최소 3초입니다. 429 또는 5xx에 Retry-After가 있으면 최대 1시간까지 기다린 뒤 한 번 재시도하며, 더 긴 대기나 재시도 후에도 제한이 지속되면 중단합니다. 429에 재시도 시간이 없어도 중단합니다. 연도별 결과가 바뀌거나 1만 건을 넘으면 불완전한 결과를 승인하지 않고 중단하므로 기존 작업 디렉터리를 보존한 채 새 수집을 시작해야 합니다. OpenAlex 데이터는 조회 도중 변할 수 있어 결과는 원자적 스냅샷이 아닙니다. 자동 배포로 앱 컨테이너가 교체되면 수집이 중단될 수 있으며 재실행 시 저장된 페이지와 검증 묶음을 재사용합니다.
 
+## 로컬 CI와 자동 배포
+
+코드를 커밋한 뒤 `./scripts/ci.sh run --publish`를 실행하면 커밋 스냅샷을 Docker와 Mac에서 검사하고, 격리된 PostgreSQL·샌드박스 브라우저 테스트 및 운영 이미지 검사를 마친 뒤 이미지와 서명된 완료 기록을 GHCR에 게시합니다. 검사는 기존 운영 데이터나 비밀을 사용하지 않습니다. Docker Buildx, Git, Python 3, OpenSSL 3, GitHub CLI와 GHCR 게시 권한이 필요합니다. DB 및 서버 검사는 PC의 CPU에 맞는 Linux Docker에서, 브라우저 검사는 Mac의 Chromium 샌드박스에서 실행합니다. 운영 이미지는 `linux/amd64`로 빌드합니다.
+
+처음 설정할 때 `./scripts/ci.sh init-key`로 이 PC의 서명 키를 만들고 공개 키 파일을 커밋합니다. 개인 키는 `~/.config/sunlight/local-ci/`에만 보관합니다. 검사 컨테이너에는 개인 키와 GitHub 인증을 전달하지 않습니다. 기록은 PC의 실행 결과 선언이며 독립적인 실행 증명은 아닙니다.
+
+GitHub Actions는 PR의 병합 결과와 서명된 기록을 비교합니다. `main`에서는 같은 이미지를 재빌드하지 않고 커밋 SHA 태그로 연결한 뒤 기존 infra에 배포를 요청합니다. 소스·권한·정책·이미지 digest가 다르면 검증이 실패합니다. main에 다른 변경이 들어와 PR의 병합 결과가 바뀌었다면 작업 브랜치에 반영하고 로컬 CI를 다시 실행합니다. 게시만 실패한 경우 `./scripts/ci.sh publish`로 재시도합니다. 검사 기록과 로그는 Git에서 제외된 `build/local-ci/`에 남습니다.
+
 ## Docker 배포
 
 `docker build -t sunlight .`로 이미지를 빌드합니다. `/data`에 영속 디렉터리를 마운트하고 환경 파일에 `OPENAI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_ORIGIN`, `PUBLIC_HOST`, `ALLOWED_EMAILS`를 설정합니다. Google OAuth의 승인된 리디렉션 URI에 `https://sunlight.sjh354.xyz/api/auth/callback`을 등록해야 합니다. 서비스는 프록시 뒤에서 HTTPS로 공개하며 컨테이너 포트는 3001입니다.

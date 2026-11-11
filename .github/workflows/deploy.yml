@@ -1,66 +1,32 @@
-name: CI and deploy
+name: Verify local CI and deploy
 on:
+  pull_request:
   push:
     branches: [main]
-    paths-ignore: ['planning/**']
   workflow_dispatch:
-  pull_request:
-    paths-ignore: ['planning/**']
 permissions:
   contents: read
   packages: write
 jobs:
-  check:
-    runs-on: ubuntu-22.04
-    services:
-      postgres:
-        image: postgres:17-alpine
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signed local CI and promote image
         env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: test-only-password
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      SUNLIGHT_TEST_POSTGRES: postgresql://postgres:test-only-password@127.0.0.1:5432/postgres
-      SUNLIGHT_AI: 'false'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
-      - run: npm ci
-      - run: PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install --with-deps --only-shell chromium
-      - run: npm test
-      - run: python3 test/resolve-arxiv-identities.test.py && python3 test/resolve-arxiv-doi.test.py
-      - run: npm run build
-  build:
-    if: github.event_name != 'pull_request'
-    needs: check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          push: true
-          tags: ghcr.io/sjh354/sunlight:${{ github.sha }}
-  dispatch:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: peter-evans/repository-dispatch@v3
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            python3 scripts/ci_verify.py
+          else
+            python3 scripts/ci_verify.py --promote "$GITHUB_SHA"
+          fi
+      - name: Request existing infra deploy
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: peter-evans/repository-dispatch@v3
         with:
           token: ${{ secrets.SERVER_DISPATCH_TOKEN }}
           repository: sjh354/infra

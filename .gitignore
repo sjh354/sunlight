@@ -3,3 +3,4 @@ dist/
 .data/
 .env
 __pycache__/
+build/local-ci/
