@@ -17,7 +17,7 @@ function fixturePdf() {
 test('PDF and text views keep confirmed selections on the same page and position',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});
   await server.listen();t.after(()=>server.close());
-  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:2});
   const highlights=[],annotations=[],posts=[];let serial=0,aiRequests=0;
   await page.route('**/api/**',async route=>{
