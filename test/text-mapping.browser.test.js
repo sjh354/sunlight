@@ -59,7 +59,10 @@ test('PDF and text views keep confirmed selections on the same page and position
   const originalRect=await page.evaluate(()=>{const box=document.querySelector('#page-1 .page').getBoundingClientRect(),range=document.createRange();range.selectNodeContents(document.querySelectorAll('#page-1 .textLayer span')[1]);const r=range.getBoundingClientRect();return {x:(r.x-box.x)/box.width,y:(r.y-box.y)/box.height,w:r.width/box.width,h:r.height/box.height}});
   for(const key of ['x','y','w','h'])assert.ok(Math.abs(sourceRect[key]-originalRect[key])<.003,`${key} differs`);
   // Zoom and rotation-like viewport changes preserve the original position.
+  const oldSpan=await page.locator('#page-1 .textLayer span').first().elementHandle();
   await page.getByRole('button',{name:'확대',exact:true}).click();
+  await page.waitForFunction(span=>!span.isConnected,oldSpan);
+  await page.locator('#page-1 .textLayer span').nth(1).waitFor();
   await page.setViewportSize({width:844,height:390});
   await page.waitForFunction(()=>document.querySelector('#page-1 .highlight')&&document.querySelectorAll('#page-1 .textLayer span').length>1);
   const overlap=await page.evaluate(()=>{const span=document.querySelectorAll('#page-1 .textLayer span')[1],mark=document.querySelector('#page-1 .highlight'),r=document.createRange();r.selectNodeContents(span);const a=r.getBoundingClientRect(),b=mark.getBoundingClientRect();return Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))/a.width});
