@@ -4,7 +4,7 @@ import {createServer} from 'vite';
 import {chromium} from 'playwright';
 
 function fixturePdf() {
-  const streams=['BT /F1 18 Tf 72 720 Td (Repeated words) Tj 0 -35 Td (Repeated words) Tj ET','BT /F1 18 Tf 72 720 Td (Another page) Tj ET'];
+  const streams=['BT /F1 18 Tf 72 720 Td (Repeated words) Tj 0 -35 Td (Repeated words) Tj ET 80 460 200 140 re S BT /F1 12 Tf 80 430 Td (Figure 1: Experimental results) Tj ET','BT /F1 18 Tf 72 720 Td (Another page) Tj ET'];
   const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>'];
   streams.forEach((stream,i)=>{objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents ${4+i*2} 0 R >>`,`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`)});
   objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
@@ -19,11 +19,11 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:2});
-  const highlights=[],annotations=[],posts=[];let serial=0,aiRequests=0;
+  const highlights=[],annotations=[],posts=[];let serial=0,aiRequests=0,imageRequests=0;
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname,method=route.request().method();
     if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
-    if(path==='/api/ai')aiRequests++;
+    if(path==='/api/ai')aiRequests++;if(path==='/api/image-explanation'){imageRequests++;return route.fulfill({json:{text:'그림 설명'}})}
     const type=path.includes('annotations')?'annotations':'highlights',rows=type==='annotations'?annotations:highlights;
     if(path.endsWith('/batch')){
       const data=route.request().postDataJSON();posts.push(data);
@@ -41,6 +41,13 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   });
   const url=`http://127.0.0.1:${server.httpServer.address().port}/paper/1`;
   await page.goto(url);await page.locator('#page-1 .textLayer span').first().waitFor();
+  await page.locator('#page-1 .figure-area').waitFor();
+  await page.locator('#page-1 .figure-area').evaluate(el=>{const r=el.getBoundingClientRect(),target=el.parentElement.querySelector('.textLayer'),t=new Touch({identifier:1,target,clientX:r.left+r.width/2,clientY:r.top+r.height/2});target.dispatchEvent(new TouchEvent('touchstart',{touches:[t],bubbles:true}));});
+  await page.getByText('그림 설명',{exact:true}).waitFor();assert.equal(imageRequests,1);
+  await page.locator('.result-popup button').click();
+  await page.getByRole('button',{name:'번역과 도구'}).click();assert.equal(await page.locator('.assistant-panel').count(),1);
+  await page.getByRole('button',{name:'번역과 도구'}).click();assert.equal(await page.locator('.assistant-panel').count(),0);
+  assert.equal(await page.getByRole('button',{name:'우측 사이드바 열기'}).isVisible(),false);
   assert.equal(await page.getByRole('button',{name:'텍스트 보기'}).count(),0);
   await page.locator('#page-2 .textLayer span').first().waitFor();
   const selectPdf=async (startPage,startIndex,endPage=startPage,endIndex=startIndex)=>page.evaluate(({startPage,startIndex,endPage,endIndex})=>{
@@ -51,7 +58,7 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   },{startPage,startIndex,endPage,endIndex});
   await selectPdf(1,1,2,0);await page.getByRole('button',{name:'하이라이트 H'}).click();
   await page.waitForFunction(()=>document.querySelector('#page-1 .highlight')&&document.querySelector('#page-2 .highlight'));
-  assert.deepEqual(posts[0].groups.map(g=>[g.page,g.text]),[[1,'Repeated words'],[2,'Another page']]);
+  assert.deepEqual(posts[0].groups.map(g=>[g.page,g.text]),[[1,'Repeated wordsFigure 1: Experimental results'],[2,'Another page']]);
   assert.equal(aiRequests,0);
   const overlap=await page.evaluate(()=>{const span=document.querySelectorAll('#page-1 .textLayer span')[1],mark=document.querySelector('#page-1 .highlight'),r=document.createRange();r.selectNodeContents(span);const a=r.getBoundingClientRect(),b=mark.getBoundingClientRect();return Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))/a.width});
   assert.ok(overlap>.98);
@@ -63,4 +70,35 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   await page.locator('.dialog textarea').fill('주석 내용');await page.getByRole('button',{name:'저장',exact:true}).click();
   await page.locator('#page-1 .annotation-marker').waitFor();
   await page.locator('#page-1 .annotation-marker').click();assert.match(await page.locator('.result-popup').innerText(),/주석 내용/);
+  await page.setViewportSize({width:390,height:844});await page.locator('.scale-label').click();await page.locator('#page-1').scrollIntoViewIfNeeded();
+  const oldWidth=await page.locator('#page-1').evaluate(el=>el.getBoundingClientRect().width);
+  await page.locator('.pdf-scroll').evaluate(el=>{
+    const r=el.getBoundingClientRect(),x=r.left+80,y=r.top+80;
+    const touch=(id,cx)=>new Touch({identifier:id,target:el,clientX:cx,clientY:y});
+    el.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[touch(1,x),touch(2,x+80)]}));
+    el.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[touch(1,x-30),touch(2,x+110)]}));
+    el.dispatchEvent(new TouchEvent('touchend',{bubbles:true,touches:[],changedTouches:[touch(1,x-30),touch(2,x+110)]}));
+  });
+  await page.waitForFunction(width=>document.querySelector('#page-1').getBoundingClientRect().width>width*1.3,oldWidth);
+  await page.waitForFunction(()=>{const slot=document.querySelector('#page-1'),layer=slot.querySelector('.textLayer');return layer&&Math.abs(Number(layer.style.getPropertyValue('--scale-factor'))-slot.getBoundingClientRect().width/612)<.01&&layer.querySelectorAll('span').length>=2});
+  const pinchWidth=await page.locator('#page-1').evaluate(el=>el.getBoundingClientRect().width);
+  await page.locator('.pdf-scroll').evaluate(el=>{const r=el.getBoundingClientRect(),t=new Touch({identifier:1,target:el,clientX:r.left+80,clientY:r.top+80});for(let i=0;i<2;i++){el.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[t]}));el.dispatchEvent(new TouchEvent('touchend',{bubbles:true,cancelable:true,touches:[],changedTouches:[t]}))}});
+  await page.waitForFunction(width=>document.querySelector('#page-1').getBoundingClientRect().width>width*1.5,pinchWidth);
+  await page.waitForFunction(()=>{const slot=document.querySelector('#page-1'),layer=slot.querySelector('.textLayer');return layer&&Math.abs(Number(layer.style.getPropertyValue('--scale-factor'))-slot.getBoundingClientRect().width/612)<.01&&layer.querySelectorAll('span').length>=2});
+
+
+
+
+});
+
+test('library title alone opens PDF while the rest of its row opens details',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:800}});
+  const paper={id:'1',title:'A short title',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers'?[paper]:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);const cell=page.locator('td').first();await cell.waitFor();
+  const rect=await cell.boundingBox();await page.mouse.click(rect.x+rect.width-8,rect.y+rect.height/2);
+  await page.getByRole('heading',{name:'논문 정보'}).waitFor();assert.equal(new URL(page.url()).pathname,'/');
+  await page.getByRole('link',{name:'A short title'}).click();assert.equal(new URL(page.url()).pathname,'/paper/1');
 });

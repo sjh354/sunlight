@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {callLlm,describeError,presetFingerprint} from '../llm/client.js';
-import {relevantContext,latexSourceContext} from '../context.js';
+import {relevantContext,latexSourceContext,figureSourceContext} from '../context.js';
 import {flattenLatex,prepareLatex} from '../latex.js';
 import {shouldTranslate,protectText,restoreText} from '../../shared/layout.js';
 import {getPaper} from './paper-routes.js';
@@ -37,7 +37,7 @@ export function postgresAiRoutes(app,pool) {
     if(!enabled)return res.json({demo:true,text:'데모 모드: 이미지 영역을 선택했습니다. 실제 설명은 AI 활성화 후 생성됩니다.'});
     try {
       const source=sourceFor(p),page=Number(req.body.page),pageText=source===p.text&&Number.isSafeInteger(page)&&page>0?p.text.split('\f')[page-1]:'';
-      const context=pageText?`선택된 이미지와 같은 페이지의 텍스트 (연결 여부 미확인):\n${pageText.slice(0,4500)}`:relevantContext(source,'figure table method results',4500);
+      const caption=String(req.body.caption||'').slice(0,500);const matched=figureSourceContext(p.source_text,caption);const context=[caption&&`PDF에서 감지한 캡션: ${caption}`,matched,pageText?`같은 페이지의 텍스트 (연결 여부 미확인):\n${pageText.slice(0,2500)}`:relevantContext(source,caption||'figure table method results',2500)].filter(Boolean).join('\n\n');
       const key=hash({model,version:1,action:'image',image,context,title:p.title,preset:presetFingerprint('image-explanation')});
       const result=await cached(p,key,()=>callLlm({preset:'image-explanation',maxOutputTokens:1000,input:[{role:'user',content:[{type:'input_text',text:`논문: ${p.title}\n본문 맥락: ${context}`},{type:'input_image',image_url:image,detail:'auto'}]}]}));res.json({demo:false,...result});
     }catch(error){console.error('image explanation failed:',p.id,describeError(error));res.status(502).json({error:'이미지 설명을 생성하지 못했습니다.'});}
