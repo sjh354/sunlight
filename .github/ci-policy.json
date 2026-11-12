@@ -4,6 +4,7 @@
   "attestations": "ghcr.io/sjh354/sunlight",
   "images": {"app": "ghcr.io/sjh354/sunlight"},
   "checks": ["tests", "image"],
+  "source_exclude": ["planning/"],
   "toolchain": {
     "platform": "linux/amd64",
     "node_image": "node:24-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9",

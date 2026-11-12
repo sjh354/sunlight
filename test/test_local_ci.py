@@ -27,7 +27,7 @@ class LocalCiTest(unittest.TestCase):
         ci.command([ci.openssl(), 'genpkey', '-algorithm', 'ED25519', '-out', str(self.root / 'key')], capture_output=True)
         public = ci.command([ci.openssl(), 'pkey', '-in', str(self.root / 'key'), '-pubout'], capture_output=True).stdout.decode()
         (self.root / ci.KEYS).write_text(json.dumps({'test-pc': public}))
-        self.payload = {'schema': 'sunlight-ci/v1', 'repository': self.policy['repository'],
+        self.payload = {'schema': ci.SCHEMA, 'repository': self.policy['repository'],
                         'source_digest': ci.sha(b'source'), 'policy_digest': ci.policy_digest(self.root),
                         'toolchain': self.policy['toolchain'], 'key_id': 'test-pc',
                         'checks': {name: 'passed' for name in self.policy['checks']},

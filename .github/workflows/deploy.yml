@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths-ignore: ['planning/**']
   workflow_dispatch:
+concurrency:
+  group: deploy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
   packages: write
@@ -33,4 +36,4 @@ jobs:
           token: ${{ secrets.SERVER_DISPATCH_TOKEN }}
           repository: sjh354/infra
           event-type: deploy-request
-          client-payload: '{"service":"sunlight","sha":"${{ github.sha }}"}'
+          client-payload: '{"service":"${{ github.event.repository.name }}","sha":"${{ github.sha }}"}'
