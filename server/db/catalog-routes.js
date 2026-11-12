@@ -22,10 +22,9 @@ export function catalogRoutes(app,pool) {
     const rows=(await pool.query(req.query.direction==='incoming'
       ? `SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id FROM citations c JOIN works w ON w.id=c.citing_work_id
          WHERE c.cited_work_id=$1 AND w.citation_count IS NOT NULL ORDER BY w.citation_count DESC,w.id LIMIT 101 OFFSET $2`
-      : `SELECT * FROM (SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id FROM citations c JOIN works w ON w.id=c.cited_work_id
-           WHERE c.citing_work_id=$1 AND w.citation_count IS NOT NULL
-         UNION ALL SELECT NULL,NULL,NULL,cited_openalex_id FROM pending_references WHERE citing_work_id=$1) r
-         ORDER BY citation_count DESC NULLS LAST,openalex_id LIMIT 101 OFFSET $2`,[workId,offset])).rows;
+      // 공용 목록에 아직 없는 참고 문헌(pending_references)은 OpenAlex ID만 있어 제목을 보일 수 없으므로 목록에서 뺀다.
+      : `SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id FROM citations c JOIN works w ON w.id=c.cited_work_id
+           WHERE c.citing_work_id=$1 AND w.citation_count IS NOT NULL ORDER BY w.citation_count DESC,openalex_id LIMIT 101 OFFSET $2`,[workId,offset])).rows;
     return {items:rows.slice(0,100),more:rows.length>100};
   }
   app.get('/api/works/:id/references',async(req,res)=>{

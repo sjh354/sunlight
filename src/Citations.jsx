@@ -26,9 +26,10 @@ function useRelations(api,path,direction,active){
 }
 
 function RelationList({state,load,empty}){
-  return <>{state.items.map((item,i)=><div className="relation-item" key={item.id||item.openalex_id||i}><a href={item.openalex_id} target="_blank" rel="noopener noreferrer">{item.title||<span className="muted">제목 정보 없음</span>}</a>{item.citation_count!=null&&<small>피인용 {item.citation_count.toLocaleString()}</small>}</div>)}
+  // 제목을 모르는 항목(공용 목록에 없는 참고 문헌)은 보여 줄 정보가 없어 뺀다.
+  return <>{state.items.filter(item=>item.title).map((item,i)=><div className="relation-item" key={item.id||item.openalex_id||i}><a href={item.openalex_id} target="_blank" rel="noopener noreferrer">{item.title}</a>{item.citation_count!=null&&<small>피인용 {item.citation_count.toLocaleString()}</small>}</div>)}
     {state.loading&&<p className="muted">불러오는 중…</p>}{state.error&&<p role="alert" className="muted">{state.error}</p>}
-    {state.loaded&&!state.loading&&!state.items.length&&!state.error&&<p className="muted">{empty}</p>}
+    {state.loaded&&!state.loading&&!state.items.some(item=>item.title)&&!state.error&&<p className="muted">{empty}</p>}
     {state.more&&state.loaded&&!state.loading&&<button className="more" onClick={load}>더 보기</button>}</>;
 }
 

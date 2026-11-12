@@ -49,7 +49,7 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   assert.equal((await(await call(alice,'/api/catalog?q=other')).json()).length,0);
   assert.equal((await fetch(base+'/api/catalog?q=test')).status,401);
   const outgoing=await(await call(alice,`/api/papers/${a.id}/catalog-references`)).json();
-  assert.deepEqual(outgoing.items.map(x=>x.openalex_id),[W(6),W(8),W(2)]);
+  assert.deepEqual(outgoing.items.map(x=>x.openalex_id),[W(6),W(8)],'references outside the registry have no title and are not listed');
   const incoming=await(await call(alice,`/api/papers/${a.id}/catalog-references?direction=incoming`)).json();
   assert.deepEqual(incoming.items.map(x=>x.title),['Graph paper','Below minimum']);
   const [graphPaper]=await(await call(alice,'/api/catalog?q=Graph')).json();
