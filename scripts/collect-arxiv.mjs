@@ -2,6 +2,7 @@ import {createReadStream,createWriteStream} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {once} from 'node:events';
 import {arxivMetadata} from '../server/metadata.js';
+import {openalexUrl} from '../server/openalex.js';
 import {prepareWork} from './prepare-openalex.mjs';
 
 const [input,output]=process.argv.slice(2);
@@ -16,7 +17,7 @@ for await(const line of lines){
   try {
     if(!/^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})$/i.test(id))throw Error('Invalid arXiv ID');
     const metadata=await arxivMetadata(id);if(!metadata?.title)throw Error('arXiv metadata unavailable');
-    const response=await fetch(`https://api.openalex.org/works/https://doi.org/${encodeURIComponent('10.48550/arxiv.'+id)}`,{signal:AbortSignal.timeout(30000)});
+    const response=await fetch(openalexUrl(`https://api.openalex.org/works/https://doi.org/${encodeURIComponent('10.48550/arxiv.'+id)}`),{signal:AbortSignal.timeout(30000)});
     if(!response.ok)throw Error(`OpenAlex HTTP ${response.status}`);
     const row=prepareWork(await response.json());
     if(!row.arxiv_ids.includes(id)||norm(metadata.title)!==norm(row.title))throw Error('Identity does not match');

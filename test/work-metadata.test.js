@@ -4,6 +4,7 @@ import pg from 'pg';
 import {applySchema} from '../server/db/schema.js';
 import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
 import {DAILY_REQUESTS,metadataStatus,pickMetadata,runMetadataOnce} from '../server/db/work-metadata.js';
+import {openalexUrl} from '../server/openalex.js';
 
 const W=n=>`https://openalex.org/W${n}`;
 const sample=(n,extra={})=>({id:W(n),cited_by_count:100+n,publication_year:2017,publication_date:'2017-06-12',type:'preprint',language:'en',
@@ -24,6 +25,16 @@ test('metadata keeps the useful fields and prefers a conference over arXiv',()=>
   assert.deepEqual(m.counts_by_year,[{year:2024,count:3},{year:2025,count:5}]);
   assert.equal(m.citation_percentile,.99);assert.equal(m.fwci,null);assert.equal(m.topic.field,'CS');
   assert.equal(pickMetadata(sample(2,{locations:[]})).venue,'arXiv (Cornell University)');
+});
+
+test('OpenAlex requests carry the API key only when one is configured',()=>{
+  const address='https://api.openalex.org/works?filter=openalex:W1|W2&select=id';
+  const saved=process.env.OPENALEX_API_KEY;
+  try{
+    delete process.env.OPENALEX_API_KEY;assert.equal(openalexUrl(address),address);
+    process.env.OPENALEX_API_KEY='test-key';const keyed=new URL(openalexUrl(address));
+    assert.equal(keyed.searchParams.get('api_key'),'test-key');assert.equal(keyed.searchParams.get('filter'),'openalex:W1|W2');
+  }finally{if(saved===undefined)delete process.env.OPENALEX_API_KEY;else process.env.OPENALEX_API_KEY=saved}
 });
 
 const url=process.env.SUNLIGHT_TEST_POSTGRES;

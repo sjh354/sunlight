@@ -1,12 +1,15 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {lockCatalog} from './catalog.js';
 import {getLibraryItem} from './paper-routes.js';
+import {openalexKey,openalexUrl} from '../openalex.js';
 
-// OpenAlex metadata for shared works. Requests go out one at a time, 100 works each, without an API key.
-// The keyless budget (about 1,000 list requests a day) is shared by everything on the server's address,
-// so this worker uses at most DAILY_REQUESTS of it and stops for the day when less than a fifth remains.
+// OpenAlex metadata for shared works. Requests go out one at a time, 100 works each.
+// Without OPENALEX_API_KEY the keyless budget (about 1,000 list requests a day) is shared by everything on the
+// server's address, so the worker uses at most DAILY_REQUESTS of it. A free key has about 10,000 a day and the
+// worker uses at most KEYED_DAILY_REQUESTS. Either way it stops for the day when less than a fifth remains.
 export const FIELDS='id,cited_by_count,publication_year,publication_date,type,language,primary_location,locations,authorships,primary_topic,keywords,abstract_inverted_index,counts_by_year,fwci,citation_normalized_percentile,open_access,is_retracted';
-export const DAILY_REQUESTS=400,BATCH=100;
+export const DAILY_REQUESTS=400,KEYED_DAILY_REQUESTS=2000,BATCH=100;
+const dailyRequests=()=>openalexKey()?KEYED_DAILY_REQUESTS:DAILY_REQUESTS;
 const openalexId=/^https:\/\/openalex\.org\/W\d+$/;
 const text=(value,max)=>typeof value==='string'&&value.trim()?value.trim().slice(0,max):null;
 const number=value=>typeof value==='number'&&Number.isFinite(value)?value:null;
@@ -56,14 +59,14 @@ const pause=(pool,seconds)=>pool.query(`UPDATE metadata_usage SET paused_until=n
 // Returns 'worked', 'idle' (nothing due) or 'limited' (daily cap or OpenAlex budget reached).
 export async function runMetadataOnce(pool,{fetcher=fetch}={}){
   const used=await usage(pool);
-  if(used.paused||used.requests>=DAILY_REQUESTS)return 'limited';
+  if(used.paused||used.requests>=dailyRequests())return 'limited';
   const rows=(await pool.query(`SELECT * FROM (SELECT DISTINCT ON (wi.work_id) wi.work_id,wi.value AS openalex_id,m.next_refresh_at FROM work_identifiers wi LEFT JOIN work_metadata m ON m.work_id=wi.work_id
     WHERE wi.kind='openalex' AND (m.work_id IS NULL OR m.next_refresh_at<=now()) ORDER BY wi.work_id,wi.value) due
     ORDER BY next_refresh_at NULLS FIRST,work_id LIMIT $1`,[BATCH])).rows.filter(r=>openalexId.test(r.openalex_id));
   if(!rows.length)return 'idle';
   await pool.query(`UPDATE metadata_usage SET requests=requests+1,last_run_at=now() WHERE day=${today}`);
   const url=`https://api.openalex.org/works?filter=openalex:${rows.map(r=>r.openalex_id.split('/').pop()).join('|')}&select=${FIELDS}&per-page=${BATCH}`;
-  const response=await fetcher(url,{signal:AbortSignal.timeout(60000),redirect:'error'});
+  const response=await fetcher(openalexUrl(url),{signal:AbortSignal.timeout(60000),redirect:'error'});
   const header=name=>Number(response.headers.get(name));
   if(response.status===429){await pause(pool,header('retry-after')||header('x-ratelimit-reset')||3600);return 'limited';}
   if(!response.ok)throw Error(`OpenAlex HTTP ${response.status}`);
@@ -117,7 +120,7 @@ export async function metadataStatus(pool){
     count(*) FILTER (WHERE status='ok')::int AS collected,count(*) FILTER (WHERE status='missing')::int AS missing,
     count(*) FILTER (WHERE next_refresh_at<=now())::int AS due,max(fetched_at) AS last_fetched_at FROM work_metadata`)).rows[0];
   const day=(await pool.query(`SELECT requests,works,paused_until>now() AS paused,last_run_at FROM metadata_usage WHERE day=${today}`)).rows[0];
-  const value={...counts,today:{requests:day?.requests||0,limit:DAILY_REQUESTS,works:day?.works||0,paused:Boolean(day?.paused)},last_run_at:day?.last_run_at||null};
+  const value={...counts,today:{requests:day?.requests||0,limit:dailyRequests(),works:day?.works||0,paused:Boolean(day?.paused)},last_run_at:day?.last_run_at||null};
   cached={at:Date.now(),value};
   return value;
 }
