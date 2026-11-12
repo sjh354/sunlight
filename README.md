@@ -28,9 +28,17 @@ Google Cloud에서 OAuth 동의 화면을 설정하고 웹 애플리케이션 �
 
 AI 기능을 사용하면 선택된 본문과 논문 텍스트 일부가 OpenAI API로 전송되며 사용량이 과금될 수 있습니다. 키는 서버에서만 읽고 `.env`는 Git에서 제외됩니다. 문서 데이터는 `.data/`에 저장됩니다.
 
+## 웹 문서 캡처
+
+Chrome 또는 Edge의 확장 프로그램 관리 화면에서 개발자 모드를 켜고 `extension/`을 압축 해제된 확장으로 로드합니다. 서버는 기본적으로 이 확장의 출처 `chrome-extension://ninlemiciglicpikfhikcdljbbckjopg`를 허용하며, `SUNLIGHT_EXTENSION_ORIGINS`로 허용 목록을 변경할 수 있습니다. 확장 설정의 서비스 주소는 기본적으로 운영 주소이며, 로컬 개발 서버를 사용하면 `http://127.0.0.1:5173`으로 바꿉니다. 주소 접근 권한을 허용하고 서비스에 로그인한 다음 웹 페이지에서 확장 아이콘의 `서재에 저장`을 누릅니다. 본문 판별이 틀리면 `전체 페이지로 저장`을 사용합니다.
+
+캡처 PDF와 요약·번역 결과는 개인 데이터입니다. 원본 페이지는 브라우저에서만 읽고 서버는 원본 주소에 접속하지 않습니다. 같은 주소와 본문이 이미 서재에 있으면 기존 항목으로 연결합니다. 캡처 중 페이지를 정리한 뒤 원상 복원하며 탭을 새로고침하지 않습니다.
+
+기존 DB에는 백업 후 `node server/db/migrate-web-capture.js`를 실행해야 합니다. 자동 배포는 기존 이관과 마찬가지로 백업 후 일회성 이관을 실행합니다.
+
 ## 검증
 
-`PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install --only-shell chromium`으로 브라우저 검사 도구를 준비한 뒤 `npm run build`, `npm test`를 실행합니다. PostgreSQL 통합 검증은 데이터베이스 생성 권한이 있는 테스트 전용 인스턴스에서 `SUNLIGHT_TEST_POSTGRES=postgresql://... npm test`로 실행합니다. PDF는 최대 100MB입니다(Cloudflare 요청 본문 한도). arXiv 가져오기는 PDF를 저장하고, 공개 LaTeX 원본이 제공되면 AI의 문서 맥락에 활용합니다.
+`PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install chromium`으로 확장 로드가 가능한 Chromium을 준비한 뒤 `npm run build`, `npm test`를 실행합니다. PostgreSQL 통합 검증은 데이터베이스 생성 권한이 있는 테스트 전용 인스턴스에서 `SUNLIGHT_TEST_POSTGRES=postgresql://... npm test`로 실행합니다. PDF는 최대 100MB입니다(Cloudflare 요청 본문 한도이며 multipart 오버헤드 포함). arXiv 가져오기는 PDF를 저장하고, 공개 LaTeX 원본이 제공되면 AI의 문서 맥락에 활용합니다.
 
 DOI는 PDF 텍스트에서 후보를 찾아 논문 제목과 Crossref 메타데이터를 대조합니다. 후보가 없을 때 PDF의 제목·저자가 본문과 일치하면 Crossref에서 검색합니다. arXiv 가져오기와 확인된 arXiv ID도 논문 식별에 사용합니다. 외부 메타데이터가 없거나 대조에 실패한 파일은 임의로 다른 논문과 합치지 않습니다. PDF 바이트 해시는 동일 파일을 한 번만 저장하는 데 사용하고, 파일이 다른 판본은 별도로 보관합니다.
 

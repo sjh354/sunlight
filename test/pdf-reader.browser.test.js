@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {chromium} from 'playwright';
 
-function fixturePdf() {
-  const streams=['BT /F1 18 Tf 72 720 Td (Repeated words) Tj 0 -35 Td (Repeated words) Tj ET 80 460 200 140 re S BT /F1 12 Tf 80 430 Td (Figure 1: Experimental results) Tj ET','BT /F1 18 Tf 72 720 Td (Another page) Tj ET'];
+function fixturePdf(streams=['BT /F1 18 Tf 72 720 Td (Repeated words) Tj 0 -35 Td (Repeated words) Tj ET 80 460 200 140 re S BT /F1 12 Tf 80 430 Td (Figure 1: Experimental results) Tj ET','BT /F1 18 Tf 72 720 Td (Another page) Tj ET']) {
   const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>'];
   streams.forEach((stream,i)=>{objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents ${4+i*2} 0 R >>`,`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`)});
   objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
@@ -107,4 +106,22 @@ test('library title alone opens PDF while the rest of its row opens details',asy
   const rect=await cell.boundingBox();await page.mouse.click(rect.x+rect.width-8,rect.y+rect.height/2);
   await page.getByRole('heading',{name:'논문 정보'}).waitFor();assert.equal(new URL(page.url()).pathname,'/');
   await page.getByRole('link',{name:'A short title'}).click();assert.equal(new URL(page.url()).pathname,'/paper/1');
+});
+
+test('web capture translation shows a long page only after every batch succeeds',async t=>{
+ const stream=Array.from({length:320},(_,i)=>`BT /F1 8 Tf ${20+(i%8)*72} ${760-Math.floor(i/8)*18} Td (Word${i}) Tj ET`).join('\n');
+ const pdf=fixturePdf([stream,'BT /F1 12 Tf 72 720 Td (Other page) Tj ET']);
+ const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+ const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());const page=await browser.newPage({viewport:{width:1200,height:900}});const batches=[];let fail=true;
+ await page.route('**/api/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/file'))return route.fulfill({body:pdf,contentType:'application/pdf'});
+  if(path.endsWith('/layout-translation')){const req=route.request().postDataJSON();batches.push(req.segments.length);return route.fulfill({json:{demo:false,complete:!(fail&&batches.length===2),translations:req.segments.map(x=>({id:x.id,text:'번역 '+x.text}))}})}
+  const paper={id:'1',title:'Web',has_pdf:true,webCapture:{url:'https://example.com/',siteName:'Example',capturedAt:'2026-11-12T12:00:00Z'},rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
+  const data=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1'?paper:path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[];return route.fulfill({json:data});
+ });
+ await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);await page.locator('#page-1 .textLayer span').first().waitFor();
+ await page.locator('#page-1 .page-translate').click();await page.getByRole('alert').waitFor();assert.deepEqual(batches,[300,20]);assert.equal(await page.locator('#page-1 .translated-fragment').count(),0);
+ fail=false;await page.locator('#page-1 .page-translate').click();await page.waitForFunction(()=>document.querySelectorAll('#page-1 .translated-fragment').length===320);assert.deepEqual(batches,[300,20,300,20]);
+ assert.equal(await page.getByRole('button',{name:'인용 관계'}).count(),0);
 });

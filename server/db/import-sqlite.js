@@ -81,6 +81,9 @@ try {
   }
   // Applied after the import so imported papers are queued for OpenAlex linking.
   await client.query(readFileSync(new URL('./registry-migration.sql', import.meta.url), 'utf8'));
+  await client.query(readFileSync(new URL('./identity-migration.sql', import.meta.url), 'utf8'));
+  await client.query(readFileSync(new URL('./metadata-migration.sql', import.meta.url), 'utf8'));
+  await client.query(readFileSync(new URL('./web-capture-migration.sql', import.meta.url), 'utf8'));
   await client.query('COMMIT');
   console.log(JSON.stringify(counts));
 } catch (error) {

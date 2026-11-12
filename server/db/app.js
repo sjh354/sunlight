@@ -10,10 +10,11 @@ import {postgresAiRoutes} from './ai-routes.js';
 import {catalogRoutes} from './catalog-routes.js';
 import {libraryGraphRoutes} from './library-graph.js';
 import {metadataRoutes,publicMetadataRoutes} from './work-metadata.js';
+import {webCaptureRoutes} from './web-capture-routes.js';
 
 export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:5})}={}) {
   const app=express();
-  app.use((req,res,next)=>{const origin=req.get('origin');if(!['localhost','127.0.0.1',process.env.PUBLIC_HOST,process.env.INTERNAL_HOST].includes(req.hostname)||(origin&&origin!=='http://127.0.0.1:5173'&&origin!==`http://127.0.0.1:${Number(process.env.PORT)||3001}`&&origin!==process.env.PUBLIC_ORIGIN))return res.sendStatus(403);next();});
+  app.use((req,res,next)=>{const origin=req.get('origin'),allowed=String(process.env.SUNLIGHT_EXTENSION_ORIGINS??'chrome-extension://ninlemiciglicpikfhikcdljbbckjopg').split(',').map(x=>x.trim()).filter(x=>/^chrome-extension:\/\/[a-p]{32}$/.test(x));const extension=allowed.includes(origin)&&req.path==='/api/import/web'&&['POST','OPTIONS'].includes(req.method);if(!['localhost','127.0.0.1',process.env.PUBLIC_HOST,process.env.INTERNAL_HOST].includes(req.hostname)||(origin&&!extension&&origin!=='http://127.0.0.1:5173'&&origin!==`http://127.0.0.1:${Number(process.env.PORT)||3001}`&&origin!==process.env.PUBLIC_ORIGIN))return res.sendStatus(403);if(extension){res.set('Access-Control-Allow-Origin',origin);res.set('Access-Control-Allow-Credentials','true');res.set('Vary','Origin');if(req.method==='OPTIONS'){res.set('Access-Control-Allow-Methods','POST');res.set('Access-Control-Allow-Headers','Content-Type');return res.sendStatus(204)}}next();});
   if(process.env.PUBLIC_ORIGIN)app.set('trust proxy',1);
   app.get('/api/health',async(_req,res)=>{try{await pool.query('SELECT 1');res.json({ok:true});}catch{res.sendStatus(503);}});
   publicMetadataRoutes(app,pool);
@@ -29,12 +30,13 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
     req.userId=userIds.get(hash);next();
   });
   postgresPaperRoutes(app,pool,dataRoot);
+  webCaptureRoutes(app,pool,dataRoot);
   catalogRoutes(app,pool);
   libraryGraphRoutes(app,pool);
   metadataRoutes(app,pool);
   postgresLibraryRoutes(app,pool);
   postgresSummaryRoute(app,pool);
   postgresAiRoutes(app,pool);
-  app.use((err,req,res,next)=>{console.error('request failed:',err.code||err.name);res.status(400).json({error:err.code==='LIMIT_FILE_SIZE'?'파일 크기는 100MB 이하여야 합니다.':'요청을 처리하지 못했습니다.'});});
+  app.use((err,req,res,next)=>{console.error('request failed:',err.code||err.name);res.status(err.code==='LIMIT_FILE_SIZE'?413:400).json({error:err.code==='LIMIT_FILE_SIZE'?'파일 크기는 100MB 이하여야 합니다.':'요청을 처리하지 못했습니다.'});});
   return {app,pool};
 }

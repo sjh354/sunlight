@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
-const names=['paper-summary','layout-translation','translate','explain','ask','summary','image-explanation'];
+const names=['web-summary','paper-summary','layout-translation','translate','explain','ask','summary','image-explanation'];
 const presets=Object.fromEntries(names.map(name=>[name,JSON.parse(readFileSync(new URL(`./presets/${name}.json`,import.meta.url),'utf8'))]));
 export function presetFingerprint(name){
   if(!presets[name])throw new Error('Unknown LLM preset');

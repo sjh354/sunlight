@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Sunlight 웹 캡처",
+  "version": "0.1.0",
+  "description": "웹 문서를 Sunlight 서재에 저장합니다.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAhRHgYyBWRaSpILqL/yZ4rsBJzbhgKX5rDEW+8+Nv7D/IEfFcXDlRRfmblCqVdDShw0DICmp+qz3/Yr5965EoVVBygvZCRi7WAgJ8fnVhcmOqtCORL64lZMowOzn7cEOCDH23SiPlD4DeJqOnSf+LHHFo7hpv2sXfFmUPbwVQd8pZcozMbAiBNk6R6QqQpL6xgRNSU82qbb2WFSJxK56GmXH/SDsKmgbX7jYwhc0Wu7PNTb/Rx/b2ecngUwFDzH2BMTGFUZpITCdQAEkQVdrcn2/RR9DVBAr23KWFHrVExjRwM3wN/OWVG9leQOWXmvkf2OyGxqGAdgYgQlFwJ4Ru+wIDAQAB",
+  "permissions": [
+    "debugger",
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Sunlight 웹 캡처"
+  },
+  "options_page": "options.html"
+}

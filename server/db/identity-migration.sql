@@ -12,5 +12,5 @@ CREATE TABLE IF NOT EXISTS identity_jobs (
 CREATE INDEX IF NOT EXISTS identity_jobs_due_idx ON identity_jobs(next_run_at) WHERE status = 'pending';
 -- Uploads saved before this queue get one check of the arXiv ID printed in their text.
 INSERT INTO identity_jobs(work_id)
-SELECT DISTINCT v.work_id FROM versions v WHERE NOT EXISTS (SELECT 1 FROM work_identifiers wi WHERE wi.work_id = v.work_id)
+SELECT DISTINCT v.work_id FROM versions v WHERE v.origin <> 'web' AND NOT EXISTS (SELECT 1 FROM work_identifiers wi WHERE wi.work_id = v.work_id)
 ON CONFLICT DO NOTHING;

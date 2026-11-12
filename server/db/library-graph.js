@@ -24,7 +24,7 @@ export function libraryGraphRoutes(app,pool){
    const papers=(await client.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.version_id IS NOT NULL AS has_pdf,COALESCE(v.work_id,i.work_id) AS work_id,
      COALESCE(array_agg(DISTINCT t.tag) FILTER (WHERE t.tag IS NOT NULL),'{}') tags,COALESCE(array_agg(DISTINCT f.folder_id::text) FILTER (WHERE f.folder_id IS NOT NULL),'{}') folders
      FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN paper_tags t ON t.library_item_id=i.id LEFT JOIN paper_folders f ON f.library_item_id=i.id
-     WHERE i.user_id=$1 AND i.deleted_at IS NULL GROUP BY i.id,v.work_id ORDER BY i.id`,[req.userId])).rows
+     WHERE i.user_id=$1 AND i.deleted_at IS NULL AND (v.origin IS NULL OR v.origin <> 'web') GROUP BY i.id,v.work_id ORDER BY i.id`,[req.userId])).rows
      .filter(p=>(!tagFilter.length||p.tags.some(t=>tagFilter.includes(t)))&&(!folderFilter.length||p.folders.some(f=>folderFilter.includes(f.toLowerCase()))));
    const works=(await client.query(`SELECT w.id,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id,j.status,ij.status AS identity_status
      FROM works w LEFT JOIN enrichment_jobs j ON j.work_id=w.id LEFT JOIN identity_jobs ij ON ij.work_id=w.id WHERE w.id=ANY($1::uuid[])`,[[...new Set(papers.map(p=>p.work_id))]])).rows;

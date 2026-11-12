@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {applySchema} from '../server/db/schema.js';
 import {randomUUID} from 'node:crypto';
 import express from 'express';
 import pg from 'pg';
@@ -14,7 +14,7 @@ test('PostgreSQL private routes isolate folders and annotations across accounts'
   try {
     await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);
     pool=new pg.Pool({connectionString:target.href});
-    await pool.query(readFileSync(new URL('../server/db/schema.sql',import.meta.url),'utf8'));
+    await applySchema(pool);
     const [a,b,work,version,paper]=Array.from({length:5},()=>randomUUID());
     await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2),($3,$4)',[a,'a'.repeat(64),b,'b'.repeat(64)]);
     await pool.query('INSERT INTO works(id,title) VALUES($1,$2)',[work,'paper']);
@@ -48,7 +48,7 @@ test('PostgreSQL permanent delete only removes the owner\'s trashed item and its
   try {
     await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);
     pool=new pg.Pool({connectionString:target.href});
-    await pool.query(readFileSync(new URL('../server/db/schema.sql',import.meta.url),'utf8'));
+    await applySchema(pool);
     const [a,b,work,version,paper]=Array.from({length:5},()=>randomUUID());
     await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2),($3,$4)',[a,'a'.repeat(64),b,'b'.repeat(64)]);
     await pool.query('INSERT INTO works(id,title) VALUES($1,$2)',[work,'paper']);

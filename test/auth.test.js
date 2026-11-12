@@ -40,3 +40,25 @@ test('configured internal health host is accepted while unknown hosts are reject
   assert.equal(await status('unknown.example'),403);
  }finally{await new Promise(r=>server.close(r));if(previous===undefined)delete process.env.INTERNAL_HOST;else process.env.INTERNAL_HOST=previous}
 });
+
+test('extension origin is limited to web capture POST and preflight',async()=>{
+ const previous=process.env.SUNLIGHT_EXTENSION_ORIGINS,origin='chrome-extension://abcdefghijklmnopabcdefghijklmnop';process.env.SUNLIGHT_EXTENSION_ORIGINS=origin;
+ const server=await start(),url=`http://127.0.0.1:${server.address().port}`;
+ try{
+  const preflight=await fetch(url+'/api/import/web',{method:'OPTIONS',headers:{origin,'access-control-request-method':'POST','access-control-request-headers':'content-type'}});
+  assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-origin'),origin);assert.equal(preflight.headers.get('access-control-allow-credentials'),'true');
+  assert.equal((await fetch(url+'/api/import/web',{method:'POST',headers:{origin}})).status,401);
+  assert.equal((await fetch(url+'/api/papers',{headers:{origin}})).status,403);
+  assert.equal((await fetch(url+'/api/import/web',{method:'POST',headers:{origin:'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}})).status,403);
+ }finally{await new Promise(r=>server.close(r));if(previous===undefined)delete process.env.SUNLIGHT_EXTENSION_ORIGINS;else process.env.SUNLIGHT_EXTENSION_ORIGINS=previous}
+});
+
+test('bundled extension origin is allowed by default and can be disabled',async()=>{
+ const previous=process.env.SUNLIGHT_EXTENSION_ORIGINS,origin='chrome-extension://ninlemiciglicpikfhikcdljbbckjopg';delete process.env.SUNLIGHT_EXTENSION_ORIGINS;
+ const server=await start(),url=`http://127.0.0.1:${server.address().port}`;
+ try{
+  assert.equal((await fetch(url+'/api/import/web',{method:'OPTIONS',headers:{origin}})).status,204);
+  process.env.SUNLIGHT_EXTENSION_ORIGINS='';
+  assert.equal((await fetch(url+'/api/import/web',{method:'OPTIONS',headers:{origin}})).status,403);
+ }finally{await new Promise(r=>server.close(r));if(previous===undefined)delete process.env.SUNLIGHT_EXTENSION_ORIGINS;else process.env.SUNLIGHT_EXTENSION_ORIGINS=previous}
+});
