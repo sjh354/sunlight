@@ -12,16 +12,20 @@ export function libraryGraphRoutes(app,pool){
  let active=0;
  app.get('/api/library/graph',async(req,res)=>{
   const depth=Number(req.query.depth??2),priorDepth=Number(req.query.priorDepth??0),minimum=Number(req.query.minimum??500);
-  if(!Number.isSafeInteger(depth)||depth<0||depth>5||!Number.isSafeInteger(priorDepth)||priorDepth<0||priorDepth>5||!Number.isSafeInteger(minimum)||minimum<500||minimum>2147483647)return res.status(400).json({error:'탐색 설정을 확인해 주세요.'});
+  // 태그·폴더를 고르면 그중 하나라도 해당하는 라이브러리 논문만 시작점으로 쓴다(태그와 폴더를 함께 고르면 둘 다 맞아야 한다).
+  const tagFilter=[].concat(req.query.tag??[]).map(String),folderFilter=[].concat(req.query.folder??[]).map(String);
+  if(!Number.isSafeInteger(depth)||depth<0||depth>5||!Number.isSafeInteger(priorDepth)||priorDepth<0||priorDepth>5||!Number.isSafeInteger(minimum)||minimum<500||minimum>2147483647
+    ||tagFilter.length>50||folderFilter.length>50||tagFilter.some(t=>t.length>50)||folderFilter.some(id=>!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))return res.status(400).json({error:'탐색 설정을 확인해 주세요.'});
   if(active>=2)return res.status(429).json({error:'그래프 조회가 많습니다. 잠시 후 다시 시도해 주세요.'});
   active++;
   let client;
   try{
    client=await pool.connect();await client.query('BEGIN READ ONLY');await client.query("SET LOCAL statement_timeout = '5s'");
    const papers=(await client.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.version_id IS NOT NULL AS has_pdf,COALESCE(v.work_id,i.work_id) AS work_id,
-     COALESCE(array_agg(DISTINCT t.tag) FILTER (WHERE t.tag IS NOT NULL),'{}') tags
-     FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN paper_tags t ON t.library_item_id=i.id
-     WHERE i.user_id=$1 AND i.deleted_at IS NULL GROUP BY i.id,v.work_id ORDER BY i.id`,[req.userId])).rows;
+     COALESCE(array_agg(DISTINCT t.tag) FILTER (WHERE t.tag IS NOT NULL),'{}') tags,COALESCE(array_agg(DISTINCT f.folder_id::text) FILTER (WHERE f.folder_id IS NOT NULL),'{}') folders
+     FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN paper_tags t ON t.library_item_id=i.id LEFT JOIN paper_folders f ON f.library_item_id=i.id
+     WHERE i.user_id=$1 AND i.deleted_at IS NULL GROUP BY i.id,v.work_id ORDER BY i.id`,[req.userId])).rows
+     .filter(p=>(!tagFilter.length||p.tags.some(t=>tagFilter.includes(t)))&&(!folderFilter.length||p.folders.some(f=>folderFilter.includes(f.toLowerCase()))));
    const works=(await client.query(`SELECT w.id,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id,j.status,ij.status AS identity_status
      FROM works w LEFT JOIN enrichment_jobs j ON j.work_id=w.id LEFT JOIN identity_jobs ij ON ij.work_id=w.id WHERE w.id=ANY($1::uuid[])`,[[...new Set(papers.map(p=>p.work_id))]])).rows;
    const byId=new Map(works.map(work=>[work.id,work])),own=new Map(),unmatched=[];
