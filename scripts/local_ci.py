@@ -18,7 +18,7 @@ import tarfile
 import tempfile
 import time
 import uuid
-from ci_common import KEYS, POLICY, Registry, canonical, command, git, openssl, policy_digest, sha, source_digest, verify_envelope
+from ci_common import KEYS, POLICY, SCHEMA, Registry, canonical, command, git, openssl, policy_digest, sha, source_digest, verify_envelope
 
 ROOT = Path(__file__).resolve().parents[1]
 KEY_DIR = Path.home() / '.config/sunlight/local-ci'
@@ -139,7 +139,7 @@ def run(args):
     with (ROOT / 'build/local-ci/run.lock').open('w') as lock:
         try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError: raise RuntimeError('다른 로컬 CI가 실행 중입니다.') from None
-        result = {'schema':'sunlight-ci/v1','repository':policy['repository'],'commit_sha':commit,
+        result = {'schema':SCHEMA,'repository':policy['repository'],'commit_sha':commit,
                   'source_digest':digest,'policy_digest':policy_digest(ROOT),'toolchain':policy['toolchain'],
                   'created_at':datetime.now(timezone.utc).isoformat(),'runner':socket.gethostname(),'browser_node':node_version,'checks':{},'artifacts':{}}
         with tempfile.TemporaryDirectory(prefix='source-', dir=directory) as temporary:

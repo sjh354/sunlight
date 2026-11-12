@@ -19,7 +19,8 @@ MEDIA = 'application/vnd.oci.image.manifest.v1+json'
 ACCEPT = ', '.join([MEDIA, 'application/vnd.docker.distribution.manifest.v2+json',
                     'application/vnd.oci.image.index.v1+json',
                     'application/vnd.docker.distribution.manifest.list.v2+json'])
-ARTIFACT = 'application/vnd.sunlight.ci.v1+json'
+ARTIFACT = 'application/vnd.sjh354.local-ci.v1+json'
+SCHEMA = 'local-ci/v1'
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
 
 
@@ -47,8 +48,11 @@ def source_digest(root, commit='HEAD'):
     entries = git(root, 'ls-tree', '-rz', '--full-tree', commit).split(b'\0')
     if any(b' commit ' in entry or entry.startswith(b'120000 ') for entry in entries):
         raise RuntimeError('Local CI는 submodule·심볼릭 링크 소스를 지원하지 않습니다.')
-    # 기획 문서(planning/)는 검사·이미지와 무관하므로 해시에서 제외한다.
-    return sha(b'sunlight-source-v1\0' + b'\0'.join(sorted(e for e in entries if e and not e.split(b'\t', 1)[1].startswith(b'planning/'))))
+    # 정책의 source_exclude(경로 접두사)는 검사·이미지와 무관한 파일이므로 해시에서 제외한다.
+    policy = json.loads(git(root, 'show', f'{commit}:{POLICY}'))
+    excluded = tuple(prefix.encode() for prefix in policy.get('source_exclude', []))
+    return sha(b'local-ci-source-v1\0' + b'\0'.join(sorted(
+        e for e in entries if e and not (excluded and e.split(b'\t', 1)[1].startswith(excluded)))))
 
 
 def policy_digest(root):
@@ -70,7 +74,7 @@ def verify_envelope(envelope, root, expected):
     public = keys.get(payload.get('key_id'))
     if not public:
         raise RuntimeError('등록되지 않은 PC의 서명입니다.')
-    with tempfile.TemporaryDirectory(prefix='sunlight-ci-verify-') as directory:
+    with tempfile.TemporaryDirectory(prefix='local-ci-verify-') as directory:
         target = Path(directory)
         (target / 'public.pem').write_text(public)
         (target / 'payload').write_bytes(canonical(payload))
@@ -78,7 +82,7 @@ def verify_envelope(envelope, root, expected):
         command([openssl(), 'pkeyutl', '-verify', '-pubin', '-inkey', str(target / 'public.pem'),
                  '-rawin', '-in', str(target / 'payload'), '-sigfile', str(target / 'signature')],
                 capture_output=True)
-    if (payload.get('schema') != 'sunlight-ci/v1'
+    if (payload.get('schema') != SCHEMA
             or payload.get('repository') != policy['repository']
             or payload.get('source_digest') != expected
             or payload.get('policy_digest') != policy_digest(root)
@@ -146,15 +150,16 @@ class Registry:
         return {'mediaType': 'application/json', 'digest': digest, 'size': len(data)}
 
     def publish(self, envelope):
+        source = 'https://github.com/' + envelope['payload']['repository']
         config = self.blob(canonical({'architecture': 'amd64', 'os': 'linux', 'config': {'Labels': {
-            'org.opencontainers.image.source': 'https://github.com/sjh354/sunlight'}},
+            'org.opencontainers.image.source': source}},
             'rootfs': {'type': 'layers', 'diff_ids': []}}))
         config['mediaType'] = 'application/vnd.oci.image.config.v1+json'
         layer = self.blob(canonical(envelope))
         layer['mediaType'] = ARTIFACT
         manifest = canonical({'schemaVersion': 2, 'mediaType': MEDIA, 'artifactType': ARTIFACT,
                               'config': config, 'layers': [layer], 'annotations': {
-                                  'org.opencontainers.image.source': 'https://github.com/sjh354/sunlight'}})
+                                  'org.opencontainers.image.source': source}})
         tag = 'ci-source-' + envelope['payload']['source_digest'].split(':')[1]
         self.request('manifests/' + tag, manifest, 'PUT', {'Content-Type': MEDIA})
         return 'ghcr.io/' + self.repository + '@' + sha(manifest)

@@ -50,7 +50,7 @@ API 키 없이 피인용 500회 이상의 arXiv 논문과 그중 5편 이상이 
 
 처음 설정할 때 `./scripts/ci.sh init-key`로 이 PC의 서명 키를 만들고 공개 키 파일을 커밋합니다. 개인 키는 `~/.config/sunlight/local-ci/`에만 보관합니다. 검사 컨테이너에는 개인 키와 GitHub 인증을 전달하지 않습니다. 기록은 PC의 실행 결과 선언이며 독립적인 실행 증명은 아닙니다.
 
-GitHub Actions는 PR의 병합 결과와 서명된 기록을 비교합니다. `main`에서는 같은 이미지를 재빌드하지 않고 커밋 SHA 태그로 연결한 뒤 기존 infra에 배포를 요청합니다. 소스·권한·정책·이미지 digest가 다르면 검증이 실패합니다. main에 다른 변경이 들어와 PR의 병합 결과가 바뀌었다면 작업 브랜치에 반영하고 로컬 CI를 다시 실행합니다. 게시만 실패한 경우 `./scripts/ci.sh publish`로 재시도합니다. 검사 기록과 로그는 Git에서 제외된 `build/local-ci/`에 남습니다. `planning/`만 바뀐 변경은 소스 해시에 포함되지 않으며 Actions 검증·배포도 실행되지 않으므로 로컬 CI가 필요 없습니다.
+GitHub Actions는 PR의 병합 결과와 서명된 기록을 비교합니다. `main`에서는 같은 이미지를 재빌드하지 않고 커밋 SHA 태그로 연결한 뒤 기존 infra에 배포를 요청합니다. 소스·권한·정책·이미지 digest가 다르면 검증이 실패합니다. main에 다른 변경이 들어와 PR의 병합 결과가 바뀌었다면 작업 브랜치에 반영하고 로컬 CI를 다시 실행합니다. 게시만 실패한 경우 `./scripts/ci.sh publish`로 재시도합니다. 검사 기록과 로그는 Git에서 제외된 `build/local-ci/`에 남습니다. `.github/ci-policy.json`의 `source_exclude`에 지정한 `planning/`만 바뀐 변경은 소스 해시에 포함되지 않으며 Actions 검증·배포도 실행되지 않으므로 로컬 CI가 필요 없습니다.
 
 ## Docker 배포
 
