@@ -17,26 +17,28 @@ export function postgresSummaryRoute(app,pool) {
     const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
     // 사용자 매크로를 펼치기 전에 만든 요약에는 \ours 같은 이름이 남아 있으므로, 매크로가 펼쳐지는 원문만 요약을 다시 만든다.
     const macros=enabled&&p.source_text&&expandLatexMacros(flattenLatex({'main.tex':p.source_text})).changed?':m1':'';
-    const mode=enabled?`openai:v5:${presetFingerprint('paper-summary')}:${createHash('sha256').update(p.source_text||'').digest('hex').slice(0,16)}${macros}:${process.env.OPENAI_MODEL||'gpt-6-luna'}`:'demo:v2';
-    const personal=await pool.query('SELECT short_summary,summary FROM private_summaries WHERE library_item_id=$1 AND mode=$2',[p.id,mode]);
-    if(personal.rowCount)return res.json({...personal.rows[0],keywords:[],demo:!enabled,cached:true});
+    const preset=p.origin==='web'?'web-summary':'paper-summary';
+    const mode=enabled?`openai:v5:${presetFingerprint(preset)}:${createHash('sha256').update(p.source_text||'').digest('hex').slice(0,16)}${macros}:${process.env.OPENAI_MODEL||'gpt-6-luna'}`:'demo:v2';
+    const personal=await pool.query('SELECT short_summary,summary,keywords FROM private_summaries WHERE library_item_id=$1 AND mode=$2',[p.id,mode]);
+    if(personal.rowCount)return res.json({...personal.rows[0],demo:!enabled,cached:true});
     const key=`summary:${p.work_id}:${mode}:${createHash('sha256').update(JSON.stringify([p.text,p.source_text])).digest('hex')}`;
     try {
       if(!pending.has(key))pending.set(key,(async()=>{
-        const existing=await pool.query('SELECT short_summary,summary,keywords FROM shared_summaries WHERE version_id=$1 AND mode=$2',[p.shared_version_id,mode]);
+        const existing=p.origin==='web'?{rows:[]} :await pool.query('SELECT short_summary,summary,keywords FROM shared_summaries WHERE version_id=$1 AND mode=$2',[p.shared_version_id,mode]);
         if(existing.rowCount)return {...existing.rows[0],demo:!enabled,cached:true};
-        const equivalent=await pool.query('SELECT s.short_summary,s.summary,s.keywords FROM shared_summaries s JOIN versions v ON v.id=s.version_id WHERE v.work_id=$1 AND v.extracted_text=$2 AND v.source_text=$3 AND s.mode=$4 LIMIT 1',[p.work_id,p.text,p.source_text,mode]);
+        const equivalent=p.origin==='web'?{rows:[]} :await pool.query('SELECT s.short_summary,s.summary,s.keywords FROM shared_summaries s JOIN versions v ON v.id=s.version_id WHERE v.work_id=$1 AND v.extracted_text=$2 AND v.source_text=$3 AND s.mode=$4 LIMIT 1',[p.work_id,p.text,p.source_text,mode]);
         if(equivalent.rowCount)return {...equivalent.rows[0],demo:!enabled,cached:true};
         const reading=p.text;
         let result;
         if(!enabled)result=demoSummary(reading);
         else {
           const latex=p.source_text?flattenLatex({'main.tex':p.source_text}):'';
-          const parsed=await callLlm({preset:'paper-summary',maxOutputTokens:1800,input:latex?prepareLatex(latex):`PDF 텍스트 추출 결과 (구조 및 표 정확성 미확인${reading.length>20000?', 가운데 일부 생략':''}):\n${reading.length>20000?reading.slice(0,14000)+'\n…\n'+reading.slice(-6000):reading}`});
+          const parsed=await callLlm({preset,maxOutputTokens:1800,input:latex?prepareLatex(latex):`PDF 텍스트 추출 결과 (구조 및 표 정확성 미확인${reading.length>20000?', 가운데 일부 생략':''}):\n${reading.length>20000?reading.slice(0,14000)+'\n…\n'+reading.slice(-6000):reading}`});
           if(typeof parsed.short_summary!=='string'||!parsed.short_summary.trim()||typeof parsed.summary!=='string'||!parsed.summary.trim())throw new Error('invalid summary response');
           result={short_summary:parsed.short_summary.slice(0,10000),summary:parsed.summary.slice(0,30000),keywords:Array.isArray(parsed.keywords)?parsed.keywords.filter(x=>typeof x==='string'&&x.trim()).slice(0,20).map(x=>x.trim().slice(0,100)):[]};
         }
-        await pool.query('INSERT INTO shared_summaries(version_id,mode,short_summary,summary,keywords) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[p.shared_version_id,mode,result.short_summary,result.summary,JSON.stringify(result.keywords||[])]);
+        if(p.origin==='web')await pool.query('INSERT INTO private_summaries(library_item_id,mode,short_summary,summary,keywords) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[p.id,mode,result.short_summary,result.summary,JSON.stringify(result.keywords||[])]);
+        else await pool.query('INSERT INTO shared_summaries(version_id,mode,short_summary,summary,keywords) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[p.shared_version_id,mode,result.short_summary,result.summary,JSON.stringify(result.keywords||[])]);
         return {...result,keywords:result.keywords||[],demo:!enabled,cached:false};
       })().finally(()=>pending.delete(key)));
       res.json(await pending.get(key));

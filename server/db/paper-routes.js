@@ -23,7 +23,8 @@ const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export async function getLibraryItem(pool,userId,id) {
   if(!isId(id))return null;
   return (await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.updated_at,i.last_opened_at,i.deleted_at,i.version_id IS NOT NULL AS has_pdf,
-    v.id AS shared_version_id,COALESCE(v.work_id,i.work_id) AS work_id,v.filename,v.extracted_text AS text,
+    v.id AS shared_version_id,v.origin,COALESCE(v.work_id,i.work_id) AS work_id,v.filename,v.extracted_text AS text,
+    (SELECT json_build_object('url',wc.url,'siteName',wc.site_name,'capturedAt',wc.captured_at) FROM web_captures wc WHERE wc.library_item_id=i.id) AS "webCapture",
     -- 업로드한 PDF는 원문이 없으므로, 같은 논문의 arXiv 원문을 받아 두었으면 그것을 쓴다.
     COALESCE(NULLIF(v.source_text,''),(SELECT s.body FROM work_sources s WHERE s.work_id=COALESCE(v.work_id,i.work_id) AND s.status='available'),'') AS source_text FROM library_items i
     LEFT JOIN versions v ON v.id=i.version_id WHERE i.id=$1 AND i.user_id=$2`,[id,userId])).rows[0]||null;
@@ -73,6 +74,7 @@ export function postgresPaperRoutes(app,pool,root) {
   app.get('/api/config',(_,res)=>res.json({ai:process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY),model:process.env.OPENAI_MODEL||'gpt-6-luna'}));
   app.get('/api/papers',async(req,res)=>{
     res.json((await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.last_opened_at,i.deleted_at,i.version_id IS NOT NULL AS has_pdf,
+      (SELECT json_build_object('url',wc.url,'siteName',wc.site_name,'capturedAt',wc.captured_at) FROM web_captures wc WHERE wc.library_item_id=i.id) AS "webCapture",
       ARRAY(SELECT tag FROM paper_tags t WHERE t.library_item_id=i.id ORDER BY tag) AS tags,
       ARRAY(SELECT folder_id::text FROM paper_folders f WHERE f.library_item_id=i.id) AS folders
       FROM library_items i WHERE i.user_id=$1 AND (i.deleted_at IS NOT NULL)=$2 ORDER BY COALESCE(i.last_opened_at,i.created_at) DESC`,[req.userId,req.query.trash==='1'])).rows);

@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Sunlight 웹 캡처 (프로토타입)",
+  "version": "0.0.1",
+  "description": "웹 문서를 PDF로 캡처하는 방식을 검증하는 기획용 프로토타입",
+  "permissions": ["debugger", "scripting", "downloads", "storage", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_popup": "popup.html", "default_title": "Sunlight 캡처"}
+}

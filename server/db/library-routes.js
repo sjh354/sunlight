@@ -49,8 +49,17 @@ export function postgresLibraryRoutes(app,pool) {
   // Permanent delete only empties the trash; personal records cascade, shared registry data stays.
   app.delete('/api/papers/:id',async(req,res)=>{
     if(!validId(req.params.id))return res.sendStatus(404);
-    const result=await pool.query('DELETE FROM library_items WHERE id=$1 AND user_id=$2 AND deleted_at IS NOT NULL',[req.params.id,req.userId]);
-    res.sendStatus(result.rowCount?204:404);
+    const client=await pool.connect();try{
+      await client.query('BEGIN');
+      const item=await client.query("SELECT i.version_id,v.work_id,v.origin FROM library_items i LEFT JOIN versions v ON v.id=i.version_id WHERE i.id=$1 AND i.user_id=$2 AND i.deleted_at IS NOT NULL FOR UPDATE OF i",[req.params.id,req.userId]);
+      if(!item.rowCount){await client.query('ROLLBACK');return res.sendStatus(404)}
+      await client.query('DELETE FROM library_items WHERE id=$1 AND user_id=$2',[req.params.id,req.userId]);
+      if(item.rows[0].origin==='web'){
+        await client.query('DELETE FROM versions WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM library_items WHERE version_id=$1)',[item.rows[0].version_id]);
+        await client.query('DELETE FROM works WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM versions WHERE work_id=$1) AND NOT EXISTS (SELECT 1 FROM library_items WHERE work_id=$1)',[item.rows[0].work_id]);
+      }
+      await client.query('COMMIT');res.sendStatus(204);
+    }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
   });
   for(const type of ['highlights','annotations']) {
     const annotation=type==='annotations';

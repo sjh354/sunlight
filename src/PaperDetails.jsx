@@ -26,7 +26,7 @@ export default function PaperDetails({paper,folders,busy,api,json,onSaved,onClos
     <div className="field"><span className="field-label">태그</span><TagInput tags={draft.tags} onChange={tags=>set({tags})}/></div>
     <div className="field"><span className="field-label">폴더</span>{folders.length?<div className="folder-toggles">{folders.map(f=>{const on=draft.folders.includes(f.id);return <button type="button" key={f.id} aria-pressed={on} className={on?'on':''} onClick={()=>set({folders:on?draft.folders.filter(x=>x!==f.id):[...draft.folders,f.id]})}>{f.name}</button>})}</div>:<p className="muted field-hint">아직 폴더가 없습니다. 왼쪽 목록의 폴더 + 버튼으로 만들 수 있습니다.</p>}</div>
     <label className="field"><span className="field-label">노트</span><textarea className="note-editor" value={draft.note} maxLength={10000} placeholder="노트를 적어 두세요." onChange={e=>set({note:e.target.value})}/></label>
-    <WorkMetadata api={api} url={`/api/papers/${paper.id}/metadata`}/>
+    {paper.webCapture?<div className="field"><span className="field-label">원본 주소</span><a href={paper.webCapture.url} target="_blank" rel="noopener noreferrer">{paper.webCapture.url}</a></div>:<WorkMetadata api={api} url={`/api/papers/${paper.id}/metadata`}/>}
     <dl className="details-meta"><dt>추가한 날</dt><dd>{paper.created_at?.slice(0,10)}</dd>{paper.last_opened_at&&<><dt>마지막 접근</dt><dd>{paper.last_opened_at.slice(0,10)}</dd></>}</dl>
     {dirty&&<div className="details-save"><button className="secondary" onClick={()=>setDraft(pick(paper))}>되돌리기</button><button className="primary" disabled={saving} onClick={save}>{saving?'저장 중…':'저장'}</button></div>}
   </div>;

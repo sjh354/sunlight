@@ -149,8 +149,8 @@ def run(args):
                 browser_source=Path(browser_dir);snapshot(ROOT,commit,browser_source)
                 env={key:os.environ[key] for key in ('PATH','HOME','USER','TMPDIR') if key in os.environ};env['CI']='1'
                 command(['npm','ci'],cwd=browser_source,env=env)
-                command(['npx','playwright','install','--only-shell','chromium'],cwd=browser_source,env=env)
-                command(['node','--test','test/pdf-reader.browser.test.js'],cwd=browser_source,env=env)
+                command(['npx','playwright','install','chromium'],cwd=browser_source,env=env)
+                command(['node','--test','test/pdf-reader.browser.test.js','test/web-capture.browser.test.js'],cwd=browser_source,env=env)
                 verify_snapshot(ROOT,commit,browser_source)
             tool = 'sunlight-ci-test:' + sha((source / 'scripts/ci/Dockerfile').read_bytes()+canonical(policy['toolchain'])+native_platform().encode()).split(':')[1][:20]
             docker('buildx','build','--load','--platform',native_platform(),'--build-arg','NODE_IMAGE='+policy['toolchain']['node_image'],'-t',tool,'-f',source/'scripts/ci/Dockerfile',source/'scripts/ci')
@@ -160,7 +160,7 @@ def run(args):
                     # 호스트 사용자로 실행해야 컨테이너가 만든 node_modules·dist를 정리 단계에서 지울 수 있다(Linux Docker).
                     docker('run','--rm','--network',network,'--memory=3g','--cpus=2','--user',f'{os.getuid()}:{os.getgid()}','-e','HOME=/tmp',
                            '-v',f'{source}:/workspace','-w','/workspace','-e','SUNLIGHT_TEST_POSTGRES='+url,'-e','SUNLIGHT_AI=false',tool,'bash','-ec',
-                           "npm ci; node --test --test-skip-pattern='^(PDF selection|library title)' ; python3 test/test_local_ci.py; python3 test/resolve-arxiv-identities.test.py; python3 test/resolve-arxiv-doi.test.py; npm run build")
+                           "npm ci; node --test --test-skip-pattern='^(PDF selection|library title|web capture (extension|translation))' ; python3 test/test_local_ci.py; python3 test/resolve-arxiv-identities.test.py; python3 test/resolve-arxiv-doi.test.py; npm run build")
                     result['checks']['tests']='passed'
                     image=policy['images']['app']+':source-'+digest.split(':')[1]
                     docker('buildx','build','--load','--provenance=false','--platform',policy['toolchain']['platform'],

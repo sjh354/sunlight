@@ -57,7 +57,7 @@ export async function addVersion(client,root,{path:source,hash},{title='',text='
     try { copyFileSync(source,temporary); renameSync(temporary,path); }
     finally { if(existsSync(temporary)) unlinkSync(temporary); }
   }
-  const existing=(await client.query('SELECT * FROM versions WHERE pdf_hash=$1',[hash])).rows[0];
+  const existing=(await client.query("SELECT * FROM versions WHERE pdf_hash=$1 AND origin <> 'web'",[hash])).rows[0];
   const found=[];
   for(const [kind,value] of ids) {
     const row=(await client.query('SELECT work_id FROM work_identifiers WHERE kind=$1 AND value=$2',[kind,value])).rows[0];

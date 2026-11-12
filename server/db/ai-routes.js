@@ -54,7 +54,7 @@ export function postgresAiRoutes(app,pool) {
     const legacy=await pool.query('SELECT translations FROM private_translations WHERE library_item_id=$1 AND page=$2 AND source_hash=$3 AND mode=$4',[p.id,page,sourceHash,mode]);
     if(legacy.rowCount)return res.json({translations:legacy.rows[0].translations,demo:!enabled,cached:true});
     const normalize=x=>String(x||'').replace(/\s+/g,' ').trim(),text=normalize(p.text);
-    const shared=Boolean(text&&safe.every(item=>text.includes(normalize(item.text))));
+    const shared=p.origin!=='web'&&Boolean(text&&safe.every(item=>text.includes(normalize(item.text))));
     const key=`translation:${shared?p.shared_version_id:p.id}:${page}:${mode}:${sourceHash}`;
     try {
       if(!pending.has(key))pending.set(key,(async()=>{
@@ -77,10 +77,10 @@ export function postgresAiRoutes(app,pool) {
           partial=kept.length>0;
           translations=safe.map(s=>({id:s.id,text:bySource.get(s.text)||s.text}));
         }
-        if(partial)return {translations,demo:false,cached:false};
+        if(partial)return {translations,demo:false,cached:false,complete:false};
         if(shared)await pool.query('INSERT INTO shared_translations(version_id,page,source_hash,mode,translations) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[p.shared_version_id,page,sourceHash,mode,JSON.stringify(translations)]);
         else await pool.query('INSERT INTO private_translations(library_item_id,page,source_hash,mode,translations) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[p.id,page,sourceHash,mode,JSON.stringify(translations)]);
-        return {translations,demo:!enabled,cached:false};
+        return {translations,demo:!enabled,cached:false,complete:true};
       })().finally(()=>pending.delete(key)));
       res.json(await pending.get(key));
     }catch(error){console.error('layout translation failed:',p.id,describeError(error));res.status(502).json({error:'번역 결과의 형식이나 보존 항목을 확인하지 못했습니다. 원본은 변경되지 않았습니다.'});}
