@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  body { width: 340px; margin: 12px; font: 13px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 14px; margin: 0 0 8px; }
+  label { display: flex; justify-content: space-between; align-items: center; margin: 4px 0; }
+  select, input { width: 170px; }
+  button { margin: 8px 6px 0 0; }
+  pre { white-space: pre-wrap; word-break: break-all; background: #f3f3f3; padding: 6px; max-height: 260px; overflow: auto; font-size: 11px; }
+  section { border-top: 1px solid #ddd; margin-top: 10px; padding-top: 6px; }
+</style>
+</head>
+<body>
+<h1>Sunlight 웹 캡처 (프로토타입)</h1>
+<label>범위 <select id="scope"><option value="main">본문 영역만</option><option value="full">페이지 전체</option></select></label>
+<label>용지 폭 <select id="width"><option value="content">본문 폭에 맞춤</option><option value="screen">브라우저 창 폭</option></select></label>
+<label>페이지 높이 <select id="ratio"><option value="1.414">폭 × 1.414 (A4 비율)</option><option value="2">폭 × 2</option><option value="single">한 장으로</option></select></label>
+<button id="capture">PDF로 캡처</button>
+<div id="status"></div>
+<pre id="last" hidden></pre>
+<section>
+  <label>쿠키 확인 서버 <input id="base" value="http://127.0.0.1:8787"></label>
+  <button id="cookie">쿠키 확인</button>
+  <button id="export">캡처 기록 내보내기</button>
+  <pre id="cookieResult" hidden></pre>
+</section>
+<script src="popup.js"></script>
+</body>
+</html>
