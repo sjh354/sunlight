@@ -150,3 +150,8 @@ th.row-actions,td.row-actions{width:1%;text-align:right;padding-right:8px}.row-a
 .reader-lib-list .no-pdf{color:var(--text-3);cursor:default}.reader-lib-list .no-pdf small{flex:none;font-size:11px}
 .reader-lib-empty{margin:4px 0;font-size:12px;color:var(--text-3)}
 .reader-lib .reader-lib-all{display:inline-flex;align-items:center;gap:4px;width:auto;margin-top:4px;padding:0;font-size:12px;color:var(--link)}.reader-lib-all svg{width:13px;height:13px}
+/* 머리말·꼬리말(논문 제목·쪽 번호)은 선택해 설명·하이라이트하지 않는다. */
+.textLayer .page-furniture{-webkit-user-select:none;user-select:none;cursor:default}
+/* 문서 검색 창은 PDF 영역 안 오른쪽 위에 둔다. */
+.pdf-area{position:relative;flex:1;min-width:0;display:flex}.pdf-area>.find-box{top:12px;right:24px;left:auto}
+@media(max-width:800px){.pdf-area>.find-box{left:8px;right:8px;width:auto}}
