@@ -2,8 +2,10 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Dropdown,FolderFilter,TagFilter} from './fields.jsx';
 import {forceCenter,forceCollide,forceLink,forceManyBody,forceSimulation,forceX,forceY} from 'd3-force';
 
-// 노드 크기: 같은 해·분야 안의 피인용 백분위(OpenAlex). 값이 없으면 기본 크기.
-const radius=n=>n.percentile==null?8:5+n.percentile*8;
+// 노드 크기: 화면에 보이는 노드끼리 피인용 수를 로그 비율로 비교한다(가장 적은 노드 5px, 가장 많은 노드 14px).
+// 그래프는 피인용 500회 이상만 보여 같은 해·분야 백분위는 대부분 상위 몇 %로 몰려 크기 차이가 나지 않는다.
+const radius=n=>n.r??8;
+function sizeNodes(nodes){const logs=nodes.map(n=>Math.log10(Math.max(1,n.citation_count||0))),min=Math.min(...logs),max=Math.max(...logs);nodes.forEach((n,i)=>{n.r=max>min?5+(logs[i]-min)/(max-min)*9:8})}
 const COLUMN=170,MAX_COLUMNS=15;
 // 연도 칸: 논문이 있는 해만 만들고, 15칸을 넘으면 가장 오래된 해들을 첫 칸에 묶는다. x는 그래프 좌표.
 export function yearColumns(years){
@@ -21,7 +23,7 @@ export default function LibraryGraph({api,onSelect,revision,tags=[],folders=[]})
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[shape,setShape]=useState(null),[arrangement,setArrangement]=useState('free'),[view,setView]=useState({x:0,y:0,k:1}),[size,setSize]=useState({width:1000,height:700});
  const graph=useRef({nodes:[],edges:[]}),simulation=useRef(),drag=useRef(),svg=useRef(),lineEls=useRef([]),nodeEls=useRef([]),columnOf=useRef(new Map()),select=useRef(onSelect);select.current=onSelect;
  useEffect(()=>{let live=true;setBusy(true);setError('');api(`/api/library/graph?depth=${settings.depth}&priorDepth=${settings.priorDepth}&minimum=${settings.minimum}${scope}`).then(result=>{if(live)setData(result)}).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setBusy(false)});return()=>{live=false}},[settings,revision,scope]);
- useEffect(()=>{if(!data)return;const nodes=data.nodes.map(n=>({...n})),edges=data.edges.map(e=>({...e}));graph.current={nodes,edges};
+ useEffect(()=>{if(!data)return;const nodes=data.nodes.map(n=>({...n})),edges=data.edges.map(e=>({...e}));sizeNodes(nodes);graph.current={nodes,edges};
   const sim=forceSimulation(nodes).force('link',forceLink(edges).id(n=>n.id).distance(90).strength(.2)).force('charge',forceManyBody().strength(-100)).force('collision',forceCollide(n=>radius(n)+14)).force('center',forceCenter(0,0)).on('tick',tick);simulation.current=sim;setShape({nodes,edges});return()=>{sim.stop();simulation.current=null};
  },[data]);
  // 연도별 배치: 연도가 있는 노드는 자기 칸으로 끌고 칸 밖으로 못 나가게 한다. 연도를 모르는 노드는 연결된 노드들의 평균 칸 위치로 약하게 끈다.
@@ -68,7 +70,7 @@ export default function LibraryGraph({api,onSelect,revision,tags=[],folders=[]})
  {columns.length>0&&<g className="year-columns" aria-hidden="true">{[...columns.map(c=>c.left),columns.at(-1).right].map((x,i)=><line key={i} x1={size.width/2+view.x+x*view.k} x2={size.width/2+view.x+x*view.k} y1="0" y2={size.height}/>)}{columns.map(c=><text key={c.label} x={size.width/2+view.x+c.center*view.k} y="18" textAnchor="middle">{c.label}</text>)}</g>}
  <defs><marker id="graph-arrow" viewBox="0 0 10 10" refX="18" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" style={{fill:'var(--text-3)'}}/></marker></defs><g transform={`translate(${size.width/2+view.x} ${size.height/2+view.y}) scale(${view.k})`}>{content}</g></svg>
   <div className="graph-zoom"><button onClick={()=>setView(v=>({...v,k:Math.min(4,v.k*1.25)}))} aria-label="그래프 확대">+</button><button onClick={()=>setView(v=>({...v,k:Math.max(.2,v.k/1.25)}))} aria-label="그래프 축소">−</button><button onClick={()=>setView({x:0,y:0,k:1})} aria-label="위치 초기화" title="위치 초기화">⟲</button></div>
-  <div className="graph-legend"><span><i className="graph-owned"/>내 라이브러리</span><span><i className="graph-external"/>관련 논문</span><span>→ 인용한 논문 방향</span><span>크기: 같은 해·분야 피인용 백분위</span></div></>
+  <div className="graph-legend"><span><i className="graph-owned"/>내 라이브러리</span><span><i className="graph-external"/>관련 논문</span><span>→ 인용한 논문 방향</span><span>크기: 피인용 수</span></div></>
   :<p className="graph-empty muted">{busy?'그래프를 불러오는 중…':data?(scope?'고른 태그·폴더에 해당하는 연결된 논문이 없습니다.':'연결된 라이브러리 논문이 없습니다.'):''}</p>}</div>
  <p className="graph-hint">노드를 눌러 논문 정보를 확인하세요. 노드나 빈 공간을 드래그해 이동하고, 마우스 휠로 확대·축소할 수 있습니다. 수집된 인용 관계만 표시됩니다.</p>
  </section>
