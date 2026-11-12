@@ -32,6 +32,7 @@ export async function mergeWork(client,from,into) {
   await client.query('DELETE FROM work_sources WHERE work_id=$1',[from]);
   await client.query('DELETE FROM enrichment_jobs WHERE work_id=$1',[from]);
   await client.query('DELETE FROM identity_jobs WHERE work_id=$1',[from]);
+  await client.query('DELETE FROM work_metadata WHERE work_id=$1',[from]);
   await client.query(`UPDATE works w SET title=CASE WHEN w.title='' THEN f.title ELSE w.title END,
     citation_count=COALESCE(w.citation_count,f.citation_count),observed_at=COALESCE(w.observed_at,f.observed_at) FROM works f WHERE w.id=$2 AND f.id=$1`,[from,into]);
   await client.query('DELETE FROM works WHERE id=$1',[from]);
