@@ -157,8 +157,9 @@ def run(args):
             network='sunlight-ci-'+uuid.uuid4().hex[:12]; docker('network','create',network,capture_output=True)
             try:
                 with database(policy,network) as url:
-                    docker('run','--rm','--network',network,'--memory=3g','--cpus=2','-v',f'{source}:/workspace','-w','/workspace',
-                           '-e','SUNLIGHT_TEST_POSTGRES='+url,'-e','SUNLIGHT_AI=false',tool,'bash','-ec',
+                    # 호스트 사용자로 실행해야 컨테이너가 만든 node_modules·dist를 정리 단계에서 지울 수 있다(Linux Docker).
+                    docker('run','--rm','--network',network,'--memory=3g','--cpus=2','--user',f'{os.getuid()}:{os.getgid()}','-e','HOME=/tmp',
+                           '-v',f'{source}:/workspace','-w','/workspace','-e','SUNLIGHT_TEST_POSTGRES='+url,'-e','SUNLIGHT_AI=false',tool,'bash','-ec',
                            "npm ci; node --test --test-skip-pattern='^(PDF selection|library title)' ; python3 test/test_local_ci.py; python3 test/resolve-arxiv-identities.test.py; python3 test/resolve-arxiv-doi.test.py; npm run build")
                     result['checks']['tests']='passed'
                     image=policy['images']['app']+':source-'+digest.split(':')[1]

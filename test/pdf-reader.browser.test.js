@@ -23,7 +23,7 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname,method=route.request().method();
     if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
-    if(path==='/api/ai')aiRequests++;if(path.endsWith('/layout-translation')){translations.push(route.request().postDataJSON().page);return route.fulfill({json:{translations:[]}})}if(path==='/api/image-explanation'){imageRequests++;return route.fulfill({json:{text:'그림 설명'}})}
+    if(path==='/api/ai')aiRequests++;if(path.endsWith('/layout-translation')){translations.push(route.request().postDataJSON().page);return route.fulfill({json:{translations:[]}})}if(path==='/api/image-explanation'){imageRequests++;return route.fulfill({json:{text:'생성된 그림 설명'}})}
     const type=path.includes('annotations')?'annotations':'highlights',rows=type==='annotations'?annotations:highlights;
     if(path.endsWith('/batch')){
       const data=route.request().postDataJSON();posts.push(data);
@@ -43,7 +43,7 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   await page.goto(url);await page.locator('#page-1 .textLayer span').first().waitFor();
   await page.locator('#page-1 .figure-area').waitFor();
   await page.locator('#page-1 .figure-area').evaluate(el=>{const r=el.getBoundingClientRect(),target=el.parentElement.querySelector('.textLayer'),t=new Touch({identifier:1,target,clientX:r.left+r.width/2,clientY:r.top+r.height/2});target.dispatchEvent(new TouchEvent('touchstart',{touches:[t],bubbles:true}));});
-  await page.getByText('그림 설명',{exact:true}).waitFor();assert.equal(imageRequests,1);
+  await page.getByText('생성된 그림 설명',{exact:true}).waitFor();assert.equal(imageRequests,1);
   await page.locator('.result-popup button').click();
   await page.getByRole('button',{name:'AI와 함께'}).click();assert.equal(await page.locator('.assistant-panel').count(),1);
   await page.getByRole('button',{name:'AI와 함께'}).click();assert.equal(await page.locator('.assistant-panel').count(),0);

@@ -95,6 +95,12 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   const [listed]=await(await call(alice,'/api/papers')).json();
   assert.deepEqual([listed.id,listed.tags,listed.folders],[a.id,['a','b'],[folder.id]]);
   assert.deepEqual((await(await call(bob,'/api/papers')).json()).map(p=>[p.tags,p.folders]),[[[],[]]]);
+  const graphOf=async query=>(await(await call(alice,'/api/library/graph?depth=1&minimum=500'+query)).json());
+  assert.equal((await graphOf('&tag=a&tag=zzz')).nodes.find(n=>n.openalex_id===W(1)).paper.id,a.id);
+  assert.equal((await graphOf('&tag=zzz')).nodes.length,0);
+  assert.equal((await graphOf(`&folder=${folder.id}`)).nodes.find(n=>n.openalex_id===W(1)).paper.id,a.id);
+  assert.equal((await graphOf(`&tag=zzz&folder=${folder.id}`)).nodes.length,0);
+  assert.equal((await call(alice,'/api/library/graph?folder=not-a-folder')).status,400);
   assert.equal('source_text' in a,false);assert.equal('source_text' in await(await call(alice,`/api/papers/${a.id}`)).json(),false);
   // Reading list: a registry work without a PDF, later linked to a shared arXiv PDF.
   const secondLevel=await workOf(4);
