@@ -23,7 +23,9 @@ const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export async function getLibraryItem(pool,userId,id) {
   if(!isId(id))return null;
   return (await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.updated_at,i.last_opened_at,i.deleted_at,i.version_id IS NOT NULL AS has_pdf,
-    v.id AS shared_version_id,COALESCE(v.work_id,i.work_id) AS work_id,v.filename,v.extracted_text AS text,v.source_text FROM library_items i
+    v.id AS shared_version_id,COALESCE(v.work_id,i.work_id) AS work_id,v.filename,v.extracted_text AS text,
+    -- 업로드한 PDF는 원문이 없으므로, 같은 논문의 arXiv 원문을 받아 두었으면 그것을 쓴다.
+    COALESCE(NULLIF(v.source_text,''),(SELECT s.body FROM work_sources s WHERE s.work_id=COALESCE(v.work_id,i.work_id) AND s.status='available'),'') AS source_text FROM library_items i
     LEFT JOIN versions v ON v.id=i.version_id WHERE i.id=$1 AND i.user_id=$2`,[id,userId])).rows[0]||null;
 }
 // Reader and AI routes need the shared PDF version.

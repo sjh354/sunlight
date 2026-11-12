@@ -65,9 +65,9 @@ export function libraryGraphRoutes(app,pool){
     }
     direction.frontier=[...next];
    }
-   // Node size follows the citation percentile within the same year and field, when collected.
-   const percentiles=new Map((await client.query("SELECT work_id,citation_percentile FROM work_metadata WHERE work_id=ANY($1::uuid[]) AND status='ok'",[[...nodes.keys()]])).rows.map(r=>[r.work_id,r.citation_percentile]));
-   for(const node of nodes.values())node.percentile=percentiles.get(node.id)??null;
+   // Node size follows the citation percentile within the same year and field; the year places nodes in the year layout.
+   const metadata=new Map((await client.query("SELECT work_id,citation_percentile,publication_year FROM work_metadata WHERE work_id=ANY($1::uuid[]) AND status='ok'",[[...nodes.keys()]])).rows.map(r=>[r.work_id,r]));
+   for(const node of nodes.values()){const m=metadata.get(node.id);node.percentile=m?.citation_percentile??null;node.year=m?.publication_year??null;}
    await client.query('COMMIT');res.json({nodes:[...nodes.values()],edges:[...edges.values()],unmatched,truncated});
   }catch(error){if(client)await client.query('ROLLBACK').catch(()=>{});if(error.code==='57014')return res.status(503).json({error:'그래프 조회 시간이 초과됐습니다. 탐색 깊이를 줄여 주세요.'});throw error;}
   finally{client?.release();active--;}

@@ -106,7 +106,7 @@ export function startMetadataCollection(pool,{fetcher=fetch,wait=delay}={}){
     while(!stopped){
       let result='failed';
       try{result=await runMetadataOnce(pool,{fetcher});}catch(error){console.error('metadata collection failed:',error.code||error.message);}
-      await wait(result==='worked'?3000:result==='failed'?300000:600000);
+      await wait(result==='worked'?3000:result==='failed'?300000:result==='idle'?120000:600000);
     }
   })();
   return ()=>{stopped=true;};
