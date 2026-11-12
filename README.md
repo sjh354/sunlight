@@ -38,7 +38,7 @@ DOI는 PDF 텍스트에서 후보를 찾아 논문 제목과 Crossref 메타데�
 
 업로드한 논문은 서버가 백그라운드에서 DOI 또는 arXiv DOI로 OpenAlex를 정확히 조회해 공용 인용 그래프에 연결합니다. 요청은 한 번에 하나씩 최소 1초 간격으로 보냅니다. 찾지 못했거나 식별자가 없는 논문은 그래프 화면에 이유와 함께 표시됩니다.
 
-서버는 OpenAlex에 연결된 공용 논문의 서지 정보(연도·저자·소속·학회·분야·키워드·초록·연도별 피인용·FWCI·피인용 백분위 등)를 백그라운드에서 API 키 없이 모읍니다. 100편씩 묶어 3초 이상 간격으로 요청하고, 하루 400회까지만 쓰며 남은 키 없는 한도가 20% 아래면 그날은 멈춥니다. 처음 받은 논문은 15~45일 뒤, 그 뒤로는 30일마다 갱신합니다. 진행 상황은 로그인 없이 `/api/status/metadata`에서 숫자로 볼 수 있습니다. 개발 환경에서 수집을 끄려면 `SUNLIGHT_METADATA=false`를 설정합니다.
+서버는 OpenAlex에 연결된 공용 논문의 서지 정보(연도·저자·소속·학회·분야·키워드·초록·연도별 피인용·FWCI·피인용 백분위 등)를 백그라운드에서 API 키 없이 모읍니다. 100편씩 묶어 3초 이상 간격으로 요청하고, 하루 400회까지만 쓰며 남은 키 없는 한도가 20% 아래면 그날은 멈춥니다. 처음 받은 논문은 15~45일 뒤, 그 뒤로는 30일마다 갱신합니다. 진행 상황은 로그인 없이 `/api/status/metadata`에서 숫자로 볼 수 있습니다. 환경 파일에 `OPENALEX_API_KEY`를 넣으면 모든 OpenAlex 요청에 키를 붙이고 메타데이터 수집 상한을 하루 2,000회로 올립니다. 없으면 키 없이 요청합니다. 개발 환경에서 수집을 끄려면 `SUNLIGHT_METADATA=false`를 설정합니다.
 
 관리자는 서버에서 DB에 접근 가능한 계정으로 `DATABASE_URL=... node server/db/load-catalog.js 검증된-목록.jsonl`을 실행해 검증된 외부 목록을 적재할 수 있습니다. ID 또는 주소를 줄 단위로 나열한 파일은 `node scripts/collect-arxiv.mjs ids.txt output.jsonl`로 변환합니다. OpenAlex JSONL은 `scripts/prepare-openalex.mjs`로 정규화하고 `scripts/resolve-arxiv-identities.py`와 `scripts/resolve-arxiv-doi.py`로 arXiv 원본 제목과 DOI를 대조합니다. 확인되지 않거나 식별자가 중복된 항목도 인용 관계는 저장하고 arXiv 연결만 검토 대기로 보관합니다. 수집된 LaTeX 텍스트는 `DATABASE_URL=... node server/db/load-catalog-sources.js`로 별도 수집하며 재실행 시 처리되지 않은 항목부터 계속합니다. `--retry-unavailable`을 추가하면 이전에 추출하지 못한 항목도 재검사합니다. 수집 시 arXiv 정책과 호출량을 준수하세요. 명령에 DB 암호를 직접 적지 말고 서버의 보호된 환경 설정을 사용합니다.
 

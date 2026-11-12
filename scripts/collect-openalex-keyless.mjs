@@ -1,3 +1,4 @@
+import {openalexUrl} from '../server/openalex.js';
 import {mkdir,readFile,writeFile,rename,unlink,link,open} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
@@ -10,7 +11,7 @@ const fields='id,title,doi,cited_by_count,locations,referenced_works,publication
 async function request(params,fetcher){
   const url=new URL('https://api.openalex.org/works');
   for(const [key,value] of Object.entries(params))url.searchParams.set(key,String(value));
-  const response=await fetcher(url,{signal:AbortSignal.timeout(30000)});
+  const response=await fetcher(openalexUrl(url),{signal:AbortSignal.timeout(30000)});
   if(!response.ok)throw Error(`OpenAlex HTTP ${response.status}; Retry-After: ${response.headers.get('retry-after')||'not supplied'}`);
   const data=await response.json();
   if(!data.meta||!Number.isInteger(data.meta.count))throw Error('Invalid OpenAlex response');

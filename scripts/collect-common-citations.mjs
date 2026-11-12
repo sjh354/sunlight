@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import {openalexUrl} from '../server/openalex.js';
 import {createReadStream} from 'node:fs';
 import {mkdir,readFile,writeFile,rename} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
@@ -43,7 +44,7 @@ export async function collectCommon({input,directory,pool,fetcher=fetch,pause=de
       url.searchParams.set('filter',`ids.openalex:${group.map(([id])=>id.split('/').at(-1)).join('|')}`);
       url.searchParams.set('per_page','100');
       url.searchParams.set('select','id,title,doi,cited_by_count,locations,referenced_works,publication_year');
-      const response=await fetcher(url,{signal:AbortSignal.timeout(30000)});
+      const response=await fetcher(openalexUrl(url),{signal:AbortSignal.timeout(30000)});
       if(!response.ok)throw Error(`OpenAlex HTTP ${response.status}; Retry-After: ${response.headers.get('retry-after')||'not supplied'}`);
       const body=await response.json();if(!Array.isArray(body.results))throw Error('Invalid OpenAlex response');
       works=body.results;

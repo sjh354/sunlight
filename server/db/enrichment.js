@@ -1,5 +1,6 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {attachIdentifiers,lockCatalog,saveOpenAlexWork} from './catalog.js';
+import {openalexUrl} from '../openalex.js';
 import {arxivCandidate,normalizeTitle,paperHeader,retryAfterMs,verifyArxiv} from '../metadata.js';
 
 const doiPattern=/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i;
@@ -8,7 +9,7 @@ const valid=work=>openalexId.test(work?.id||'')&&Number.isSafeInteger(work.cited
   Array.isArray(work.referenced_works)&&work.referenced_works.every(id=>openalexId.test(id));
 
 async function lookup(fetcher,doi) {
-  const response=await fetcher(`https://api.openalex.org/works/doi:${encodeURIComponent(doi)}?select=id,title,doi,cited_by_count,referenced_works`,{signal:AbortSignal.timeout(30000),redirect:'error'});
+  const response=await fetcher(openalexUrl(`https://api.openalex.org/works/doi:${encodeURIComponent(doi)}?select=id,title,doi,cited_by_count,referenced_works`),{signal:AbortSignal.timeout(30000),redirect:'error'});
   if(response.status===404)return null;
   if(!response.ok)throw Error(`OpenAlex HTTP ${response.status}`);
   const work=await response.json();
@@ -49,7 +50,7 @@ const words=value=>new Set(String(value||'').normalize('NFKD').toLowerCase().mat
 // normalized title and an author surname printed in the first-page header.
 async function searchTitle(fetcher,title,text) {
   const query=title.normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
-  const response=await fetcher(`https://api.openalex.org/works?filter=title.search:${encodeURIComponent(query)}&select=id,title,doi,cited_by_count,referenced_works,authorships&per-page=10`,{signal:AbortSignal.timeout(30000),redirect:'error'});
+  const response=await fetcher(openalexUrl(`https://api.openalex.org/works?filter=title.search:${encodeURIComponent(query)}&select=id,title,doi,cited_by_count,referenced_works,authorships&per-page=10`),{signal:AbortSignal.timeout(30000),redirect:'error'});
   if(!response.ok)throw Object.assign(Error(`OpenAlex HTTP ${response.status}`),{retryAfterMs:retryAfterMs(response.headers.get('retry-after'))});
   const wanted=normalizeTitle(title),header=words(paperHeader(text));
   const matches=((await response.json()).results||[]).filter(work=>valid(work)&&normalizeTitle(work.title)===wanted&&
