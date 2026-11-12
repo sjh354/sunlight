@@ -49,3 +49,11 @@ See Figure \ref{fig:results} for details.`;
   assert.match(found,/includegraphics/);assert.match(found,/See Figure/);
   assert.equal(figureSourceContext(tex,'Figure 2: Different geological measurements'), '');
 });
+
+test('running headers and page numbers are marked as page furniture',async()=>{
+  const {pageFurniture}=await import('../src/pageFurniture.js');
+  const items=[text('WeightCLIP: Aligning Datasets and Models',160,54,270,9),{type:'beginMarkedContent'},text('Input',100,60,20,7),text('Body text that is long enough to be a line',50,300,240),text('Footnote: an explanation placed near the bottom of the column',50,715,240,9),text('7',296,740,6)];
+  const marked=[...pageFurniture({items},viewport)];
+  // 번호는 str이 있는 항목(텍스트 층 글자 칸) 순서: 머리말 0, 그림 글자 1, 본문 2, 각주 3, 쪽 번호 4
+  assert.deepEqual(marked.sort(),[0,4]);
+});

@@ -121,5 +121,37 @@ th.row-actions,td.row-actions{width:1%;text-align:right;padding-right:8px}.row-a
 /* 선택 메뉴의 하이라이트 색: 하이라이트 카드의 색 선택과 같은 원형 */
 .select-menu .color-dot{flex:none;width:18px;height:18px;padding:0;border-radius:50%}.select-menu .color-dot:hover{background-image:none;outline:2px solid var(--ring);outline-offset:1px}
 .select-menu .color-dot.yellow{background:#f8dc64}.select-menu .color-dot.green{background:#94dfa7}.select-menu .color-dot.blue{background:#99c9fa}.select-menu .color-dot.pink{background:#f5b6d5}.select-menu .color-dot.purple{background:#c7adf4}
-/* 회전된 글자(여백의 세로 arXiv 표시 등)는 Windows Chrome이 선택 강조를 글자 칸 밖에 칠해 선택 대상에서 뺀다. */
-.textLayer span[style*="--rotate"]{-webkit-user-select:none;user-select:none;cursor:default}
+/* 스크롤바: 얇게, 디자인 색으로 */
+*{scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+@supports not (scrollbar-color:auto){::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--border-strong);border:3px solid transparent;border-radius:8px;background-clip:padding-box}}
+/* 리더 좌우 패널의 스크롤바는 패널 오른쪽 끝에 붙인다(스크롤 영역을 패널 여백까지 넓힘). */
+.reader-library .panel-content,.assistant-panel .panel-scroll{margin:0 -16px;padding-left:16px;padding-right:16px}
+.reader-library.left-citations .citation-body{margin:0 -16px;padding-left:16px;padding-right:16px}
+/* 별점 필터 메뉴는 버튼 폭에 맞춘다. */
+.filter.dropdown .menu{min-width:calc(100% + 22px)}
+/* 리더 왼쪽 라이브러리 */
+.reader-lib{display:flex;flex-direction:column;gap:10px}
+.reader-lib .searchbox{display:flex;margin:0;max-width:none;min-width:0;height:34px}
+.reader-lib-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.reader-lib-tabs button{max-width:100%;height:28px;padding:0 10px;border:1px solid var(--border);border-radius:14px;font-size:12px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reader-lib-tabs button:hover{border-color:var(--border-strong);color:var(--text)}
+.reader-lib-tabs button[aria-selected=true]{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.reader-lib-tabs .tab-add{display:inline-flex;align-items:center;justify-content:center;width:28px;padding:0;border-style:dashed}.reader-lib-tabs .tab-add svg{width:14px;height:14px}
+.reader-lib-new{display:flex;gap:6px}.reader-lib .reader-lib-new input{flex:1;min-width:0;height:32px;padding:0 10px;border:1px solid var(--border-strong);border-radius:8px}.reader-lib-new .primary{height:32px;padding:0 12px}
+.reader-lib-error{margin:0;font-size:12px;color:var(--danger)}
+.reader-lib-bar{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--text-3)}.reader-lib-bar .filter{height:30px}
+.reader-lib-list{list-style:none;margin:0 -8px;padding:0;display:flex;flex-direction:column;gap:2px}
+.reader-lib .reader-lib-list a,.reader-lib-list .no-pdf{display:flex;align-items:flex-start;gap:8px;width:100%;padding:8px;border-radius:8px;color:var(--text);font-size:13px;line-height:1.4;text-decoration:none}
+.reader-lib .reader-lib-list a:hover{background:var(--surface-2)}
+.reader-lib .reader-lib-list a.current{background:var(--primary-soft);color:var(--link);font-weight:600}
+.reader-lib-list svg{flex:none;width:15px;height:15px;margin-top:2px;color:var(--text-3)}
+.reader-lib-list .title{flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.reader-lib-list .rating{display:inline-flex;align-items:center;gap:2px;flex:none;font-size:11px;color:var(--text-3)}.reader-lib-list .rating svg{width:12px;height:12px;margin:0;fill:var(--accent);color:var(--accent)}
+.reader-lib-list .no-pdf{color:var(--text-3);cursor:default}.reader-lib-list .no-pdf small{flex:none;font-size:11px}
+.reader-lib-empty{margin:4px 0;font-size:12px;color:var(--text-3)}
+.reader-lib .reader-lib-all{display:inline-flex;align-items:center;gap:4px;width:auto;margin-top:4px;padding:0;font-size:12px;color:var(--link)}.reader-lib-all svg{width:13px;height:13px}
+/* 머리말·꼬리말(논문 제목·쪽 번호)은 선택해 설명·하이라이트하지 않는다. */
+.textLayer .page-furniture{-webkit-user-select:none;user-select:none;cursor:default}
+/* 문서 검색 창은 PDF 영역 안 오른쪽 위에 둔다. */
+.pdf-area{position:relative;flex:1;min-width:0;display:flex}.pdf-area>.find-box{top:12px;right:24px;left:auto}
+@media(max-width:800px){.pdf-area>.find-box{left:8px;right:8px;width:auto}}
