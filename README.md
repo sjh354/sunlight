@@ -38,6 +38,8 @@ DOI는 PDF 텍스트에서 후보를 찾아 논문 제목과 Crossref 메타데�
 
 업로드한 논문은 서버가 백그라운드에서 DOI 또는 arXiv DOI로 OpenAlex를 정확히 조회해 공용 인용 그래프에 연결합니다. 요청은 한 번에 하나씩 최소 1초 간격으로 보냅니다. 찾지 못했거나 식별자가 없는 논문은 그래프 화면에 이유와 함께 표시됩니다.
 
+서버는 OpenAlex에 연결된 공용 논문의 서지 정보(연도·저자·소속·학회·분야·키워드·초록·연도별 피인용·FWCI·피인용 백분위 등)를 백그라운드에서 API 키 없이 모읍니다. 100편씩 묶어 3초 이상 간격으로 요청하고, 하루 400회까지만 쓰며 남은 키 없는 한도가 20% 아래면 그날은 멈춥니다. 처음 받은 논문은 15~45일 뒤, 그 뒤로는 30일마다 갱신합니다. 진행 상황은 로그인 없이 `/api/status/metadata`에서 숫자로 볼 수 있습니다. 개발 환경에서 수집을 끄려면 `SUNLIGHT_METADATA=false`를 설정합니다.
+
 관리자는 서버에서 DB에 접근 가능한 계정으로 `DATABASE_URL=... node server/db/load-catalog.js 검증된-목록.jsonl`을 실행해 검증된 외부 목록을 적재할 수 있습니다. ID 또는 주소를 줄 단위로 나열한 파일은 `node scripts/collect-arxiv.mjs ids.txt output.jsonl`로 변환합니다. OpenAlex JSONL은 `scripts/prepare-openalex.mjs`로 정규화하고 `scripts/resolve-arxiv-identities.py`와 `scripts/resolve-arxiv-doi.py`로 arXiv 원본 제목과 DOI를 대조합니다. 확인되지 않거나 식별자가 중복된 항목도 인용 관계는 저장하고 arXiv 연결만 검토 대기로 보관합니다. 수집된 LaTeX 텍스트는 `DATABASE_URL=... node server/db/load-catalog-sources.js`로 별도 수집하며 재실행 시 처리되지 않은 항목부터 계속합니다. `--retry-unavailable`을 추가하면 이전에 추출하지 못한 항목도 재검사합니다. 수집 시 arXiv 정책과 호출량을 준수하세요. 명령에 DB 암호를 직접 적지 말고 서버의 보호된 환경 설정을 사용합니다.
 
 API 키 없이 피인용 500회 이상의 arXiv 논문과 그중 5편 이상이 공통으로 인용한 대상의 메타데이터를 모으려면 DB 마이그레이션 후 `DATA_ROOT`와 `DATABASE_URL`이 설정된 환경에서 `node scripts/run-catalog-keyless.mjs`를 실행합니다. `--pilot=20`은 별도 작업 디렉터리에서 최대 20개 기준 논문만 시험합니다. 결과와 재개 지점은 `DATA_ROOT/catalog-keyless-full`에 보관하며 같은 DB에 대한 중복 실행은 차단합니다. 원문 요청은 한 번에 한 건씩, 요청 사이 최소 3초입니다. 429 또는 5xx에 Retry-After가 있으면 최대 1시간까지 기다린 뒤 한 번 재시도하며, 더 긴 대기나 재시도 후에도 제한이 지속되면 중단합니다. 429에 재시도 시간이 없어도 중단합니다. 연도별 결과가 바뀌거나 1만 건을 넘으면 불완전한 결과를 승인하지 않고 중단하므로 기존 작업 디렉터리를 보존한 채 새 수집을 시작해야 합니다. OpenAlex 데이터는 조회 도중 변할 수 있어 결과는 원자적 스냅샷이 아닙니다. 자동 배포로 앱 컨테이너가 교체되면 수집이 중단될 수 있으며 재실행 시 저장된 페이지와 검증 묶음을 재사용합니다.

@@ -110,3 +110,9 @@ tbody tr{cursor:pointer}tbody tr:hover td{background:var(--surface-2)}tbody tr.s
 .folder-list span{display:inline-flex;align-items:center;gap:4px}.folder-list svg{color:var(--text-3)}.field-hint{margin:0;font-size:12px}
 th.row-actions,td.row-actions{width:1%;text-align:right;padding-right:8px}.row-actions .icon{width:32px;height:32px}
 .graph-controls .filter{min-height:34px;font-size:12px}
+/* 서지 정보(OpenAlex 메타데이터) */
+.work-metadata{display:flex;flex-direction:column;gap:12px;margin:4px 0 16px;padding-top:14px;border-top:1px solid var(--border);font-size:13px}.work-metadata p{margin:0}.meta-summary{color:var(--text-2)}.meta-row{display:flex;flex-direction:column;gap:5px}.meta-authors{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px}.meta-authors small{color:var(--text-3)}.meta-abstract{line-height:1.55;color:var(--text-2)}.meta-abstract.clamped{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}.text-button{align-self:flex-start;padding:0;font-size:12px;color:var(--link)}.text-button:hover{text-decoration:underline}.retracted{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;background:var(--danger-soft);color:var(--danger);font-weight:600}
+.citation-bars{display:flex;align-items:flex-end;gap:3px;height:56px}.citation-bars div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}.citation-bars span{width:100%;max-width:18px;border-radius:2px 2px 0 0;background:var(--primary)}.citation-bars small{margin-top:2px;font-size:9px;color:var(--text-3)}
+.paper-info+.work-metadata{margin-top:14px}
+.work-metadata .text-link svg{width:13px;height:13px}
+.meta-title{margin:0;font-size:12px;font-weight:600;color:var(--text-3)}.meta-title small{font-weight:400}
