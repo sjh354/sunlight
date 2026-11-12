@@ -8,7 +8,7 @@ test('local retrieval chooses matching passages within a bounded context',()=>{
  assert.ok(result.length<=6500);assert.match(result,/zirconium catalysts/);assert.match(result,/Overview/);
 });
 
-import {flattenLatex,prepareLatex} from '../server/latex.js';
+import {expandLatexMacros,flattenLatex,prepareLatex} from '../server/latex.js';
 
 test('LaTeX includes are resolved in document order without executing source',()=>{
  const result=flattenLatex({'main.tex':'\\begin{document}Start \\input{parts/method} End\\end{document}','parts/method.tex':'Method \\input{result}','parts/result.tex':'Result'});
@@ -30,4 +30,23 @@ test('LaTeX summaries separate captions, tables, footnotes and citations and omi
 \appendix Some appendix material\end{document}`;
  const result=prepareLatex(source);
  assert.match(result,/nested.*caption/);assert.match(result,/12\.5/);assert.match(result,/A note/);assert.match(result,/vaswani/);assert.doesNotMatch(result,/secret\.png|Some appendix material|Reference two/);const details=JSON.parse(result.split('별도 자료 (LaTeX 원문):\n')[1]);assert.equal(details.references.items[0].value.key,'vaswani');
+});
+
+test('argument-free macros from the preamble are expanded before the source reaches the model',()=>{
+  const source=String.raw`\documentclass{article}
+\newcommand{\ours}{Muir\xspace}
+\newcommand\tf{Transformer}
+\def\gdn{\textsc{GDN}}
+\newcommand{\both}{\ours and \gdn}
+\newcommand{\vecof}[1]{\mathbf{#1}}
+\begin{document}
+\section{Intro}
+\ours{} beats \tf and \gdn; \both. Keep \vecof{x} and \oursX as written.
+\end{document}`;
+  const {text,changed}=expandLatexMacros(source);
+  assert.equal(changed,true);
+  assert.match(text,/Muir beats Transformer and \\textsc\{GDN\}; Muir and \\textsc\{GDN\}\./);
+  assert.match(text,/\\vecof\{x\} and \\oursX/);
+  assert.doesNotMatch(prepareLatex(source),/\\ours(?![A-Za-z])|\\tf\b|\\gdn\b/);
+  assert.equal(expandLatexMacros('\\begin{document}plain\\end{document}').changed,false);
 });
