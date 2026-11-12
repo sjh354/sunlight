@@ -121,3 +121,5 @@ th.row-actions,td.row-actions{width:1%;text-align:right;padding-right:8px}.row-a
 /* 선택 메뉴의 하이라이트 색: 하이라이트 카드의 색 선택과 같은 원형 */
 .select-menu .color-dot{flex:none;width:18px;height:18px;padding:0;border-radius:50%}.select-menu .color-dot:hover{background-image:none;outline:2px solid var(--ring);outline-offset:1px}
 .select-menu .color-dot.yellow{background:#f8dc64}.select-menu .color-dot.green{background:#94dfa7}.select-menu .color-dot.blue{background:#99c9fa}.select-menu .color-dot.pink{background:#f5b6d5}.select-menu .color-dot.purple{background:#c7adf4}
+/* 회전된 글자(여백의 세로 arXiv 표시 등)는 Windows Chrome이 선택 강조를 글자 칸 밖에 칠해 선택 대상에서 뺀다. */
+.textLayer span[style*="--rotate"]{-webkit-user-select:none;user-select:none;cursor:default}
