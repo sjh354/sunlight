@@ -94,6 +94,19 @@ class LocalCiTest(unittest.TestCase):
         self.commit()
         self.assertNotEqual(changed, ci.source_digest(self.root))
 
+    def test_planning_documents_do_not_change_digest(self):
+        self.git('init', '-q')
+        self.commit()
+        original = ci.source_digest(self.root)
+        (self.root / 'planning').mkdir()
+        (self.root / 'planning/screens.md').write_text('screen\n')
+        self.commit()
+        self.assertEqual(original, ci.source_digest(self.root))
+        (self.root / 'src/planning').mkdir(parents=True)
+        (self.root / 'src/planning/view.js').write_text('code\n')
+        self.commit()
+        self.assertNotEqual(original, ci.source_digest(self.root))
+
     def test_snapshot_excludes_uncommitted_files_and_detects_mutation(self):
         self.git('init', '-q')
         self.commit()

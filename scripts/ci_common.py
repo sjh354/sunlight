@@ -47,7 +47,8 @@ def source_digest(root, commit='HEAD'):
     entries = git(root, 'ls-tree', '-rz', '--full-tree', commit).split(b'\0')
     if any(b' commit ' in entry or entry.startswith(b'120000 ') for entry in entries):
         raise RuntimeError('Local CI는 submodule·심볼릭 링크 소스를 지원하지 않습니다.')
-    return sha(b'sunlight-source-v1\0' + b'\0'.join(sorted(e for e in entries if e)))
+    # 기획 문서(planning/)는 검사·이미지와 무관하므로 해시에서 제외한다.
+    return sha(b'sunlight-source-v1\0' + b'\0'.join(sorted(e for e in entries if e and not e.split(b'\t', 1)[1].startswith(b'planning/'))))
 
 
 def policy_digest(root):
