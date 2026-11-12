@@ -65,7 +65,7 @@ export function libraryGraphRoutes(app,pool){
     }
     direction.frontier=[...next];
    }
-   // Node size follows the citation percentile within the same year and field; the year places nodes in the year layout.
+   // The citation percentile is shown in node details; the year places nodes in the year layout.
    const metadata=new Map((await client.query("SELECT work_id,citation_percentile,publication_year FROM work_metadata WHERE work_id=ANY($1::uuid[]) AND status='ok'",[[...nodes.keys()]])).rows.map(r=>[r.work_id,r]));
    for(const node of nodes.values()){const m=metadata.get(node.id);node.percentile=m?.citation_percentile??null;node.year=m?.publication_year??null;}
    await client.query('COMMIT');res.json({nodes:[...nodes.values()],edges:[...edges.values()],unmatched,truncated});
