@@ -42,8 +42,35 @@ function extractCommand(source,command,callback){
   return out+source.slice(last);
 }
 
+// 구조를 읽는 데 쓰는 명령은 다시 정의돼 있어도 펼치지 않는다.
+const KEEP=new Set(['begin','end','section','subsection','subsubsection','paragraph','caption','cite','citep','citet','footnote','includegraphics','label','ref','input','include','item','bibitem','appendix','bibliography']);
+function braced(source,start){
+  if(source[start]!=='{')return null;
+  let depth=0;for(let i=start;i<source.length;i++){if(source[i]==='\\'){i++;continue}if(source[i]==='{')depth++;else if(source[i]==='}'&&--depth===0)return {body:source.slice(start+1,i),end:i+1}}
+  return null;
+}
+// 인자 없는 사용자 매크로(\newcommand{\ours}{Muir\xspace} 등)를 본문에서 정의된 내용으로 바꾼다.
+// 정의는 보통 \begin{document} 앞에 있어 본문만 보내면 AI가 \ours 같은 이름을 용어로 오해한다.
+export function expandLatexMacros(source){
+  const text=String(source||''),macros=new Map();
+  const definition=/\\(?:(?:re|provide)?newcommand\*?\s*(?:\{\\([A-Za-z]+)\}|\\([A-Za-z]+))|def\s*\\([A-Za-z]+))\s*/g;let match;
+  while((match=definition.exec(text))){
+    const name=match[1]||match[2]||match[3],found=braced(text,definition.lastIndex);
+    if(!found||KEEP.has(name))continue;
+    if(found.body.length<=300)macros.set(name,found.body.replace(/\\xspace\b\s*/g,'').trim());
+    definition.lastIndex=found.end;
+  }
+  const begin=text.search(/\\begin\s*\{document\}/);
+  if(!macros.size||begin<0)return {text,changed:false};
+  const names=[...macros.keys()].sort((a,b)=>b.length-a.length),pattern=new RegExp(`\\\\(${names.join('|')})(?![A-Za-z])(?:\\{\\})?`,'g');
+  let body=text.slice(begin),previous;
+  // 매크로 안의 매크로까지 몇 번만 펼친다(자기 자신을 부르는 정의가 있어도 끝나도록).
+  for(let pass=0;pass<3&&body!==previous;pass++){previous=body;body=body.replace(pattern,(_,name)=>macros.get(name))}
+  return {text:text.slice(0,begin)+body,changed:body!==text.slice(begin)};
+}
+
 export function prepareLatex(source,limit=20000){
-  let text=String(source||'').replace(/(^|[^\\])%[^\n]*/g,'$1');
+  let text=expandLatexMacros(String(source||'').replace(/(^|[^\\])%[^\n]*/g,'$1')).text;
   const begin=text.indexOf('\\begin{document}');if(begin>=0)text=text.slice(begin+16);
   text=text.split(/\\end\s*\{document\}/)[0];
   const appendix=text.search(/\\appendix\b/);if(appendix>=0)text=text.slice(0,appendix)+'\n[부록 생략]';

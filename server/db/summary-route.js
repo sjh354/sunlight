@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {callLlm,describeError,presetFingerprint} from '../llm/client.js';
-import {flattenLatex,prepareLatex} from '../latex.js';
+import {expandLatexMacros,flattenLatex,prepareLatex} from '../latex.js';
 import {getPaper} from './paper-routes.js';
 
 function demoSummary(text) {
@@ -15,7 +15,9 @@ export function postgresSummaryRoute(app,pool) {
   const pending=new Map(), enabled=process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY);
   app.post('/api/papers/:id/summary',async(req,res)=>{
     const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
-    const mode=enabled?`openai:v5:${presetFingerprint('paper-summary')}:${createHash('sha256').update(p.source_text||'').digest('hex').slice(0,16)}:${process.env.OPENAI_MODEL||'gpt-6-luna'}`:'demo:v2';
+    // 사용자 매크로를 펼치기 전에 만든 요약에는 \ours 같은 이름이 남아 있으므로, 매크로가 펼쳐지는 원문만 요약을 다시 만든다.
+    const macros=enabled&&p.source_text&&expandLatexMacros(flattenLatex({'main.tex':p.source_text})).changed?':m1':'';
+    const mode=enabled?`openai:v5:${presetFingerprint('paper-summary')}:${createHash('sha256').update(p.source_text||'').digest('hex').slice(0,16)}${macros}:${process.env.OPENAI_MODEL||'gpt-6-luna'}`:'demo:v2';
     const personal=await pool.query('SELECT short_summary,summary FROM private_summaries WHERE library_item_id=$1 AND mode=$2',[p.id,mode]);
     if(personal.rowCount)return res.json({...personal.rows[0],keywords:[],demo:!enabled,cached:true});
     const key=`summary:${p.work_id}:${mode}:${createHash('sha256').update(JSON.stringify([p.text,p.source_text])).digest('hex')}`;
