@@ -88,10 +88,21 @@ Line breaks with spacing\\[2pt] are not equations.
 \begin{equation*} k = 1 \end{equation*}
 \end{document}`;
   assert.deepEqual(latexEquations(source),[
-    {numbers:['1'],tex:String.raw`u_\ell = a - b`,before:'yield two unit directions and their combination,',after:''},
+    {numbers:['1'],tex:String.raw`u_\ell = a - b`,before:'yield two unit directions and their combination,',after:'',afterNext:'The total objective sums both reconstruction terms:',afterLead:'with'},
     {numbers:['2','A'],tex:String.raw`L &= L_{rec} + L_{sem} \\ &= x \\ M &= y`,before:'The total objective sums both reconstruction terms:',after:'which is minimized jointly over all codes in the batch.'},
     {numbers:[],tex:'z = w',before:'which is minimized jointly over all codes in the batch.',after:'Line breaks with spacing'},
     {numbers:[],tex:'k = 1',before:'are not equations.',after:''}]);
   // 번호 규칙을 바꾸는 문서는 번호를 추정하지 않는다(\tag만 남긴다).
   assert.deepEqual(latexEquations(String.raw`\numberwithin{equation}{section}\begin{document}\begin{align}a&=b\\c&=d\tag{B}\end{align}\end{document}`)[0].numbers,[null,'B']);
+});
+
+test('an equation followed by "where $x$ …" keeps the next plain words after the inline math and the leading word',()=>{
+  const [eq]=latexEquations(String.raw`\begin{document}
+gives this advantage to every token of $y^i$ in the clipped objective,
+\begin{equation}L = x\end{equation}
+where $\rho^i_j = \pi_\theta(y^i_j)$ is the importance ratio for token $j$. GRPO optionally adds a penalty.
+
+\paragraph{Next.} More text follows here.
+\end{document}`);
+  assert.equal(eq.after,'');assert.equal(eq.afterNext,'is the importance ratio for token');assert.equal(eq.afterLead,'where');
 });

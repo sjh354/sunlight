@@ -125,6 +125,15 @@ export function latexCaptions(source){
 // 위치는 PDF에서 앞뒤 문장 사이로 찾으므로, 인라인 수식·인용 등 PDF 글자와 다른 부분을 빼고 바로 붙은 평문만 남긴다.
 const DISPLAY=/\\begin\s*\{(equation|align|gather|multline|eqnarray|flalign|alignat)(\*?)\}([\s\S]*?)\\end\s*\{\1\2\}|(?<!\\)\\\[([\s\S]*?)\\\]|\$\$([\s\S]*?)\$\$/g;
 const plain=(text,edge)=>{const m=text.match(edge==='end'?/[A-Za-z0-9 ,.;:'’()\-\n]*$/:/^[A-Za-z0-9 ,.;:'’()\-\n]*/)[0].replace(/\s+/g,' ').trim().replace(/^[^A-Za-z0-9]+/,'');return m.replace(/[^A-Za-z0-9]/g,'').length>=12?m.slice(edge==='end'?-120:0,edge==='end'?undefined:120):''};
+// 수식 바로 뒤가 "where $x$ is …"처럼 인라인 수식으로 시작해 붙은 평문이 짧으면, 같은 문단에서 인라인 수식·참조를 건너뛴 첫 평문(afterNext)과
+// 건너뛰기 전 짧은 평문(afterLead, "where")을 함께 둔다. 리더는 afterNext가 있는 줄 또는 afterLead로 시작하는 줄 앞에서 수식을 끝낸다.
+const INLINE=/\$[^$]*\$|\\\([\s\S]*?\\\)|\\(?:cite[A-Za-z]*|ref|eqref|autoref|[cC]ref)\*?(?:\[[^\]]*\])?\s*\{[^{}]*\}/;
+function following(text){
+  const after=plain(text,'start');if(after)return {after};
+  const [lead,...parts]=text.split(/\n\s*\n/)[0].slice(0,400).split(INLINE);
+  const next=parts.map(p=>plain(p,'start')).find(Boolean);
+  return next?{after:'',afterNext:next,afterLead:/^[A-Za-z ,.;:'’()\-\n]*$/.test(lead)?lead.replace(/[^A-Za-z]/g,''):''}:{after:''};
+}
 export function latexEquations(source){
   let text=expandLatexMacros(String(source||'').replace(/(^|[^\\])%[^\n]*/g,'$1')).text;
   // 번호 규칙을 바꾸는 문서(절별 번호, 하위 번호)는 번호를 세지 않는다.
@@ -138,9 +147,9 @@ export function latexEquations(source){
     const rows=/^(?:align|gather|eqnarray|flalign|alignat)$/.test(env)?body.split(/\\\\/):[body];
     const numbers=rows.filter(r=>r.trim()).flatMap(r=>{const tag=r.match(/\\tag\*?\s*\{([^{}]*)\}/);if(tag)return [tag[1]];if(starred||/\\(?:nonumber|notag)\b/.test(r))return [];counter++;return [counted?String(counter):null]});
     const tex=body.replace(/\\(?:label|tag\*?)\s*\{[^{}]*\}|\\(?:nonumber|notag)\b/g,'').replace(/\s+/g,' ').trim().slice(0,400);
-    if(found.length)found.at(-1).after=plain(text.slice(last,m.index),'start');
+    if(found.length)Object.assign(found.at(-1),following(text.slice(last,m.index)));
     found.push({numbers,tex,before:plain(text.slice(last,m.index),'end'),after:''});last=m.index+m[0].length;
   }
-  if(found.length)found.at(-1).after=plain(text.slice(last).split(/\\end\s*\{document\}/)[0],'start');
+  if(found.length)Object.assign(found.at(-1),following(text.slice(last).split(/\\end\s*\{document\}/)[0]));
   return found.slice(0,300);
 }

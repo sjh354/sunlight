@@ -206,26 +206,58 @@ function bandRows(pieces,band,taken=[]){
   return [...new Set(inside.map(p=>p.row))].map(r=>{const ps=inside.filter(p=>p.row===r).sort((a,b)=>a.x-b.x);return {pieces:ps,items:ps.flatMap(p=>p.items).sort((a,b)=>a.x-b.x),...ps.reduce(union,null),size:Math.max(...ps.map(p=>p.size)),chars:ps.reduce((n,p)=>n+p.chars,0),math:ps.reduce((n,p)=>n+p.math,0)}}).sort((a,b)=>a.y-b.y);
 }
 const words=text=>text.split(/\s+/).filter(w=>/[A-Za-z]{2}/.test(w)).length;
+const longWords=text=>text.split(/\s+/).filter(w=>/^[A-Za-z]{3,}[.,;:)]?$/.test(w)).length;
+// 수식 속 연산자 이름과 최적화 문제의 머리말(minimize, subject to)은 낱말로 세지 않는다.
+const OPERATOR=/^(?:exp|log|lg|max|min|sup|inf|lim|det|arg|argmin|argmax|sin|cos|tan|sinh|cosh|tanh|diag|var|cov|mod|deg|dim|ker|minimize|maximize|minimise|maximise|subject)$/;
+const lineText=l=>l.pieces.map(p=>p.text).join(' ');
+const bare=w=>w.replace(/[,.;:]$/,''),english=w=>/^(?:[a-z]{3,}|[A-Z][a-z]{2,})[,.;:]?$/.test(w)&&!OPERATOR.test(bare(w).toLowerCase());
+// 단 폭 대부분을 채운 문장 줄. 수식 글꼴을 모르면 변수 이름(tk, Fn)도 낱말로 세므로 영어 낱말이 3개 이상이어야 한다.
+const wideProse=(l,band,prose)=>l.right-l.x>=(band.right-band.x)*.7&&l.pieces.some(prose)&&lineText(l).split(/\s+/).filter(english).length>=3;
+// 글줄이 문장인지 본다(식 번호가 있는 줄은 수식이다). 디스플레이 수식은 가운데 놓이거나 들여 쓰므로, 문장 줄은
+// 단 왼쪽 끝(문단 들여쓰기 포함)이나 이 단의 다른 문장 줄과 같은 위치(목록 들여쓰기 등)에서 시작한다. 그 가운데
+// 영어 낱말로 시작하는 줄("Hence,", "where g := …"), 영어 낱말이 3개 이상인 줄(인라인 수식이 대부분이어도), 영어 낱말이 있고
+// 수식 글자가 적은 줄(문단의 짧은 끝줄, 큰 기호가 따로 떨어져 첫 조각이 짧아진 줄)을 문장으로 본다.
+// 영어 낱말은 기호가 붙지 않은 세 글자 이상(소문자 또는 첫 글자만 대문자)이라 Residue(·Var[ 같은 수식 토큰은 세지 않는다. margins: 넓은 문장 줄의 시작 위치.
+function textLine(l,band,body,prose,margins){
+  if(l.numbered)return false;
+  const text=lineText(l),tokens=text.split(/\s+/);
+  if(wideProse(l,band,prose))return true;
+  // 번호 붙은 절 제목("3.3 Continuous Actions", 가운데 놓인 "III. ENERGY EFFICIENCY …")은 위치와 상관없이 문장이다.
+  if(/^(?:\d+(?:\.\d+)*\.?|[A-Z]\.|[IVXL]+\.)\s+[A-Z][A-Za-z]{2,}/.test(text.trim())&&longWords(text)>=2)return true;
+  if(!(l.x-band.x<body*2||margins.some(m=>Math.abs(l.x-m)<body*.3)))return false;
+  return english(tokens[0])||longWords(text)>=4&&l.math<l.chars*.6||tokens.filter(english).length>=3||l.math<l.chars*.6&&tokens.some(english);
+}
+const mid=r=>(r.y+r.bottom)/2,sameRow=(l,anchor)=>mid(l)>anchor.y&&mid(l)<anchor.bottom;
 
 // 원문(LaTeX) 수식은 앞 문장 끝과 뒤 문장 첫머리를 이 단의 글줄에서 찾아 그 사이 줄로 잡는다.
-// 앞뒤 문장은 줄 끝·줄 첫머리에서 맞아야 하고, 한쪽만 있으면 본문 줄(단 폭 대부분을 채운 문장)을 만날 때까지 최대 8줄을 수식으로 본다.
-function anchoredGroups(lines,known,prose,width){
-  let text='';const line=[];for(const [i,l] of lines.entries()){const t=letters(l.pieces.map(p=>p.text).join(''));text+=t;for(let k=0;k<t.length;k++)line.push(i)}
-  const once=key=>{const i=text.indexOf(key);return i>=0&&text.indexOf(key,i+1)<0?i:-1};
-  // 글꼴 이름을 모르면 수식의 변수 이름(arg, min 등)도 낱말로 세므로, 폭이 좁은 줄은 본문으로 보지 않는다.
-  const proseLine=l=>l.right-l.x>=width*.7&&l.pieces.some(prose),groups=[];
+// 앞뒤 문장은 줄 끝·줄 첫머리에서 맞아야 하고, 한쪽만 있으면 문장 줄(textLine)을 만날 때까지 최대 8줄을 수식으로 본다.
+// 뒤 문장이 "where $x$ is …"처럼 인라인 수식으로 시작하면 그 뒤 평문(afterNext)이 있는 줄, 또는 그 앞에서 afterLead로 시작하는 줄 앞에서 끝낸다.
+// 앞뒤 문장과 같은 높이의 조각 줄(문장 속 큰 기호가 따로 떨어진 줄)은 그 문장의 일부로 보고 수식에 넣지 않는다.
+function anchoredGroups(lines,known,prose,isText){
+  let text='';const line=[],starts=[];for(const [i,l] of lines.entries()){const t=letters(l.pieces.map(p=>p.text).join(''));starts.push(t);text+=t;for(let k=0;k<t.length;k++)line.push(i)}
+  const once=key=>{const i=text.indexOf(key);return i>=0&&text.indexOf(key,i+1)<0?i:-1},groups=[];
   for(const e of known){
-    const before=letters(e.before||'').slice(-40),after=letters(e.after||'').slice(0,40);
+    const before=letters(e.before||'').slice(-40),after=letters(e.after||'').slice(0,40),next=letters(e.afterNext||'').slice(0,40),lead=letters(e.afterLead||'');
     const b=before.length>=12?once(before):-1,end=b+before.length-1;
-    const a=after.length>=12?(b>=0?text.indexOf(after,end+1):once(after)):-1;
-    if(b>=0&&line.slice(end+1,end+5).filter(i=>i===line[end]).length>3||a>=0&&line.slice(Math.max(0,a-4),a).filter(i=>i===line[a]).length>3)continue;
+    // 건너뛴 평문(afterNext)은 앞 문장으로 찾은 수식의 끝을 정할 때만 쓴다(혼자서는 엉뚱한 줄에 맞기 쉽다).
+    let a=after.length>=12?(b>=0?text.indexOf(after,end+1):once(after)):-1;const skipped=a<0&&b>=0&&next.length>=12;
+    if(skipped)a=text.indexOf(next,end+1);
+    if(b>=0&&line.slice(end+1,end+5).filter(i=>i===line[end]).length>3||!skipped&&a>=0&&line.slice(Math.max(0,a-4),a).filter(i=>i===line[a]).length>3)continue;
+    // 건너뛴 인라인 수식이 줄을 넘겼으면 afterLead로 시작하는 줄이 뒤 문장의 첫 줄이다. 그런 줄이 없으면 다른 곳에 맞은 것으로 보고 버린다.
+    let after0=a>=0?line[a]:-1;
+    if(skipped&&a>=0&&lead.length>=2){let k=after0;while(k>Math.max(line[end],after0-3)&&!starts[k].startsWith(lead))k--;if(!starts[k]?.startsWith(lead))continue;after0=k}
+    const start=()=>{let i=line[end]+1;while(lines[i]&&sameRow(lines[i],lines[line[end]]))i++;return i},stop=()=>{let i=after0-1;while(i>=0&&sameRow(lines[i],lines[after0]))i--;return i};
     let first,last;
-    if(b>=0&&a>=0){first=line[end]+1;last=line[a]-1}
-    else if(b>=0){first=last=line[end]+1;if(!lines[first]||proseLine(lines[first]))continue;while(last+1<lines.length&&last-first<7&&!proseLine(lines[last+1])&&lines[last+1].y-lines[last].bottom<lines[last].size*1.5)last++}
-    else if(a>=0){first=last=line[a]-1;if(first<0||proseLine(lines[first]))continue;while(first>0&&last-first<7&&!proseLine(lines[first-1])&&lines[first].y-lines[first-1].bottom<lines[first].size*1.5)first--}
+    if(b>=0&&a>=0){first=start();last=stop();while(last>=first&&isText(lines[last]))last--;
+      // 건너뛴 평문이 뒤 문장 중간에 맞았으면 범위 안의 첫 문장 줄 앞에서 끝낸다.
+      if(skipped){const t=lines.slice(first,last+1).findIndex(isText);if(t>=0)last=first+t-1}}
+    else if(b>=0){first=last=start();if(!lines[first]||isText(lines[first]))continue;while(last+1<lines.length&&last-first<7&&!isText(lines[last+1])&&lines[last+1].y-lines[last].bottom<lines[last].size*1.5)last++}
+    else if(a>=0){first=last=stop();if(first<0||isText(lines[first]))continue;while(first>0&&last-first<7&&!isText(lines[first-1])&&lines[first].y-lines[first-1].bottom<lines[first].size*1.5)first--}
     else continue;
     if(first<0||last<first||last-first>7)continue;
     const g={...lines.slice(first,last+1).reduce(union,null),lines:lines.slice(first,last+1),tex:e.tex,anchored:true};
+    // 문장 줄로만 된 묶음(앞 페이지 수식의 뒤 문장이 첫 줄에 맞았을 때의 머리말 등)은 수식이 아니다.
+    if(g.lines.every(l=>l.pieces.every(prose)&&longWords(lineText(l))>=4))continue;
     if(!groups.some(o=>g.y<o.bottom&&g.bottom>o.y))groups.push(g);
   }
   return groups;
@@ -234,7 +266,7 @@ function anchoredGroups(lines,known,prose,width){
 function equations(pieces,shapes,layout,taken,ink,known=[]){
   const found=[],prose=p=>p.math<p.chars*.3&&words(p.text)>=5;
   for(const band of layout.bands){
-    const width=band.right-band.x,rows=bandRows(pieces,band,taken),inside=rows.flatMap(r=>r.pieces);
+    const width=band.right-band.x,rows=bandRows(pieces,band,taken);
     const lines=rows.map(row=>{
       const n=equationNumber(row.items,band),numbered=Boolean(n);
       const content=numbered?row.items.slice(0,n.cut).reduce(union,null):row,ratio=row.math/Math.max(1,row.chars);
@@ -243,21 +275,45 @@ function equations(pieces,shapes,layout,taken,ink,known=[]){
       const display=numbered&&(indented||ratio>=.3)||ratio>=.4&&indented&&narrow&&centered&&band.right-content.right>=layout.body;
       return {...row,numbered,number:n?.number||'',display};
     });
-    // 본문 줄과 같은 높이에 걸친 줄(본문 속 분수의 분자·분모 등)은 문장 속 수식이므로 뺀다.
-    const shown=lines.filter(l=>l.display&&!inside.some(p=>!l.pieces.includes(p)&&prose(p)&&Math.min(p.bottom,l.bottom)-Math.max(p.y,l.y)>(l.bottom-l.y)*.4));
+    const margins=lines.filter(l=>wideProse(l,band,prose)).map(l=>l.x),isText=l=>textLine(l,band,layout.body,prose,margins);
+    // 문장 줄과 같은 높이에 걸친 줄(본문 속 분수의 분자·분모 등)은 문장 속 수식이므로 뺀다.
+    // 문장 줄로는 판정이 바뀐 textLine을 쓴다(경우를 나누는 수식의 "if … is in the top …" 줄은 들여 쓴 수식 줄이다).
+    const shown=lines.filter(l=>l.display&&!lines.some(t=>t!==l&&isText(t)&&Math.min(t.bottom,l.bottom)-Math.max(t.y,l.y)>(l.bottom-l.y)*.4));
     // 분수·여러 줄 수식은 기준선이 여러 개이므로 간격이 좁은 수식 줄을 하나로 묶는다.
     const ruled=[];for(const line of shown){const g=ruled.at(-1);if(g&&line.y-g.bottom<line.size*.9)Object.assign(g,union(g,line),{lines:[...g.lines,line]});else ruled.push({...union(null,line),lines:[line]})}
     // 원문으로 찾은 수식을 우선하고, 겹치지 않는 규칙 기반 수식을 더한다.
-    const anchored=anchoredGroups(lines,known,prose,width),groups=[...anchored,...ruled.filter(g=>!anchored.some(a=>g.y<a.bottom&&g.bottom>a.y))];
+    // 문장 줄과 같은 높이·가로 범위에 있는 조각 줄(인라인 수식의 큰 기호·첨자가 따로 떨어진 줄)도 문장의 일부다.
+    const edge=l=>isText(l)||lines.some(t=>t!==l&&isText(t)&&sameRow(l,t)&&(l.x+l.right)/2>t.x&&(l.x+l.right)/2<t.right);
+    const anchored=anchoredGroups(lines,known,prose,edge),found0=[...anchored,...ruled.filter(g=>!anchored.some(a=>g.y<a.bottom&&g.bottom>a.y))];
+    // 묶음 위아래에 붙은 줄이 문장 줄이나 그 조각이 아니면 같은 수식이다(왼쪽 가까이에서 시작하는 align의 번호 없는 줄 등). 다른 묶음의 줄은 넘지 않는다.
+    const at=new Map(lines.map((l,i)=>[l,i])),claimed=new Set(found0.flatMap(g=>g.lines)),groups=[];
+    for(const g of found0){
+      let i=at.get(g.lines[0]),j=at.get(g.lines.at(-1));const free=l=>!edge(l)&&!(claimed.has(l)&&!g.lines.includes(l));
+      while(i>0&&j-i<12&&free(lines[i-1])&&lines[i].y-lines[i-1].bottom<lines[i].size*1.5)i--;
+      while(j+1<lines.length&&j-i<12&&free(lines[j+1])&&lines[j+1].y-lines[j].bottom<lines[j].size*1.5)j++;
+      const own=lines.slice(i,j+1);for(const l of own)claimed.add(l);groups.push({...g,...own.reduce(union,null),lines:own});
+    }
     for(const g of groups){
       if(!g.anchored){
         if(!g.lines.some(l=>l.numbered)&&g.lines.reduce((n,l)=>n+l.math,0)<3)continue;
         // 본문 줄 끝의 분수처럼 본문과 같은 높이에 걸친 수식은 문장 속 수식이다.
-        if(inside.some(p=>!g.lines.some(l=>l.pieces.includes(p))&&prose(p)&&Math.min(p.bottom,g.bottom)-Math.max(p.y,g.y)>(p.bottom-p.y)*.6))continue;
+        if(lines.some(t=>!g.lines.includes(t)&&isText(t)&&Math.min(t.bottom,g.bottom)-Math.max(t.y,g.y)>(t.bottom-t.y)*.6))continue;
       }
-      // 잉크를 따라 넓히되 위아래 가장 가까운 본문 줄은 넘지 않는다.
-      const others=inside.filter(p=>prose(p)&&!g.lines.some(l=>l.pieces.includes(p))),limit={top:Math.max(-Infinity,...others.filter(p=>p.bottom<=g.y+2).map(p=>p.bottom)),bottom:Math.min(Infinity,...others.filter(p=>p.y>=g.bottom-2).map(p=>p.y+p.size*.25))};
-      const r=fitInk(shapes.filter(s=>s.y>=g.y-2&&s.bottom<=g.bottom+2&&overlapX(s,g.x,g.right)>0&&s.right-s.x<width).reduce(union,g),band,layout.body,ink,limit);
+      // 잉크를 따라 넓히되 위아래 가장 가까운 문장 줄(textLine)은 넘지 않는다.
+      // 큰 괄호·첨자로 수식 줄 상자가 이웃 글줄 상자와 겹치므로, 위아래는 상자 끝이 아니라 가운데 높이로 가른다.
+      const others=lines.filter(l=>!g.lines.includes(l)&&isText(l)),topMid=mid(g.lines[0]),bottomMid=mid(g.lines.at(-1));
+      // 수식 글줄이 옆(가로로 겹치지 않는 곳)의 문장 줄과 나란히 놓이면(글줄 가운데가 그 줄 높이 안: 큰 중괄호가 짧은 줄 옆에 놓인 경우)
+      // 그 줄의 가운데 높이(바깥 여백 몫만큼 안쪽)까지만 넘지 않는다.
+      const beside=l=>Math.min(l.right,g.right)-Math.max(l.x,g.x)<=0&&g.lines.some(k=>mid(k)>l.y&&mid(k)<l.bottom),slack=layout.body*.15;
+      const limit={top:Math.max(-Infinity,...others.filter(l=>mid(l)<topMid).map(l=>beside(l)?mid(l)+slack:l.bottom)),bottom:Math.min(Infinity,...others.filter(l=>mid(l)>bottomMid).map(l=>beside(l)?mid(l)-slack:l.y+l.size*.25))};
+      const grown=fitInk(shapes.filter(s=>s.y>=g.y-2&&s.bottom<=g.bottom+2&&overlapX(s,g.x,g.right)>0&&s.right-s.x<width).reduce(union,g),band,layout.body,ink,limit);
+      // 수식 줄 상자가 이웃 글줄로 넘친 부분은 잘라낸다(수식 첫 줄·끝 줄의 가운데는 넘지 않는다).
+      const r={y:Math.max(grown.y,Math.min(limit.top,topMid)),bottom:Math.min(grown.bottom,Math.max(limit.bottom,bottomMid))};
+      // 같은 폭의 긴 가로줄이 둘 이상 있으면 캡션 없이 본문에 놓인 표다(분수 막대는 대개 폭이 서로 다르다).
+      const rules=shapes.filter(s=>!s.image&&s.bottom-s.y<2.5&&s.right-s.x>=width*.3&&s.y>=r.y-layout.body&&s.bottom<=r.bottom+layout.body&&overlapX(s,band.x,band.right)>0);
+      if(rules.some(a=>rules.some(b=>a!==b&&Math.abs(a.x-b.x)<2&&Math.abs(a.right-b.right)<2)))continue;
+      // 영역(단 폭 전체, 잉크를 따라 넓힌 높이)이 이미지와 겹치면 그림 속 글자(라벨)다.
+      if(shapes.some(s=>s.image&&Math.min(s.right,band.right)-Math.max(s.x,band.x)>1&&Math.min(s.bottom,r.bottom)-Math.max(s.y,r.y)>1))continue;
       const number=g.lines.find(l=>l.numbered)?.number;
       // 설명 요청에 쓰도록 원문 TeX를 캡션에 붙인다. 앞뒤 문장으로 찾지 못한 수식은 식 번호로 원문을 찾는다.
       const tex=g.tex??(number&&known.find(e=>e.numbers?.includes(number.slice(1,-1)))?.tex);
