@@ -211,3 +211,60 @@ test('citation preview shows one reference with title link, authors and abstract
   await page.getByRole('button',{name:'인용 관계'}).click();await page.locator('.reference-item').first().waitFor();
   assert.equal(await page.locator('.reference-item').count(),1);assert.match(await page.locator('.reference-item').textContent(),/^Gregoire Deletang.*Language modeling is compression/);
 });
+
+test('library cards replace the table where the list is too narrow and hide secondary fields',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const paper={id:'1',title:'A card title',has_pdf:true,rating:3,tags:['vision'],folders:[],note:'private note',text:'',created_at:'2026-01-01'};
+  const open=async viewport=>{const page=await browser.newPage({viewport});await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers'?[paper]:[]})});
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.getByRole('link',{name:'A card title'}).waitFor();return page};
+  const layout=page=>page.evaluate(()=>({head:getComputedStyle(document.querySelector('.table-wrap thead')).display,row:getComputedStyle(document.querySelector('.table-wrap tbody tr')).display,note:getComputedStyle(document.querySelector('.note-cell')).display,tags:getComputedStyle(document.querySelector('.tag-list')).display}));
+  // 스마트폰: 카드. 제목·레이팅·태그만 보이고 노트는 숨긴다.
+  const phone=await open({width:390,height:844});assert.deepEqual(await layout(phone),{head:'none',row:'block',note:'none',tags:'flex'});
+  // 넓은 화면: 표. 정보 패널을 열어 목록이 좁아지면 카드로 바뀌고, 목록을 계속 누를 수 있다.
+  const wide=await open({width:1280,height:800});assert.equal((await layout(wide)).head,'table-header-group');
+  const row=await wide.locator('.table-wrap tbody tr').boundingBox();await wide.mouse.click(row.x+row.width-120,row.y+row.height/2);
+  await wide.getByRole('heading',{name:'논문 정보'}).waitFor();assert.equal((await layout(wide)).head,'none');
+  await wide.getByRole('link',{name:'A card title'}).click();assert.equal(new URL(wide.url()).pathname,'/paper/1');
+});
+
+test('region explanation captures a dragged area of the PDF page',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());const page=await browser.newPage({viewport:{width:1200,height:900}});
+  const explained=[];
+  await page.route('**/api/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+    if(path==='/api/image-explanation'){explained.push(route.request().postDataJSON());return route.fulfill({json:{text:'영역 설명 결과'}})}
+    const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
+    const data=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1'?paper:path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[];return route.fulfill({json:data});
+  });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);await page.locator('#page-1 .textLayer span').first().waitFor();
+  await page.getByRole('button',{name:'영역을 골라 설명'}).click();await page.locator('#page-1 .region-layer').waitFor();
+  // Esc는 모드를 끈다.
+  await page.keyboard.press('Escape');await page.locator('.region-layer').first().waitFor({state:'detached'});
+  await page.getByRole('button',{name:'영역을 골라 설명'}).click();
+  const box=await page.locator('#page-1 .region-layer').boundingBox();
+  await page.mouse.move(box.x+60,box.y+60);await page.mouse.down();await page.mouse.move(box.x+200,box.y+140,{steps:4});
+  assert.equal(await page.locator('#page-1 .region-box').count(),1);await page.mouse.up();
+  await page.locator('.result-popup').getByText('영역 설명 결과').waitFor();
+  assert.equal(explained.length,1);assert.equal(explained[0].kind,'figure');assert.equal(explained[0].caption,'');assert.match(explained[0].image,/^data:image\/jpeg;base64,/);assert.equal(explained[0].page,1);
+  // 한 번 고르면 모드가 끝난다.
+  assert.equal(await page.locator('.region-layer').count(),0);
+});
+
+test('graph pinch with two fingers zooms around the fingers',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const context=await browser.newContext({viewport:{width:900,height:900},hasTouch:true});const page=await context.newPage();
+  const graph={nodes:[{id:'a',title:'Paper A',citation_count:800,year:2020},{id:'b',title:'Paper B',citation_count:900,year:2021}],edges:[{source:'a',target:'b'}],unmatched:[],truncated:false};
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/library/graph'?graph:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.getByRole('button',{name:'그래프'}).click();
+  const canvas=page.locator('.graph-canvas');await canvas.waitFor();await page.locator('.graph-canvas g[role=button]').first().waitFor();
+  const scale=()=>canvas.evaluate(svg=>Number(svg.querySelector('g[transform*="scale"]').getAttribute('transform').match(/scale\(([\d.]+)/)[1]));
+  const before=await scale(),b=await canvas.boundingBox(),cdp=await context.newCDPSession(page);
+  // 그래프 바깥 여백(배경)에서 두 손가락을 벌린다.
+  const cx=b.x+b.width/2,cy=b.y+b.height-40,touch=(type,d)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:cx-d,y:cy,id:1},{x:cx+d,y:cy,id:2}]});
+  await touch('touchStart',30);for(const d of [40,60,80,100,120])await touch('touchMove',d);await touch('touchEnd',0);
+  const after=await scale();assert.ok(after>before*3.5&&after<=4,`scale ${before} -> ${after}`);
+});

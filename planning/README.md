@@ -30,7 +30,7 @@ Sunlight의 정책·화면·흐름과 구현 방식·기술 선택을 정하는 
 | [design.md](design.md) | 디자인 시스템: 색 토큰(라이트·다크), 글꼴, 형태, 로고 |
 | [screens.md](screens.md) | 현재 화면별 구성과 동작 명세 |
 | [mobile.md](mobile.md) | 스마트폰·태블릿 UI·UX와 텍스트 읽기 화면 기획(일부 구현) |
-| [web-capture.md](web-capture.md) | 크롬 확장으로 웹 문서를 PDF로 저장해 읽는 기능(1차 구현, 운영 확인 전) |
+| [web-capture.md](web-capture.md) | 크롬 확장으로 웹 문서를 PDF로 저장해 읽는 기능(1·2차 구현·운영 배포, 실제 브라우저 확인 남음) |
 | [flows/user-flow.drawio](flows/user-flow.drawio) | 화면 흐름 |
 | [flows/paper-identity.drawio](flows/paper-identity.drawio) | 업로드 논문 식별 흐름 |
 | [wireframes/](wireframes/) | 라이브러리·그래프·리더 및 웹 캡처 기획 와이어프레임(`.excalidraw`) |
