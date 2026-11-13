@@ -93,7 +93,9 @@ export async function arxivMetadata(id,{fetcher=fetch}={}){
  if(!entryId.toLowerCase().replace(/v\d+$/,'').endsWith('/'+requested))return null;
  const title=decode(entry.match(/<title>([\s\S]*?)<\/title>/i)?.[1]).slice(0,500);
  const doi=decode(entry.match(/<arxiv:doi(?:\s[^>]*)?>([\s\S]*?)<\/arxiv:doi>/i)?.[1]).toLowerCase();
- return {title,doi:/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i.test(doi)?doi:null};
+ const authors=[...entry.matchAll(/<author>\s*<name>([\s\S]*?)<\/name>/gi)].map(m=>decode(m[1]).slice(0,200)).filter(Boolean);
+ const abstract=decode(entry.match(/<summary>([\s\S]*?)<\/summary>/i)?.[1]).slice(0,8000);
+ return {title,doi:/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i.test(doi)?doi:null,authors,abstract};
 }
 // 첫 페이지에 인쇄된 arXiv ID. 다른 논문의 인용일 수 있어 확인 전에는 후보일 뿐이다.
 export const arxivCandidate=text=>String(text||'').slice(0,4000).match(/arxiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}(?:v\d+)?)/i)?.[1]||'';

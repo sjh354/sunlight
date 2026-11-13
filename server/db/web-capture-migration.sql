@@ -43,4 +43,6 @@ CREATE TABLE IF NOT EXISTS web_captures (
   captured_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS web_captures_lookup_idx ON web_captures(url,content_hash);
+-- web-capture-v2: figure, table, equation and code positions collected by the extension.
+ALTER TABLE web_captures ADD COLUMN IF NOT EXISTS structure jsonb;
 ALTER TABLE private_summaries ADD COLUMN IF NOT EXISTS keywords jsonb NOT NULL DEFAULT '[]'::jsonb;

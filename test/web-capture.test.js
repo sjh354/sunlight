@@ -7,23 +7,34 @@ import {join} from 'node:path';
 import express from 'express';
 import pg from 'pg';
 import {applySchema} from '../server/db/schema.js';
-import {webCaptureRoutes} from '../server/db/web-capture-routes.js';
+import {parseStructure,webCaptureRoutes} from '../server/db/web-capture-routes.js';
 import {postgresPaperRoutes} from '../server/db/paper-routes.js';
 import {postgresLibraryRoutes} from '../server/db/library-routes.js';
 import {postgresSummaryRoute} from '../server/db/summary-route.js';
 import {postgresAiRoutes} from '../server/db/ai-routes.js';
 import {libraryGraphRoutes} from '../server/db/library-graph.js';
+import {referencePreviewRoutes} from '../server/db/reference-preview.js';
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
+const structure={version:1,width:700,margin:38.4,anchors:[{k:'openingparagraph',x:1,y:2,h:16,o:-1},{k:'codeline0prints',x:3,y:40,h:16,o:0}],elements:[{kind:'code',x:0,y:30,w:500,h:80,text:'codeline0 prints'},{kind:'figure',x:0,y:200,w:400,h:300,caption:'Figure 1',media:[{x:0,y:200,w:400,h:260,raster:true}]}]};
+test('web capture structure keeps only known fields within limits',()=>{
+ assert.equal(parseStructure(undefined),null);assert.equal(parseStructure(''),null);
+ assert.deepEqual(JSON.parse(JSON.stringify(parseStructure(JSON.stringify({...structure,extra:'x',elements:structure.elements.map(e=>({...e,html:'<b>'}))})))),structure);
+ const invalid=[{...structure,version:2},{...structure,anchors:[{...structure.anchors[0],o:5}]},{...structure,anchors:[{...structure.anchors[0],k:'short'}]},{...structure,elements:[{...structure.elements[0],kind:'video'}]},
+  {...structure,elements:[{...structure.elements[0],w:-1}]},{...structure,elements:[{...structure.elements[0],caption:'x'.repeat(501)}]},{...structure,elements:[{...structure.elements[1],media:Array(9).fill(structure.elements[1].media[0])}]},
+  {...structure,elements:Array(501).fill(structure.elements[0])},{...structure,margin:'38'}];
+ for(const value of invalid)assert.throws(()=>parseStructure(JSON.stringify(value)));
+ assert.throws(()=>parseStructure('{'));assert.throws(()=>parseStructure(JSON.stringify({...structure,elements:[{...structure.elements[0],text:'x'.repeat(4000)}]})+' '.repeat(1000000)));
+});
 test('web captures isolate duplicate PDFs and personal data',{skip:!url},async()=>{
  const name=`sunlight_web_${process.pid}`,admin=new pg.Client({connectionString:url}),target=new URL(url),dir=mkdtempSync(join(tmpdir(),'sunlight-web-test-'));target.pathname=`/${name}`;
  let pool,server;const old=process.env.SUNLIGHT_AI;
  try{
   process.env.SUNLIGHT_AI='false';await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
   const users=[randomUUID(),randomUUID()];for(let i=0;i<2;i++)await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2)',[users[i],String(i).repeat(64)]);
-  const app=express();app.use(express.json());app.use((req,_res,next)=>{req.userId=users[Number(req.get('test-user')||0)];next()});postgresPaperRoutes(app,pool,dir);webCaptureRoutes(app,pool,dir);postgresLibraryRoutes(app,pool);postgresSummaryRoute(app,pool);postgresAiRoutes(app,pool);libraryGraphRoutes(app,pool);
+  const app=express();app.use(express.json());app.use((req,_res,next)=>{req.userId=users[Number(req.get('test-user')||0)];next()});postgresPaperRoutes(app,pool,dir);webCaptureRoutes(app,pool,dir);postgresLibraryRoutes(app,pool);postgresSummaryRoute(app,pool);postgresAiRoutes(app,pool);libraryGraphRoutes(app,pool);referencePreviewRoutes(app,pool);
   server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base=`http://127.0.0.1:${server.address().port}`;
-  function post(user=0,url='https://example.com/post',hash='a'.repeat(64),pdf='%PDF-1.4\n%%EOF'){
-   const body=new FormData();body.append('file',new Blob([pdf],{type:'application/pdf'}),'capture.pdf');for(const [k,v] of Object.entries({url,title:'Test web',siteName:'Example',contentHash:hash,capturedAt:'2026-11-12T12:00:00Z'}))body.append(k,v);
+  function post(user=0,url='https://example.com/post',hash='a'.repeat(64),pdf='%PDF-1.4\n%%EOF',structure){
+   const body=new FormData();body.append('file',new Blob([pdf],{type:'application/pdf'}),'capture.pdf');for(const [k,v] of Object.entries({url,title:'Test web',siteName:'Example',contentHash:hash,capturedAt:'2026-11-12T12:00:00Z'}))body.append(k,v);if(structure!==undefined)body.append('structure',structure);
    return fetch(`${base}/api/import/web`,{method:'POST',headers:{'test-user':String(user)},body});
   }
   const first=await post();assert.equal(first.status,201);const a=await first.json();assert.equal(a.status,'created');
@@ -48,6 +59,21 @@ test('web captures isolate duplicate PDFs and personal data',{skip:!url},async()
   const info=await(await fetch(`${base}/api/papers/${a.itemId}`)).json();assert.equal(info.webCapture.url,'https://example.com/post');
   const summaries=await fetch(`${base}/api/papers/${a.itemId}/summary`,{method:'POST'});assert.equal(summaries.status,200);assert.equal(Number((await pool.query('SELECT count(*) FROM shared_summaries')).rows[0].count),0);assert.equal(Number((await pool.query('SELECT count(*) FROM private_summaries')).rows[0].count),1);
   const translation=await fetch(`${base}/api/papers/${a.itemId}/layout-translation`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({page:1,segments:[{id:'s0',text:'An example paragraph'}]})});assert.equal(translation.status,200);assert.equal(Number((await pool.query('SELECT count(*) FROM private_translations')).rows[0].count),1);assert.equal(Number((await pool.query('SELECT count(*) FROM shared_translations')).rows[0].count),0);
+  // 웹 캡처의 인용 미리보기는 외부에 묻지 않고, 다른 사용자의 항목은 404다.
+  const preview=body=>({method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  assert.deepEqual(await(await fetch(`${base}/api/papers/${a.itemId}/reference-preview`,preview({arxiv:'2309.10668',title:'Private page link target'}))).json(),{found:false});
+  assert.equal((await fetch(`${base}/api/papers/${a.itemId}/reference-preview`,{...preview({}),headers:{'content-type':'application/json','test-user':'1'}})).status,404);
+  assert.equal((await fetch(`${base}/api/papers/${a.itemId}/reference-preview`,preview({title:5}))).status,400);
+  // 구조 정보는 소유자의 웹 캡처에서만 읽히고, 형식이 틀리면 저장하지 않는다.
+  const structured=await post(0,'https://example.com/structured','e'.repeat(64),undefined,JSON.stringify(structure));assert.equal(structured.status,201);const s=await structured.json();
+  assert.deepEqual(await(await fetch(`${base}/api/papers/${s.itemId}/web-structure`)).json(),{structure});
+  assert.equal((await fetch(`${base}/api/papers/${s.itemId}/web-structure`,{headers:{'test-user':'1'}})).status,404);
+  assert.deepEqual(await(await fetch(`${base}/api/papers/${a.itemId}/web-structure`)).json(),{structure:null});
+  assert.equal((await fetch(`${base}/api/papers/${uploadItem.id}/web-structure`)).status,404);
+  assert.equal((await post(0,'https://example.com/broken','f'.repeat(64),undefined,'{"version":2}')).status,400);
+  assert.equal(Number((await pool.query("SELECT count(*) FROM web_captures WHERE url='https://example.com/broken'")).rows[0].count),0);
+  assert.equal((await fetch(`${base}/api/papers/${s.itemId}/trash`,{method:'POST'})).status,204);assert.equal((await fetch(`${base}/api/papers/${s.itemId}`,{method:'DELETE'})).status,204);assert.equal((await fetch(`${base}/api/papers/${s.itemId}/web-structure`)).status,404);
+  assert.equal(Number((await pool.query('SELECT count(*) FROM web_captures WHERE library_item_id=$1',[s.itemId])).rows[0].count),0);
   const graph=await(await fetch(`${base}/api/library/graph`)).json();assert.equal(graph.unmatched.some(x=>[a.itemId,c.itemId].includes(x.id)),false);
   assert.equal((await fetch(`${base}/api/papers/${a.itemId}/trash`,{method:'POST'})).status,204);
   const replacement=await post();assert.equal(replacement.status,201);

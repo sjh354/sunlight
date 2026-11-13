@@ -16,7 +16,7 @@ const overlapX=(a,x0,x1)=>Math.min(a.right,x1)-Math.max(a.x,x0);
 function box(matrix,rect){const points=[[rect[0],rect[1]],[rect[2],rect[1]],[rect[2],rect[3]],[rect[0],rect[3]]].map(p=>{Util.applyTransform(p,matrix);return p});return {x:Math.min(...points.map(p=>p[0])),y:Math.min(...points.map(p=>p[1])),right:Math.max(...points.map(p=>p[0])),bottom:Math.max(...points.map(p=>p[1]))}}
 
 // 그리기 요소의 범위. 막대그래프처럼 잘라내기(clip)로 일부만 보이는 경로가 있어 보이는 범위로 자른다.
-async function drawings(page,viewport){
+export async function drawings(page,viewport){
   const ops=await page.getOperatorList(),stack=[],shapes=[];let transform=viewport.transform,clip=null,pendingClip=false;
   const cut=b=>clip?{...b,x:Math.max(b.x,clip.x),y:Math.max(b.y,clip.y),right:Math.min(b.right,clip.right),bottom:Math.min(b.bottom,clip.bottom)}:b;
   for(let i=0;i<ops.fnArray.length;i++){
@@ -34,7 +34,7 @@ async function drawings(page,viewport){
   return shapes.filter(s=>s.right-s.x<viewport.width*.95&&s.bottom-s.y<viewport.height*.9&&s.right>=s.x&&s.bottom>=s.y&&(s.right-s.x>=.5||s.bottom-s.y>=.5));
 }
 
-function textItems(page,viewport,content){
+export function textItems(page,viewport,content){
   const fonts={};
   const fontName=id=>{if(!(id in fonts)){try{fonts[id]=page.commonObjs.get(id)?.name||''}catch{fonts[id]=''}}return fonts[id]};
   return content.items.filter(x=>typeof x.str==='string'&&x.str.trim()).map(item=>{
@@ -45,7 +45,7 @@ function textItems(page,viewport,content){
 }
 
 // 기준선이 같은 글자를 한 줄로 묶는다. 위·아래 첨자처럼 작은 글자는 가까운 줄에 붙인다.
-function buildRows(items){
+export function buildRows(items){
   const rows=[];
   for(const item of [...items].sort((a,b)=>a.base-b.base)){const row=rows.at(-1);if(row&&Math.abs(row.base-item.base)<Math.min(row.size,item.size)*.45)row.items.push(item);else rows.push({base:item.base,size:item.size,items:[item]})}
   for(let i=rows.length-1;i>0;i--){const a=rows[i-1],b=rows[i],big=Math.max(a.size,b.size),small=Math.min(a.size,b.size);

@@ -12,7 +12,8 @@ if [[ -f "$marker" ]]; then
   [[ -f "$release/catalog-v4" ]] || pending+=(catalog-v4:migrate-catalog.js)
   [[ -f "$release/identity-v1" ]] || pending+=(identity-v1:migrate-identity.js)
   [[ -f "$release/metadata-v1" ]] || pending+=(metadata-v1:migrate-metadata.js)
-  [[ -f "$release/web-capture-v1" ]] || pending+=(web-capture-v1:migrate-web-capture.js)
+  # The web capture migration is cumulative and safe to rerun; v2 adds the structure column.
+  [[ -f "$release/web-capture-v2" ]] || pending+=(web-capture-v2:migrate-web-capture.js)
   ((${#pending[@]})) || exit 0
   image="$(sed -n 's/^IMAGE_APP=//p' "$release/current.env")"
   [[ "$image" == ghcr.io/sjh354/sunlight@sha256:* ]] || { echo 'Invalid candidate image.' >&2; exit 1; }

@@ -5,12 +5,16 @@ export function collectLayoutFragments(pageElement) {
   const page=pageElement.getBoundingClientRect();
   if(!page.width||!page.height)return [];
   const fragments=[];
+  // 웹 캡처에서 PDF에 대응된 코드·수식 영역(페이지 비율 좌표)의 글자는 번역하지 않는다.
+  let protectedAreas=[];try{protectedAreas=JSON.parse(pageElement.dataset.protectedAreas||'[]')}catch{}
   for(const span of pageElement.querySelectorAll('.textLayer span[role="presentation"]')){
     const text=span.textContent.trim();
     const rotate=span.style.getPropertyValue('--rotate');
     if(!shouldTranslate(text)||text.length>1000||(rotate&&rotate!=='0deg'))continue;
     const rect=span.getBoundingClientRect();
     if(rect.width<=0||rect.height<=0||rect.left<page.left-1||rect.top<page.top-1||rect.right>page.right+1||rect.bottom>page.bottom+1)continue;
+    const cx=(rect.left+rect.width/2-page.left)/page.width,cy=(rect.top+rect.height/2-page.top)/page.height;
+    if(protectedAreas.some(r=>cx>=r.x&&cx<=r.right&&cy>=r.y&&cy<=r.bottom))continue;
     fragments.push({id:`s${fragments.length}`,text,rect:{x:(rect.left-page.left)/page.width,y:(rect.top-page.top)/page.height,w:rect.width/page.width,h:rect.height/page.height}});
   }
   return fragments;

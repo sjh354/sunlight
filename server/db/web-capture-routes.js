@@ -8,13 +8,35 @@ import {fileHash,lockCatalog} from './catalog.js';
 import {MAX_PDF_BYTES} from './paper-routes.js';
 
 const run=promisify(execFile);
+const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+const KINDS=new Set(['figure','table','equation','code']);
+// 확장이 보낸 구조 정보를 알려진 필드만 남겨 다시 만든다. 형식·상한을 어기면 null 대신 예외를 던진다.
+export function parseStructure(raw){
+ if(raw===undefined||raw==='')return null;
+ if(typeof raw!=='string'||Buffer.byteLength(raw)>1000000)throw Error('structure');
+ const data=JSON.parse(raw),num=v=>{if(typeof v!=='number'||!Number.isFinite(v)||Math.abs(v)>1e7)throw Error('structure');return v};
+ const text=(v,max)=>{if(v===undefined)return undefined;if(typeof v!=='string'||v.length>max)throw Error('structure');return v};
+ const rect=v=>{const r={x:num(v?.x),y:num(v?.y),w:num(v?.w),h:num(v?.h)};if(r.w<0||r.h<0)throw Error('structure');return r};
+ if(data?.version!==1||!Array.isArray(data.anchors)||!Array.isArray(data.elements)||data.anchors.length>3000||data.elements.length>500)throw Error('structure');
+ const elements=data.elements.map(e=>{
+  if(!KINDS.has(e?.kind)||(e.media!==undefined&&(!Array.isArray(e.media)||e.media.length>8))||(e.cut!==undefined&&typeof e.cut!=='boolean'))throw Error('structure');
+  return {kind:e.kind,...rect(e),caption:text(e.caption,500),tex:text(e.tex,4000),text:text(e.text,4000),cut:e.cut,media:e.media?.map(m=>{if(typeof m?.raster!=='boolean')throw Error('structure');return {...rect(m),raster:m.raster}})};
+ });
+ const anchors=data.anchors.map(a=>{
+  if(typeof a?.k!=='string'||a.k.length<8||a.k.length>32||!Number.isInteger(a.o)||a.o<-1||a.o>=elements.length)throw Error('structure');
+  return {k:a.k,x:num(a.x),y:num(a.y),h:num(a.h),o:a.o};
+ });
+ const width=num(data.width),margin=num(data.margin);if(width<=0||margin<0)throw Error('structure');
+ return {version:1,width,margin,anchors,elements};
+}
 export function webCaptureRoutes(app,pool,root){
  const dir=resolve(root,'shared');
- const upload=multer({storage:multer.diskStorage({destination:(_req,_file,cb)=>{mkdirSync(dir,{recursive:true,mode:0o700});cb(null,dir)},filename:(_req,_file,cb)=>cb(null,`.web-${randomUUID()}.pdf`)}),limits:{fileSize:MAX_PDF_BYTES,files:1,fields:5}});
+ const upload=multer({storage:multer.diskStorage({destination:(_req,_file,cb)=>{mkdirSync(dir,{recursive:true,mode:0o700});cb(null,dir)},filename:(_req,_file,cb)=>cb(null,`.web-${randomUUID()}.pdf`)}),limits:{fileSize:MAX_PDF_BYTES,files:1,fields:6}});
  app.post('/api/import/web',upload.single('file'),async(req,res)=>{
   const temp=req.file?.path;
   try{
    const {url,title,siteName='',contentHash,capturedAt}=req.body||{};
+   let structure;try{structure=parseStructure(req.body?.structure)}catch{return res.status(400).json({error:'구조 정보를 확인해 주세요.'})}
    let parsed;try{parsed=new URL(url)}catch{}
    if(!temp||typeof url!=='string'||!parsed||!['http:','https:'].includes(parsed.protocol)||parsed.username||parsed.password||url.length>2000||typeof title!=='string'||!title.trim()||title.length>500||typeof siteName!=='string'||siteName.length>255||typeof contentHash!=='string'||!/^[0-9a-f]{64}$/.test(contentHash)||typeof capturedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(capturedAt)||!Number.isFinite(Date.parse(capturedAt)))return res.status(400).json({error:'캡처 정보를 확인해 주세요.'});
    const fd=openSync(temp,'r');let valid;try{const head=Buffer.alloc(5);readSync(fd,head,0,5,0);valid=head.equals(Buffer.from('%PDF-'))}finally{closeSync(fd)}
@@ -34,7 +56,7 @@ export function webCaptureRoutes(app,pool,root){
     await c.query("INSERT INTO versions(id,work_id,pdf_hash,filename,extracted_text,origin) VALUES($1,$2,$3,$4,$5,'web')",[version,work,hash,filename,text]);
     await c.query("SELECT set_config('sunlight.web_capture_insert','1',true)");
     await c.query('INSERT INTO library_items(id,user_id,version_id,title) VALUES($1,$2,$3,$4)',[item,req.userId,version,title.trim()]);
-    await c.query('INSERT INTO web_captures(library_item_id,url,site_name,content_hash,captured_at) VALUES($1,$2,$3,$4,$5)',[item,url,siteName,contentHash,capturedAt]);
+    await c.query('INSERT INTO web_captures(library_item_id,url,site_name,content_hash,captured_at,structure) VALUES($1,$2,$3,$4,$5,$6)',[item,url,siteName,contentHash,capturedAt,structure&&JSON.stringify(structure)]);
     await c.query('COMMIT');return res.status(201).json({status:'created',itemId:item});
    }catch(error){
     await c.query('ROLLBACK').catch(()=>{});
@@ -48,5 +70,12 @@ export function webCaptureRoutes(app,pool,root){
    }finally{c.release()}
   }catch(error){console.error('web capture import failed:',error.code||error.name);return res.status(500).json({error:'웹 문서를 저장하지 못했습니다.'})}
   finally{if(temp)rmSync(temp,{force:true})}
+ });
+ // 구조 정보는 크기 때문에 서재 항목 조회와 따로 읽는다. 다른 사용자의 항목이나 웹 캡처가 아니면 404다.
+ app.get('/api/papers/:id/web-structure',async(req,res)=>{
+  if(!isId(req.params.id))return res.sendStatus(404);
+  const row=(await pool.query('SELECT w.structure FROM web_captures w JOIN library_items i ON i.id=w.library_item_id WHERE i.id=$1 AND i.user_id=$2',[req.params.id,req.userId])).rows[0];
+  if(!row)return res.sendStatus(404);
+  res.json({structure:row.structure??null});
  });
 }
