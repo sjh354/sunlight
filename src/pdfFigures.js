@@ -7,6 +7,11 @@ import {OPS,Util} from 'pdfjs-dist';
 const NUMBER=String.raw`([A-Z]?\.?\d+(?:\.\d+)*|[IVX]+)`,LABEL=String.raw`(fig(?:ure)?\.?|table|tab\.|algorithm)\s*`+NUMBER;
 // 문장 속 "Table 2 shows" 같은 언급을 피하려고 번호 뒤 구두점을 요구한다. 굵게 쓴 "Algorithm 1"처럼 번호만 따로 쓴 글자 조각도 캡션으로 본다.
 const CAPTION=new RegExp('^'+LABEL+String.raw`(?:\s*[.:|]|\s*$)`,'i'),CAPTION_LABEL=new RegExp('^'+LABEL+'[.:]?$','i');
+// "Figure 6 Overview of …"처럼 번호 뒤 구두점 없이 굵은 제목이 이어지는 캡션. 글꼴 조건과 함께 쓴다(captionBlocks).
+const CAPTION_LEAD=new RegExp('^'+LABEL+String.raw`\s+\S`,'i'),CAPTION_HEAD=new RegExp('^'+LABEL+String.raw`\s*[.:|]?`,'i');
+const kindOf=label=>/^tab/i.test(label)?'table':/^alg/i.test(label)?'algorithm':'figure';
+// 원문 캡션과 PDF 글줄을 대조할 때는 영문자·숫자만 남긴다(따옴표·합자·하이픈 차이를 없앤다).
+const letters=text=>String(text).normalize('NFKC').toLowerCase().replace(/[^a-z0-9]/g,'');
 const EQUATION_NUMBER=/^\(\s*[A-Z]?\d+(?:\.\d+)*[a-z]?\s*\)$/;
 const MATH_FONT=/(?:^|\+)(?:CM(?:MI|SY|EX|BSY|MIB)|MSAM|MSBM|EU(?:FM|SM|EX)|RSFS|STIX|LMMath|txsy|txmi|txex|pxsy|pxmi|ntxmi|ntxsy|rtxmi|MTMI|MTSY|ESSTIX)|Math|Symbol/i;
 const MATH_CHAR=/[=<>≤≥≈≠∼≃≡∝±∓×÷∑∏∫∮√∂∇∞∈∉∋⊂⊃⊆⊇∪∩∧∨¬∀∃→←↔⇒⇔↦αβγδεϵζηθϑικλμνξπϖρϱσςτυφϕχψωΓΔΘΛΞΠΣΥΦΨΩℓ‖⟨⟩⊤⊙⊗⊕]/u;
@@ -23,7 +28,8 @@ export async function drawings(page,viewport){
     const fn=ops.fnArray[i],args=ops.argsArray[i]||[];
     if(fn===OPS.save)stack.push({transform,clip});
     else if(fn===OPS.restore||fn===OPS.paintFormXObjectEnd)({transform,clip}=stack.pop()||{transform:viewport.transform,clip:null});
-    else if(fn===OPS.paintFormXObjectBegin){stack.push({transform,clip});if(args[0])transform=Util.transform(transform,args[0]);if(args[1]?.length===4)clip=cut(box(transform,args[1]))}
+    // 그림 파일을 통째로 넣은 묶음(Form XObject)은 그 범위가 곧 그림 범위이므로 그리기 요소로도 남긴다.
+    else if(fn===OPS.paintFormXObjectBegin){stack.push({transform,clip});if(args[0])transform=Util.transform(transform,args[0]);if(args[1]?.length===4){clip=cut(box(transform,args[1]));shapes.push({...clip,form:true})}}
     else if(fn===OPS.transform)transform=Util.transform(transform,args);
     else if(fn===OPS.clip||fn===OPS.eoClip)pendingClip=true;
     else if(fn===OPS.paintImageXObject||fn===OPS.paintInlineImageXObject||fn===OPS.paintImageMaskXObject)shapes.push({...cut(box(transform,[0,0,1,1])),image:true});
@@ -34,13 +40,14 @@ export async function drawings(page,viewport){
   return shapes.filter(s=>s.right-s.x<viewport.width*.95&&s.bottom-s.y<viewport.height*.9&&s.right>=s.x&&s.bottom>=s.y&&(s.right-s.x>=.5||s.bottom-s.y>=.5));
 }
 
-export function textItems(page,viewport,content){
+// mathFonts: 이 문서에서 수식 글꼴로 배운 글꼴(learnMathFonts). 이름이 숨겨진 수식 글꼴도 수식 글자로 센다.
+export function textItems(page,viewport,content,mathFonts=null){
   const fonts={};
   const fontName=id=>{if(!(id in fonts)){try{fonts[id]=page.commonObjs.get(id)?.name||''}catch{fonts[id]=''}}return fonts[id]};
   return content.items.filter(x=>typeof x.str==='string'&&x.str.trim()).map(item=>{
     const m=Util.transform(viewport.transform,item.transform),size=Math.hypot(m[2],m[3]),text=item.str;
-    const mathFont=MATH_FONT.test(fontName(item.fontName)),chars=text.replace(/\s/g,'').length;
-    return {text,x:m[4],y:m[5]-size,right:m[4]+item.width*viewport.scale,bottom:m[5]+size*.2,base:m[5],size,chars,math:mathFont?chars:[...text].filter(c=>MATH_CHAR.test(c)).length};
+    const mathFont=MATH_FONT.test(fontName(item.fontName))||Boolean(mathFonts?.has(item.fontName)),chars=text.replace(/\s/g,'').length;
+    return {text,font:item.fontName,x:m[4],y:m[5]-size,right:m[4]+item.width*viewport.scale,bottom:m[5]+size*.2,base:m[5],size,chars,math:mathFont?chars:[...text].filter(c=>MATH_CHAR.test(c)).length};
   }).filter(i=>i.size>0);
 }
 
@@ -108,14 +115,21 @@ function grow({start,dir,band,elements,body,table}){
   // 단을 가로지르는 글줄(전체 폭 캡션·본문)은 단 밖이어도 경계로 쓴다.
   const crossing=e=>!e.shape&&!inBand(e)&&overlapX(e,band.x,band.right)>=(band.right-band.x)*.5;
   const candidates=elements.filter(e=>(inBand(e)||crossing(e))&&(dir<0?e.bottom<=start+2:e.y>=start-2)).sort((a,b)=>dir<0?b.bottom-a.bottom:a.y-b.y);
+  // 큰 상자 안의 본문 같은 줄은 그림 속 글로 본다. 다만 그림의 도형을 이미 담은 뒤 그 너머에서 만난 글 상자(본문 줄이 상자 높이 절반 이상을 채운 초록 등)는 그림이 아니다.
+  const within=(e,s)=>e.x>=s.x-1&&e.right<=s.right+1&&e.y>=s.y-1&&e.bottom<=s.bottom+1;
+  const textBox=s=>{const lines=candidates.filter(e=>e.body&&within(e,s));return lines.length>=5&&Math.max(...lines.map(e=>e.bottom))-Math.min(...lines.map(e=>e.y))>=(s.bottom-s.y)*.5};
   const taken=[];let edge=start;
   for(const e of candidates){
     if((dir<0?edge-e.bottom:e.y-edge)>body*4)break;
     if(e.caption)return finish(taken,e);
     if(crossing(e))break;
-    if(e.body&&!candidates.some(s=>s.shape&&s.right-s.x>body*3&&s.bottom-s.y>body*3&&e.x>=s.x-1&&e.right<=s.right+1&&e.y>=s.y-1&&e.bottom<=s.bottom+1)){
+    const boxes=e.body?candidates.filter(s=>s.shape&&s.right-s.x>body*3&&s.bottom-s.y>body*3&&within(e,s)):[];
+    const separate=boxes.length&&boxes.every(textBox)&&taken.some(t=>t.shape&&!boxes.some(b=>t===b||within(t,b)));
+    if(e.body&&(!boxes.length||separate)){
       // 칸이 긴 표의 행은 본문처럼 보여도 바로 뒤에 표 가로줄이 이어지면 표에 포함한다.
       if(!table||!candidates.some(s=>s.shape&&isRule(s,band)&&(dir<0?s.bottom<=e.y+1&&e.y-s.bottom<body*3:s.y>=e.bottom-1&&s.y-e.bottom<body*3))){
+        // 글 상자에서 멈추면 이미 담은 상자 테두리와 그 안의 글도 뺀다.
+        for(let i=taken.length-1;i>=0;i--)if(boxes.some(b=>taken[i]===b||within(taken[i],b)))taken.splice(i,1);
         // 본문 단락의 짧은 마지막 줄·제목 줄은 단락에 붙어 있으므로 함께 뺀다.
         let near=e;while(taken.length){const t=taken.at(-1);if(t.shape||Math.abs(t.size-body)>body*.12||(dir<0?t.y-near.bottom:near.y-t.bottom)>body*.8)break;near=taken.pop()}
         break;
@@ -148,17 +162,22 @@ function grow({start,dir,band,elements,body,table}){
  }
 }
 
-function captionBlocks(pieces,body,shapes){
-  const blocks=[];
+function captionBlocks(pieces,body,shapes,bodyFont,captions=[]){
+  const blocks=[],keys=captions.map(c=>({kind:c.kind,key:letters(c.text)})).filter(c=>c.key.length>=12);
   for(const p of pieces){
-    const m=p.text.trim().match(CAPTION)||p.items[0].text.trim().match(CAPTION_LABEL);if(!m)continue;
+    // 원문(LaTeX) 캡션 목록이 있으면 같은 종류의 캡션 첫머리와 글자가 맞는 줄은 형식과 상관없이 캡션이다.
+    const head=keys.length&&p.text.trim().match(CAPTION_HEAD),rest=head?letters(p.text.trim().slice(head[0].length)):'',size=Math.min(rest.length,40);
+    const known=head&&size>=12&&keys.some(c=>c.kind===kindOf(head[1])&&c.key.slice(0,size)===rest.slice(0,size));
+    // 번호 뒤 구두점이 없으면, 번호로 시작하는 첫 글자 조각이 본문과 다른 글꼴이고 같은 줄의 다음 조각과도 글꼴이 다를 때(굵은 제목 + 설명)만 캡션으로 본다.
+    // 문장 속 "Table 2 shows"는 본문 글꼴이라 빠진다.
+    const [lead,next]=p.items,m=known?head:p.text.trim().match(CAPTION)||lead.text.trim().match(CAPTION_LABEL)||(next&&lead.font!==bodyFont&&next.font!==lead.font?lead.text.trim().match(CAPTION_LEAD):null);if(!m)continue;
     // 바로 위에 같은 크기의 글줄이 붙어 있으면 문단 중간에서 줄이 "Fig. 4."로 시작한 것이다.
-    if(pieces.some(q=>q!==p&&Math.abs(q.size-p.size)<p.size*.05&&q.y<p.y&&p.y-q.bottom<p.size*.3&&overlapX(q,p.x,p.right)>(p.right-p.x)*.5&&q.text.split(/\s+/).length>=5))continue;
+    if(!known&&pieces.some(q=>q!==p&&Math.abs(q.size-p.size)<p.size*.05&&q.y<p.y&&p.y-q.bottom<p.size*.3&&overlapX(q,p.x,p.right)>(p.right-p.x)*.5&&q.text.split(/\s+/).length>=5))continue;
     // 문장 중간의 "Table 2 shows" 같은 언급을 피하려고 번호 뒤 구두점이나 조각의 끝을 요구한다.
     const lines=[p];let last=p;
     for(;;){const next=pieces.filter(q=>q!==last&&q.y>last.y&&q.y-last.bottom<p.size*.4&&Math.abs(q.size-p.size)<p.size*.15&&q.x>=p.x-p.size*1.5&&q.x<p.right&&q.right<=p.right+p.size*1.5).sort((a,b)=>a.y-b.y)[0];// 캡션 아래 가로줄(알고리즘 상자의 구분선 등)을 넘어서는 이어 붙이지 않는다.
       if(!next||lines.length>=12||shapes.some(r=>r.bottom-r.y<2.5&&r.y>=last.bottom-1&&r.bottom<=next.y+1&&overlapX(r,p.x,p.right)>0))break;lines.push(next);last=next}
-    const kind=/^tab/i.test(m[1])?'table':/^alg/i.test(m[1])?'algorithm':'figure';
+    const kind=kindOf(m[1]);
     // 알고리즘 상자는 표처럼 캡션 아래로 가로줄 사이에 놓인다.
     blocks.push({piece:p,lines,kind,table:kind!=='figure',text:lines.map(l=>l.text).join(' ').replace(/\s+/g,' ').trim().slice(0,500),...lines.reduce(union,null)});
   }
@@ -175,53 +194,113 @@ function bandFor(block,layout,blocks){
   return band;
 }
 
-function equations(pieces,shapes,layout,taken,ink){
-  const found=[],prose=p=>p.math<p.chars*.3&&p.text.split(/\s+/).filter(w=>/[A-Za-z]{2}/.test(w)).length>=5;
+// 식 번호는 오른쪽 끝의 "(3)" 글자 조각들이다. 앞의 식과 가까우면 같은 조각에 붙어 있을 수 있어 글자 단위로 본다.
+function equationNumber(items,band){
+  let tail='',cut=items.length;
+  while(cut>0&&tail.length<12){tail=items[cut-1].text.trim()+tail;cut--;if(EQUATION_NUMBER.test(tail))break}
+  return EQUATION_NUMBER.test(tail)&&cut>0&&band.right-items.at(-1).right<(band.right-band.x)*.04?{cut,number:tail.replace(/\s/g,'')}:null;
+}
+// 단 안의 조각을 줄로 모아 위에서 아래 순서로 돌려준다.
+function bandRows(pieces,band,taken=[]){
+  const inside=pieces.filter(p=>overlapX(p,band.x,band.right)>=(p.right-p.x)*.6&&!taken.some(r=>p.x<r.right&&p.right>r.x&&p.y<r.bottom&&p.bottom>r.y));
+  return [...new Set(inside.map(p=>p.row))].map(r=>{const ps=inside.filter(p=>p.row===r).sort((a,b)=>a.x-b.x);return {pieces:ps,items:ps.flatMap(p=>p.items).sort((a,b)=>a.x-b.x),...ps.reduce(union,null),size:Math.max(...ps.map(p=>p.size)),chars:ps.reduce((n,p)=>n+p.chars,0),math:ps.reduce((n,p)=>n+p.math,0)}}).sort((a,b)=>a.y-b.y);
+}
+const words=text=>text.split(/\s+/).filter(w=>/[A-Za-z]{2}/.test(w)).length;
+
+// 원문(LaTeX) 수식은 앞 문장 끝과 뒤 문장 첫머리를 이 단의 글줄에서 찾아 그 사이 줄로 잡는다.
+// 앞뒤 문장은 줄 끝·줄 첫머리에서 맞아야 하고, 한쪽만 있으면 본문 줄(단 폭 대부분을 채운 문장)을 만날 때까지 최대 8줄을 수식으로 본다.
+function anchoredGroups(lines,known,prose,width){
+  let text='';const line=[];for(const [i,l] of lines.entries()){const t=letters(l.pieces.map(p=>p.text).join(''));text+=t;for(let k=0;k<t.length;k++)line.push(i)}
+  const once=key=>{const i=text.indexOf(key);return i>=0&&text.indexOf(key,i+1)<0?i:-1};
+  // 글꼴 이름을 모르면 수식의 변수 이름(arg, min 등)도 낱말로 세므로, 폭이 좁은 줄은 본문으로 보지 않는다.
+  const proseLine=l=>l.right-l.x>=width*.7&&l.pieces.some(prose),groups=[];
+  for(const e of known){
+    const before=letters(e.before||'').slice(-40),after=letters(e.after||'').slice(0,40);
+    const b=before.length>=12?once(before):-1,end=b+before.length-1;
+    const a=after.length>=12?(b>=0?text.indexOf(after,end+1):once(after)):-1;
+    if(b>=0&&line.slice(end+1,end+5).filter(i=>i===line[end]).length>3||a>=0&&line.slice(Math.max(0,a-4),a).filter(i=>i===line[a]).length>3)continue;
+    let first,last;
+    if(b>=0&&a>=0){first=line[end]+1;last=line[a]-1}
+    else if(b>=0){first=last=line[end]+1;if(!lines[first]||proseLine(lines[first]))continue;while(last+1<lines.length&&last-first<7&&!proseLine(lines[last+1])&&lines[last+1].y-lines[last].bottom<lines[last].size*1.5)last++}
+    else if(a>=0){first=last=line[a]-1;if(first<0||proseLine(lines[first]))continue;while(first>0&&last-first<7&&!proseLine(lines[first-1])&&lines[first].y-lines[first-1].bottom<lines[first].size*1.5)first--}
+    else continue;
+    if(first<0||last<first||last-first>7)continue;
+    const g={...lines.slice(first,last+1).reduce(union,null),lines:lines.slice(first,last+1),tex:e.tex,anchored:true};
+    if(!groups.some(o=>g.y<o.bottom&&g.bottom>o.y))groups.push(g);
+  }
+  return groups;
+}
+
+function equations(pieces,shapes,layout,taken,ink,known=[]){
+  const found=[],prose=p=>p.math<p.chars*.3&&words(p.text)>=5;
   for(const band of layout.bands){
-    const width=band.right-band.x,inside=pieces.filter(p=>overlapX(p,band.x,band.right)>=(p.right-p.x)*.6&&!taken.some(r=>p.x<r.right&&p.right>r.x&&p.y<r.bottom&&p.bottom>r.y));
-    const rows=[...new Set(inside.map(p=>p.row))].map(r=>{const ps=inside.filter(p=>p.row===r).sort((a,b)=>a.x-b.x);return {pieces:ps,...ps.reduce(union,null),size:Math.max(...ps.map(p=>p.size)),chars:ps.reduce((n,p)=>n+p.chars,0),math:ps.reduce((n,p)=>n+p.math,0)}});
+    const width=band.right-band.x,rows=bandRows(pieces,band,taken),inside=rows.flatMap(r=>r.pieces);
     const lines=rows.map(row=>{
-      // 식 번호는 오른쪽 끝의 "(3)" 글자 조각들이다. 앞의 식과 가까우면 같은 조각에 붙어 있을 수 있어 글자 단위로 본다.
-      const items=row.pieces.flatMap(p=>p.items).sort((a,b)=>a.x-b.x);let tail='',cut=items.length;
-      while(cut>0&&tail.length<12){tail=items[cut-1].text.trim()+tail;cut--;if(EQUATION_NUMBER.test(tail))break}
-      const numbered=EQUATION_NUMBER.test(tail)&&cut>0&&band.right-items.at(-1).right<width*.04;
-      const content=numbered?items.slice(0,cut).reduce(union,null):row,ratio=row.math/Math.max(1,row.chars);
+      const n=equationNumber(row.items,band),numbered=Boolean(n);
+      const content=numbered?row.items.slice(0,n.cut).reduce(union,null):row,ratio=row.math/Math.max(1,row.chars);
       const indented=content.x-band.x>=Math.max(layout.body*2.5,width*.08),narrow=content.right-content.x<=width*.92;
       const centered=Math.abs((content.x+content.right)/2-(band.x+band.right)/2)<width*.15;
       const display=numbered&&(indented||ratio>=.3)||ratio>=.4&&indented&&narrow&&centered&&band.right-content.right>=layout.body;
-      return {...row,numbered,number:numbered?tail.replace(/\s/g,''):'',display};
+      return {...row,numbered,number:n?.number||'',display};
+    });
     // 본문 줄과 같은 높이에 걸친 줄(본문 속 분수의 분자·분모 등)은 문장 속 수식이므로 뺀다.
-    }).filter(l=>l.display&&!inside.some(p=>!l.pieces.includes(p)&&prose(p)&&Math.min(p.bottom,l.bottom)-Math.max(p.y,l.y)>(l.bottom-l.y)*.4)).sort((a,b)=>a.y-b.y);
+    const shown=lines.filter(l=>l.display&&!inside.some(p=>!l.pieces.includes(p)&&prose(p)&&Math.min(p.bottom,l.bottom)-Math.max(p.y,l.y)>(l.bottom-l.y)*.4));
     // 분수·여러 줄 수식은 기준선이 여러 개이므로 간격이 좁은 수식 줄을 하나로 묶는다.
-    const groups=[];for(const line of lines){const g=groups.at(-1);if(g&&line.y-g.bottom<line.size*.9)Object.assign(g,union(g,line),{lines:[...g.lines,line]});else groups.push({...union(null,line),lines:[line]})}
+    const ruled=[];for(const line of shown){const g=ruled.at(-1);if(g&&line.y-g.bottom<line.size*.9)Object.assign(g,union(g,line),{lines:[...g.lines,line]});else ruled.push({...union(null,line),lines:[line]})}
+    // 원문으로 찾은 수식을 우선하고, 겹치지 않는 규칙 기반 수식을 더한다.
+    const anchored=anchoredGroups(lines,known,prose,width),groups=[...anchored,...ruled.filter(g=>!anchored.some(a=>g.y<a.bottom&&g.bottom>a.y))];
     for(const g of groups){
-      if(!g.lines.some(l=>l.numbered)&&g.lines.reduce((n,l)=>n+l.math,0)<3)continue;
-      // 본문 줄 끝의 분수처럼 본문과 같은 높이에 걸친 수식은 문장 속 수식이다.
-      if(inside.some(p=>!g.lines.some(l=>l.pieces.includes(p))&&prose(p)&&Math.min(p.bottom,g.bottom)-Math.max(p.y,g.y)>(p.bottom-p.y)*.6))continue;
+      if(!g.anchored){
+        if(!g.lines.some(l=>l.numbered)&&g.lines.reduce((n,l)=>n+l.math,0)<3)continue;
+        // 본문 줄 끝의 분수처럼 본문과 같은 높이에 걸친 수식은 문장 속 수식이다.
+        if(inside.some(p=>!g.lines.some(l=>l.pieces.includes(p))&&prose(p)&&Math.min(p.bottom,g.bottom)-Math.max(p.y,g.y)>(p.bottom-p.y)*.6))continue;
+      }
       // 잉크를 따라 넓히되 위아래 가장 가까운 본문 줄은 넘지 않는다.
       const others=inside.filter(p=>prose(p)&&!g.lines.some(l=>l.pieces.includes(p))),limit={top:Math.max(-Infinity,...others.filter(p=>p.bottom<=g.y+2).map(p=>p.bottom)),bottom:Math.min(Infinity,...others.filter(p=>p.y>=g.bottom-2).map(p=>p.y+p.size*.25))};
       const r=fitInk(shapes.filter(s=>s.y>=g.y-2&&s.bottom<=g.bottom+2&&overlapX(s,g.x,g.right)>0&&s.right-s.x<width).reduce(union,g),band,layout.body,ink,limit);
       const number=g.lines.find(l=>l.numbered)?.number;
+      // 설명 요청에 쓰도록 원문 TeX를 캡션에 붙인다. 앞뒤 문장으로 찾지 못한 수식은 식 번호로 원문을 찾는다.
+      const tex=g.tex??(number&&known.find(e=>e.numbers?.includes(number.slice(1,-1)))?.tex);
       // 수식은 단 폭 전체로 잡는다(식 번호가 단 오른쪽 끝에 붙으므로 왼쪽도 단 끝에 맞춘다).
-      found.push({x:band.x,y:r.y,right:band.right,bottom:r.bottom,kind:'equation',caption:number?`Equation ${number}`:''});
+      found.push({x:band.x,y:r.y,right:band.right,bottom:r.bottom,kind:'equation',caption:number?`Equation ${number}${tex?`: ${tex}`:''}`:tex||''});
     }
   }
   return found;
 }
 
-export async function detectFigures(page,viewport,content,ink=null){
-  const shapes=await drawings(page,viewport),rows=buildRows(textItems(page,viewport,content)),layout=columns(buildPieces(rows,.9,null),viewport),body=layout.body;
+// 글꼴 이름이 숨겨진 PDF를 위해, 앞쪽 페이지들의 번호 붙은 수식 줄에 주로 쓰인 글꼴을 이 문서의 수식 글꼴로 배운다.
+// 본문 문장에 더 많이 쓰인 글꼴(본문·기울임 글꼴)은 뺀다. 결과는 detectFigures의 mathFonts로 넘긴다.
+export async function learnMathFonts(pdf,limit=40){
+  const equation={},prose={};
+  for(let n=1;n<=Math.min(pdf.numPages,limit);n++){
+    const page=await pdf.getPage(n),viewport=page.getViewport({scale:1}),rows=buildRows(textItems(page,viewport,await page.getTextContent()));
+    const layout=columns(buildPieces(rows,.9,null),viewport),pieces=buildPieces(rows,1.6,layout.gutter);
+    for(const band of layout.bands)for(const row of bandRows(pieces,band)){
+      const number=equationNumber(row.items,band),into=number?equation:words(row.pieces.map(p=>p.text).join(' '))>=5&&row.right-row.x>=(band.right-band.x)*.6?prose:null;
+      if(into)for(const item of number?row.items.slice(0,number.cut):row.items)into[item.font]=(into[item.font]||0)+item.chars;
+    }
+  }
+  return new Set(Object.keys(equation).filter(font=>equation[font]>=3&&equation[font]>(prose[font]||0)));
+}
+
+// known: 원문(LaTeX)에서 뽑은 캡션·수식 목록(captions, equations)과 이 문서에서 배운 수식 글꼴(mathFonts). 없으면 PDF만으로 추정한다.
+export async function detectFigures(page,viewport,content,ink=null,{captions=[],equations:knownEquations=[],mathFonts=null}={}){
+  const shapes=await drawings(page,viewport),rows=buildRows(textItems(page,viewport,content,mathFonts)),layout=columns(buildPieces(rows,.9,null),viewport),body=layout.body;
   // 단 판단에는 좁은 빈칸에서도 나눈 조각을 쓰고, 이후에는 양쪽 정렬로 벌어진 낱말 사이는 잇고 단 경계에서만 나눈다.
   const pieces=buildPieces(rows,1.6,layout.gutter);
   // 머리말·꼬리말(쪽 번호, 머리글 가로줄) 영역은 그림 범위에 넣지 않는다.
   // 위·아래 가장자리에서 한 줄에 홀로 있는 글자(머리글·쪽 번호)와 본문 폭 전체의 가로줄만 뺀다. 쪽 맨 위에 붙은 표의 머리 행은 칸이 여럿이라 남는다.
   const zone=e=>e.bottom<viewport.height*.085||e.y>viewport.height*.93,rowSize={};for(const p of pieces)rowSize[p.row]=(rowSize[p.row]||0)+1;
   const margin=e=>zone(e)&&(e.shape?e.right-e.x>=(layout.text.right-layout.text.x)*.8:rowSize[e.row]===1);
-  const blocks=captionBlocks(pieces,body,shapes),captionKind=new Map(blocks.flatMap(b=>b.lines.map(l=>[l,b.kind])));
+  const fontChars={};for(const p of pieces)if(Math.abs(p.size-body)<=body*.06)for(const i of p.items)fontChars[i.font]=(fontChars[i.font]||0)+i.chars;
+  const bodyFont=Object.entries(fontChars).sort((a,b)=>b[1]-a[1])[0]?.[0];
+  const blocks=captionBlocks(pieces,body,shapes,bodyFont,captions),captionKind=new Map(blocks.flatMap(b=>b.lines.map(l=>[l,b.kind])));
   // 본문 줄: 본문 크기 글자로 낱말이 여럿 이어진 넓은 조각. 표의 칸·그림 속 글자는 대개 짧거나 숫자 위주다.
   const subcaption=new Set();for(const p of pieces)if(/^\(([a-z]|[ivx]+)\)\s/.test(p.text)){let last=p;subcaption.add(p);for(;;){const next=pieces.find(q=>!subcaption.has(q)&&q.y>last.y&&q.y-last.bottom<q.size*.4&&q.x>=p.x-p.size*1.5&&q.x<p.right&&q.right<=p.right+p.size*1.5);if(!next)break;subcaption.add(next);last=next}}
   const bodyLike=p=>!subcaption.has(p)&&Math.abs(p.size-body)<=body*.08&&p.text.split(/\s+/).filter(w=>/[A-Za-z]{2}/.test(w)).length>=5&&p.right-p.x>=(layout.gutter?layout.gutter-layout.text.x:layout.text.right-layout.text.x)*.4;
-  const elements=[...shapes.map(s=>({...s,shape:true})),...pieces.map(p=>({...p,caption:captionKind.has(p),kind:captionKind.get(p),body:bodyLike(p)}))].filter(e=>!margin(e));
+  // 캡션까지 감싼 묶음은 쪽 전체나 단 전체를 감싼 것이므로 그림 범위로 쓰지 않는다.
+  const figureShapes=shapes.filter(s=>!s.form||!blocks.some(b=>b.x>=s.x-1&&b.right<=s.right+1&&b.y>=s.y-1&&b.bottom<=s.bottom+1));
+  const elements=[...figureShapes.map(s=>({...s,shape:true})),...pieces.map(p=>({...p,caption:captionKind.has(p),kind:captionKind.get(p),body:bodyLike(p)}))].filter(e=>!margin(e));
   const found=[],options=blocks.map(block=>{
     let band=bandFor(block,layout,blocks);const preferred=block.table?1:-1;
     if(block.kind==='algorithm'){
@@ -253,5 +332,5 @@ export async function detectFigures(page,viewport,content,ink=null){
   }
   // 캡션 없이 놓인 큰 이미지도 그림 후보로 둔다.
   for(const image of shapes.filter(s=>s.image)){const w=image.right-image.x,h=image.bottom-image.y;if(w<50*viewport.scale||h<50*viewport.scale||w>viewport.width*.95||h>viewport.height*.8)continue;if(found.some(f=>image.x<f.right&&image.right>f.x&&image.y<f.bottom&&image.bottom>f.y))continue;found.push({x:image.x,y:image.y,right:image.right,bottom:image.bottom,kind:'figure',caption:''})}
-  return [...found,...equations(pieces,shapes,layout,found,ink).map(r=>{const pad=Math.max(1,body*.12);return {...r,x:Math.max(0,r.x-pad),y:r.y-pad,right:Math.min(viewport.width,r.right+pad),bottom:r.bottom+pad}})];
+  return [...found,...equations(pieces,shapes.filter(s=>!s.form),layout,found,ink,knownEquations).map(r=>{const pad=Math.max(1,body*.12);return {...r,x:Math.max(0,r.x-pad),y:r.y-pad,right:Math.min(viewport.width,r.right+pad),bottom:r.bottom+pad}})];
 }

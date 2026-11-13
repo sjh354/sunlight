@@ -99,3 +99,48 @@ export function prepareLatex(source,limit=20000){
   const extras=JSON.stringify({figure_captions:bounded(figureCaptions,.15),tables_latex:bounded(tables,.45),footnotes:bounded(notes,.1),citations:bounded(citations,.15),references:bounded(referencesByKey,.15)});
   return `LaTeX 본문:\n${text}\n별도 자료 (LaTeX 원문):\n${extras}`;
 }
+
+// 리더가 그림·표 캡션을 확실히 알아보도록 원문의 캡션 목록을 뽑는다. 좌표는 없으므로 PDF 글줄과는 글자로 대조한다.
+// 수식·인용·참조는 PDF에서 다른 글자로 찍히므로 그 앞까지만 쓰고, 서식 명령은 이름만 지운다.
+const FLOAT_KIND={figure:'figure',wrapfigure:'figure',SCfigure:'figure',table:'table',wraptable:'table',algorithm:'algorithm'};
+function captionText(raw){
+  const text=raw.split(/\$|\\[([]|\\(?:cite[A-Za-z]*|ref|eqref|autoref|[cC]ref|footnote|url|href)(?![A-Za-z])/)[0]
+    .replace(/\\[A-Za-z]+\*?(?:\[[^\]]*\])?/g,'').replace(/\\(.)/g,'$1').replace(/[{}~]/g,' ').replace(/\s+/g,' ').trim();
+  return text.replace(/[^A-Za-z0-9]/g,'').length>=12?text.slice(0,300):'';
+}
+export function latexCaptions(source){
+  const text=expandLatexMacros(String(source||'').replace(/(^|[^\\])%[^\n]*/g,'$1')).text,found=[];
+  for(const float of text.matchAll(/\\begin\s*\{(figure|wrapfigure|SCfigure|table|wraptable|algorithm)\*?\}([\s\S]*?)\\end\s*\{\1\*?\}/g)){
+    // 하위 그림의 캡션은 "(a) …"로 찍혀 그림 캡션이 아니다.
+    const body=float[2].replace(/\\begin\s*\{subfigure\}[\s\S]*?\\end\s*\{subfigure\}/g,'');
+    extractCommand(body,'caption',caption=>{found.push({at:float.index,kind:FLOAT_KIND[float[1]],text:captionText(caption)});return ''});
+  }
+  for(const m of text.matchAll(/\\captionof\s*\{(figure|table|algorithm)\}\s*(?:\[[^\]]*\]\s*)?\{/g)){
+    const arg=braced(text,m.index+m[0].length-1);if(arg)found.push({at:m.index,kind:m[1],text:captionText(arg.body)});
+  }
+  return found.filter(c=>c.text).sort((a,b)=>a.at-b.at).map(({kind,text})=>({kind,text}));
+}
+
+// 리더가 디스플레이 수식을 확실히 찾도록 원문의 수식 목록을 뽑는다(번호, TeX, 앞뒤 문장).
+// 위치는 PDF에서 앞뒤 문장 사이로 찾으므로, 인라인 수식·인용 등 PDF 글자와 다른 부분을 빼고 바로 붙은 평문만 남긴다.
+const DISPLAY=/\\begin\s*\{(equation|align|gather|multline|eqnarray|flalign|alignat)(\*?)\}([\s\S]*?)\\end\s*\{\1\2\}|(?<!\\)\\\[([\s\S]*?)\\\]|\$\$([\s\S]*?)\$\$/g;
+const plain=(text,edge)=>{const m=text.match(edge==='end'?/[A-Za-z0-9 ,.;:'’()\-\n]*$/:/^[A-Za-z0-9 ,.;:'’()\-\n]*/)[0].replace(/\s+/g,' ').trim().replace(/^[^A-Za-z0-9]+/,'');return m.replace(/[^A-Za-z0-9]/g,'').length>=12?m.slice(edge==='end'?-120:0,edge==='end'?undefined:120):''};
+export function latexEquations(source){
+  let text=expandLatexMacros(String(source||'').replace(/(^|[^\\])%[^\n]*/g,'$1')).text;
+  // 번호 규칙을 바꾸는 문서(절별 번호, 하위 번호)는 번호를 세지 않는다.
+  const counted=!/\\(?:numberwithin|counterwithin)\s*\{equation\}|\\renewcommand\s*\{?\\theequation|\\begin\s*\{subequations\}/.test(text);
+  const begin=text.search(/\\begin\s*\{document\}/);if(begin>=0)text=text.slice(begin);
+  // 그림·표·알고리즘 안의 수식은 그림 영역으로 다룬다.
+  text=text.replace(/\\begin\s*\{(figure|table|algorithm|wrapfigure|wraptable)(\*?)\}[\s\S]*?\\end\s*\{\1\2\}/g,'\n\n');
+  const found=[];let counter=0,last=0;
+  for(const m of text.matchAll(DISPLAY)){
+    const env=m[1],starred=!env||m[2]==='*',body=m[3]??m[4]??m[5]??'';
+    const rows=/^(?:align|gather|eqnarray|flalign|alignat)$/.test(env)?body.split(/\\\\/):[body];
+    const numbers=rows.filter(r=>r.trim()).flatMap(r=>{const tag=r.match(/\\tag\*?\s*\{([^{}]*)\}/);if(tag)return [tag[1]];if(starred||/\\(?:nonumber|notag)\b/.test(r))return [];counter++;return [counted?String(counter):null]});
+    const tex=body.replace(/\\(?:label|tag\*?)\s*\{[^{}]*\}|\\(?:nonumber|notag)\b/g,'').replace(/\s+/g,' ').trim().slice(0,400);
+    if(found.length)found.at(-1).after=plain(text.slice(last,m.index),'start');
+    found.push({numbers,tex,before:plain(text.slice(last,m.index),'end'),after:''});last=m.index+m[0].length;
+  }
+  if(found.length)found.at(-1).after=plain(text.slice(last).split(/\\end\s*\{document\}/)[0],'start');
+  return found.slice(0,300);
+}
