@@ -15,6 +15,7 @@ if [[ -f "$marker" ]]; then
   # The web capture migration is cumulative and safe to rerun; v2 adds the structure column.
   [[ -f "$release/web-capture-v2" ]] || pending+=(web-capture-v2:migrate-web-capture.js)
   [[ -f "$release/ink-v1" ]] || pending+=(ink-v1:migrate-ink.js)
+  [[ -f "$release/ink-style-v1" ]] || pending+=(ink-style-v1:migrate-ink-style.js)
   ((${#pending[@]})) || exit 0
   image="$(sed -n 's/^IMAGE_APP=//p' "$release/current.env")"
   [[ "$image" == ghcr.io/sjh354/sunlight@sha256:* ]] || { echo 'Invalid candidate image.' >&2; exit 1; }
