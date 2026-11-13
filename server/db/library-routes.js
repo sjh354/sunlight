@@ -91,6 +91,23 @@ export function postgresLibraryRoutes(app,pool) {
       res.sendStatus(result.rowCount?204:404);
     });
   }
+  app.get('/api/papers/:id/ink',async(req,res)=>{
+    if(!await owned(pool,req,req.params.id))return res.sendStatus(404);
+    res.json((await pool.query('SELECT id,page,points FROM ink_strokes WHERE library_item_id=$1 ORDER BY created_at',[req.params.id])).rows);
+  });
+  app.post('/api/papers/:id/ink',async(req,res)=>{
+    if(!await owned(pool,req,req.params.id))return res.sendStatus(404);
+    const {id,page,points}=req.body;
+    if(!validId(id)||!Number.isSafeInteger(page)||page<1||!Array.isArray(points)||points.length<1||points.length>10000||!points.every(p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&n>=0&&n<=1)))return res.status(400).json({error:'필기 데이터가 올바르지 않습니다.'});
+    const result=await pool.query('INSERT INTO ink_strokes(id,library_item_id,page,points) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO NOTHING RETURNING id,page,points',[id,req.params.id,page,JSON.stringify(points)]);
+    if(!result.rowCount){const existing=await pool.query('SELECT id,page,points FROM ink_strokes WHERE id=$1 AND library_item_id=$2',[id,req.params.id]);return existing.rowCount?res.json(existing.rows[0]):res.sendStatus(409)}
+    res.status(201).json(result.rows[0]);
+  });
+  app.delete('/api/ink/:id',async(req,res)=>{
+    if(!validId(req.params.id))return res.sendStatus(404);
+    const result=await pool.query('DELETE FROM ink_strokes t USING library_items i WHERE t.id=$1 AND t.library_item_id=i.id AND i.user_id=$2',[req.params.id,req.userId]);
+    res.sendStatus(result.rowCount?204:404);
+  });
   app.patch('/api/highlights/:id',async(req,res)=>{
     if(!['yellow','green','blue','pink','purple'].includes(req.body.color))return res.status(400).json({error:'색상이 올바르지 않습니다.'});
     if(!validId(req.params.id))return res.sendStatus(404);

@@ -268,3 +268,22 @@ test('graph pinch with two fingers zooms around the fingers',async t=>{
   await touch('touchStart',30);for(const d of [40,60,80,100,120])await touch('touchMove',d);await touch('touchEnd',0);
   const after=await scale();assert.ok(after>before*3.5&&after<=4,`scale ${before} -> ${after}`);
 });
+
+test('PDF selection reader pen strokes save, survive reload, and can be erased',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1024,height:768}}),strokes=[];let fail=true;
+  await page.route('**/api/**',async route=>{
+    const path=new URL(route.request().url()).pathname,method=route.request().method();
+    if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+    if(path.endsWith('/ink')){if(method==='GET')return route.fulfill({json:strokes});if(fail){fail=false;return route.fulfill({status:500,json:{error:'failed'}})}const stroke=route.request().postDataJSON();strokes.push(stroke);return route.fulfill({json:stroke})}
+    if(path.startsWith('/api/ink/')&&method==='DELETE'){const i=strokes.findIndex(s=>s.id===path.split('/').pop());if(i>=0)strokes.splice(i,1);return route.fulfill({status:204})}
+    const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1'?paper:path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[]});
+  });
+  const url=`http://127.0.0.1:${server.httpServer.address().port}/paper/1`;await page.goto(url);await page.locator('#page-1 .textLayer span').first().waitFor();
+  await page.getByRole('button',{name:'필기',exact:true}).click();
+  await page.locator('#page-1 .pdf-ink').evaluate(el=>{const r=el.getBoundingClientRect(),send=(type,x,y)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:1,pointerType:'pen',button:0,buttons:type==='pointerup'?0:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y}));el.setPointerCapture=()=>{};send('pointerdown',.2,.2);send('pointermove',.3,.3);send('pointerup',.3,.3)});
+  await page.getByRole('button',{name:'필기 저장 재시도'}).click();await page.waitForFunction(()=>!document.body.textContent.includes('필기 저장 재시도'));assert.equal(strokes.length,1);
+  await page.reload();await page.locator('#page-1 .ink-line').waitFor();await page.getByRole('button',{name:'필기',exact:true}).click();await page.getByRole('button',{name:'필기 지우개'}).click();await page.locator('#page-1 .ink-hit').dispatchEvent('pointerdown',{pointerId:2,pointerType:'pen',button:0});await page.waitForFunction(()=>!document.querySelector('#page-1 .ink-line'));assert.equal(strokes.length,0);
+});
