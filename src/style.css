@@ -155,3 +155,4 @@ th.row-actions,td.row-actions{width:1%;text-align:right;padding-right:8px}.row-a
 /* 문서 검색 창은 PDF 영역 안 오른쪽 위에 둔다. */
 .pdf-area{position:relative;flex:1;min-width:0;display:flex}.pdf-area>.find-box{top:12px;right:24px;left:auto}
 @media(max-width:800px){.pdf-area>.find-box{left:8px;right:8px;width:auto}}
+.reference-preview{padding:4px 0 2px}.reference-title{display:block;font-size:17px;font-weight:650;line-height:1.35;margin:6px 0 6px;color:var(--link)}a.reference-title:hover{text-decoration:underline}.reference-authors{margin:0 0 10px;color:var(--text-2);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.reference-abstract{margin:0;max-height:40vh;overflow:auto;line-height:1.6}.reference-source{margin:6px 0 0;color:var(--text-2);line-height:1.55;overflow-wrap:anywhere}

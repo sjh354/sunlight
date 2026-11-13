@@ -1,4 +1,4 @@
-const $=id=>document.getElementById(id),busy=new Set(['페이지 준비 중','PDF 생성 중','서재에 저장 중']);
+const $=id=>document.getElementById(id),busy=new Set(['페이지 준비 중','PDF 생성 중','서재에 저장 중']),cancellable=new Set(['페이지 준비 중','PDF 생성 중']);
 const DEFAULT_ORIGIN='https://sunlight.sjh354.xyz';
 let serviceOrigin=DEFAULT_ORIGIN;
 function pattern(origin){const u=new URL(origin);return `${u.protocol}//${u.hostname}/*`}
@@ -8,6 +8,7 @@ async function render(){
  if(!s)return;
  const text=document.createElement('div');text.textContent=s.stage==='실패'?`실패: ${s.error}`:s.stage;$('status').append(text);
  if(s.itemId){const b=document.createElement('button');b.textContent='서재에서 열기';b.onclick=()=>chrome.tabs.create({url:`${s.serviceOrigin}/paper/${s.itemId}`});$('status').append(b)}
+ if(cancellable.has(s.stage)){const b=document.createElement('button');b.textContent='취소';b.onclick=()=>{b.disabled=true;chrome.runtime.sendMessage({type:'cancel'})};$('status').append(b)}
  if(s.stage==='로그인 필요'){const b=document.createElement('button');b.textContent='로그인';b.onclick=()=>chrome.tabs.create({url:`${s.serviceOrigin}/api/auth/google`});$('status').append(b)}
  if(s.stage==='실패'){const b=document.createElement('button');b.textContent='다시 시도';b.onclick=()=>start(s.scope||'main');$('status').append(b)}
 }

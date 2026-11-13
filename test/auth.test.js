@@ -49,7 +49,7 @@ test('extension origin is limited to web capture POST and preflight',async()=>{
   assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-origin'),origin);assert.equal(preflight.headers.get('access-control-allow-credentials'),'true');
   assert.equal((await fetch(url+'/api/import/web',{method:'POST',headers:{origin}})).status,401);
   assert.equal((await fetch(url+'/api/papers',{headers:{origin}})).status,403);
-  assert.equal((await fetch(url+'/api/import/web',{method:'POST',headers:{origin:'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}})).status,403);
+  const denied=await fetch(url+'/api/import/web',{method:'POST',headers:{origin:'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}});assert.equal(denied.status,403);assert.deepEqual(await denied.json(),{error:'허용되지 않은 요청입니다.'});
  }finally{await new Promise(r=>server.close(r));if(previous===undefined)delete process.env.SUNLIGHT_EXTENSION_ORIGINS;else process.env.SUNLIGHT_EXTENSION_ORIGINS=previous}
 });
 
