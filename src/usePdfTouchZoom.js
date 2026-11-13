@@ -15,7 +15,7 @@ export function usePdfTouchZoom(scroller,scale,setScale,setAutoScale,enabled,aut
       const slot=[...node.querySelectorAll('.page-slot')].find(el=>{const r=el.getBoundingClientRect();return y>=r.top&&y<=r.bottom})||node.querySelector('.page-slot');
       if(!slot)return false;const box=slot.getBoundingClientRect();anchor.current={id:slot.id,x:(x-box.left)/box.width,y:(y-box.top)/box.height,clientX:x,clientY:y};return true;
     }
-    function setZoom(value,x,y){if(!anchorAt(x,y))return;setAutoScale(false);setScale(Math.max(.15,Math.min(2,value)))}
+    function setZoom(value,x,y){const next=Math.max(.15,Math.min(5,value));if(Math.abs(next-current.current)<.0001){anchor.current=null;return}if(!anchorAt(x,y))return;setAutoScale(false);setScale(next)}
     // 확대 전 배율로 돌아간다. 폭 맞춤이었으면 폭 맞춤을 다시 켠다(화면 회전 때 다시 맞춰진다).
     function restore(back,x,y){if(!anchorAt(x,y))return;if(back.scale)setScale(back.scale);setAutoScale(Boolean(back.auto))}
     const midpoint=t=>({x:(t[0].clientX+t[1].clientX)/2,y:(t[0].clientY+t[1].clientY)/2});
@@ -30,8 +30,8 @@ export function usePdfTouchZoom(scroller,scale,setScale,setAutoScale,enabled,aut
       // 이미 최대 배율이라 더 확대할 수 없으면 폭 맞춤으로 돌아간다.
       const back=zoomBack.current;zoomBack.current=null;
       if(back&&Math.abs(current.current-back.zoomed)<.001)restore(back,t.clientX,t.clientY);
-      else if(current.current>=1.99)restore({auto:true},t.clientX,t.clientY);
-      else{const zoomed=Math.min(2,current.current*1.8);zoomBack.current={scale:current.current,auto:auto.current,zoomed};setZoom(zoomed,t.clientX,t.clientY)}}}
+      else if(current.current>=4.99)restore({auto:true},t.clientX,t.clientY);
+      else{const zoomed=Math.min(5,current.current*1.8);zoomBack.current={scale:current.current,auto:auto.current,zoomed};setZoom(zoomed,t.clientX,t.clientY)}}}
     node.addEventListener('touchstart',start,{passive:true});node.addEventListener('touchmove',move,{passive:false});node.addEventListener('touchend',end,{passive:false});node.addEventListener('touchcancel',end);
     return()=>{node.removeEventListener('touchstart',start);node.removeEventListener('touchmove',move);node.removeEventListener('touchend',end);node.removeEventListener('touchcancel',end)};
   },[scroller,setScale,setAutoScale,enabled]);
