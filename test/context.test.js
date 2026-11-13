@@ -8,7 +8,7 @@ test('local retrieval chooses matching passages within a bounded context',()=>{
  assert.ok(result.length<=6500);assert.match(result,/zirconium catalysts/);assert.match(result,/Overview/);
 });
 
-import {expandLatexMacros,flattenLatex,prepareLatex} from '../server/latex.js';
+import {expandLatexMacros,flattenLatex,latexCaptions,latexEquations,prepareLatex} from '../server/latex.js';
 
 test('LaTeX includes are resolved in document order without executing source',()=>{
  const result=flattenLatex({'main.tex':'\\begin{document}Start \\input{parts/method} End\\end{document}','parts/method.tex':'Method \\input{result}','parts/result.tex':'Result'});
@@ -49,4 +49,49 @@ test('argument-free macros from the preamble are expanded before the source reac
   assert.match(text,/\\vecof\{x\} and \\oursX/);
   assert.doesNotMatch(prepareLatex(source),/\\ours(?![A-Za-z])|\\tf\b|\\gdn\b/);
   assert.equal(expandLatexMacros('\\begin{document}plain\\end{document}').changed,false);
+});
+
+test('figure, table and algorithm captions are listed in order with the text before math or citations',()=>{
+  const source=String.raw`\newcommand{\ours}{dNaViT}
+\begin{document}
+\begin{figure*}[t]\includegraphics{a.pdf}\caption{\textbf{Overview of \ours{}.} Codes condition a decoder~\cite{x}.}\end{figure*}
+\begin{figure}\begin{subfigure}{.5\linewidth}\caption{Left part only}\end{subfigure}\caption{Two panels compared side by side.}\end{figure}
+\begin{table}\caption[Short]{Results on ImageNet with $k=4$ groups.}\end{table}
+% \begin{figure}\caption{Commented out figure caption}\end{figure}
+\begin{algorithm}\caption{Training loop for the tokenizer}\end{algorithm}
+\captionof{figure}{A figure placed outside a float.}
+\begin{figure}\caption{$x$}\end{figure}
+\end{document}`;
+  assert.deepEqual(latexCaptions(source),[
+    {kind:'figure',text:'Overview of dNaViT. Codes condition a decoder'},
+    {kind:'figure',text:'Two panels compared side by side.'},
+    {kind:'table',text:'Results on ImageNet with'},
+    {kind:'algorithm',text:'Training loop for the tokenizer'},
+    {kind:'figure',text:'A figure placed outside a float.'}]);
+  assert.deepEqual(latexCaptions(''),[]);
+});
+
+test('display equations are listed with their numbers, TeX and the plain text around them',()=>{
+  const source=String.raw`\begin{document}
+The mean residuals after layer $\ell$ yield two unit directions and their combination,
+\begin{equation}u_\ell = a - b \label{eq:u}\end{equation}
+with $\beta=0.5$. The total objective sums both reconstruction terms:
+\begin{align}
+L &= L_{rec} + L_{sem} \\
+  &= x \nonumber \\
+M &= y \tag{A}
+\end{align}
+which is minimized jointly over all codes in the batch.
+\[ z = w \]
+Line breaks with spacing\\[2pt] are not equations.
+\begin{figure}\begin{equation}q=r\end{equation}\caption{An equation inside a figure}\end{figure}
+\begin{equation*} k = 1 \end{equation*}
+\end{document}`;
+  assert.deepEqual(latexEquations(source),[
+    {numbers:['1'],tex:String.raw`u_\ell = a - b`,before:'yield two unit directions and their combination,',after:''},
+    {numbers:['2','A'],tex:String.raw`L &= L_{rec} + L_{sem} \\ &= x \\ M &= y`,before:'The total objective sums both reconstruction terms:',after:'which is minimized jointly over all codes in the batch.'},
+    {numbers:[],tex:'z = w',before:'which is minimized jointly over all codes in the batch.',after:'Line breaks with spacing'},
+    {numbers:[],tex:'k = 1',before:'are not equations.',after:''}]);
+  // 번호 규칙을 바꾸는 문서는 번호를 추정하지 않는다(\tag만 남긴다).
+  assert.deepEqual(latexEquations(String.raw`\numberwithin{equation}{section}\begin{document}\begin{align}a&=b\\c&=d\tag{B}\end{align}\end{document}`)[0].numbers,[null,'B']);
 });

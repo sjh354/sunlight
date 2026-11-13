@@ -10,13 +10,14 @@ import {addVersion,enqueueEnrichment,enqueueIdentity,fileHash,lockCatalog} from 
 import {identifierOf} from './catalog-routes.js';
 import {linkStatus} from './library-graph.js';
 import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv,pdfTitle,arxivCandidate} from '../metadata.js';
+import {latexCaptions,latexEquations} from '../latex.js';
 
 const run=promisify(execFile);
 // Uploads pass through Cloudflare, which rejects request bodies over 100MB.
 export const MAX_PDF_BYTES=100*1024*1024;
 const tooLarge='파일 크기는 100MB 이하여야 합니다.';
 const isPdf=path=>{const fd=openSync(path,'r');try{const head=Buffer.alloc(5);readSync(fd,head,0,5,0);return head.equals(Buffer.from('%PDF-'))}finally{closeSync(fd)}};
-// LaTeX source is only needed by server-side AI routes.
+// LaTeX source is only needed by server-side AI routes; the reader gets just its caption and display-equation lists (GET /api/papers/:id).
 const withoutSource=({source_text,...paper})=>paper;
 const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 // Reading-list items have a work but no PDF version yet.
@@ -127,7 +128,7 @@ export function postgresPaperRoutes(app,pool,root) {
     await pool.query('UPDATE library_items SET last_opened_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2',[paper.id,req.userId]);
     const work=paper.work_id&&(await pool.query(`SELECT w.citation_count,${identifierOf('doi','w')} AS doi,${identifierOf('arxiv','w')} AS arxiv_id,${identifierOf('openalex','w')} AS openalex_id,j.status,ij.status AS identity_status
       FROM works w LEFT JOIN enrichment_jobs j ON j.work_id=w.id LEFT JOIN identity_jobs ij ON ij.work_id=w.id WHERE w.id=$1`,[paper.work_id])).rows[0];
-    res.json({...withoutSource(paper),info:{doi:work?.doi||null,arxiv_id:paper.arxiv_id||work?.arxiv_id||null,openalex_id:work?.openalex_id||null,citation_count:work?.citation_count??null,link_status:linkStatus(work)}});
+    res.json({...withoutSource(paper),captions:latexCaptions(paper.source_text),equations:latexEquations(paper.source_text),info:{doi:work?.doi||null,arxiv_id:paper.arxiv_id||work?.arxiv_id||null,openalex_id:work?.openalex_id||null,citation_count:work?.citation_count??null,link_status:linkStatus(work)}});
   });
   app.patch('/api/papers/:id',async(req,res)=>{
     const p=await getLibraryItem(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
