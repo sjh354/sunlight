@@ -31,6 +31,17 @@ export function postgresAiRoutes(app,pool) {
     const generate=()=>callLlm({preset:action,maxOutputTokens:action==='translate'?Math.min(1600,Math.max(350,Math.ceil(selection.length*.7))):1000,input:`논문 제목: ${p.title}\n\n관련 문맥:\n${context}\n\n선택한 텍스트:\n${selection}\n\n최근 대화:\n${history}\n\n질문: ${question}`});
     try{const key=hash({model,version:1,action,selection,context,question,title:p.title,preset:presetFingerprint(action)});const result=action==='ask'?{text:await generate(),cached:false}:await cached(p,key,generate);if(!result.text)throw new Error('empty response');if(action==='ask')await saveMessages(p,question,result.text);res.json({demo:false,...result});}catch(error){console.error('ai request failed:',p.id,describeError(error));res.status(502).json({error:'OpenAI API 요청에 실패했습니다. 키, 모델 접근 권한 및 네트워크를 확인해 주세요.'});}
   });
+  app.get('/api/papers/:id/figure-explanations',async(req,res)=>{
+    const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
+    const rows=await pool.query('SELECT figure_key,response FROM figure_explanations WHERE library_item_id=$1',[p.id]);
+    res.json(Object.fromEntries(rows.rows.map(row=>[row.figure_key,row.response])));
+  });
+  app.put('/api/papers/:id/figure-explanations',async(req,res)=>{
+    const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
+    const {key,text}=req.body;if(typeof key!=='string'||key.length>120||typeof text!=='string'||text.length>20000)return res.sendStatus(400);
+    await pool.query('INSERT INTO figure_explanations(library_item_id,figure_key,response) VALUES($1,$2,$3) ON CONFLICT(library_item_id,figure_key) DO UPDATE SET response=EXCLUDED.response',[p.id,key,text]);
+    res.sendStatus(204);
+  });
   app.post('/api/image-explanation',async(req,res)=>{
     const p=await getPaper(pool,req.userId,req.body.paperId);if(!p)return res.sendStatus(404);
     const image=String(req.body.image||'');if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)||image.length>1500000)return res.status(400).json({error:'이미지 영역을 확인해 주세요.'});

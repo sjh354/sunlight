@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {Link} from 'react-router-dom';
-import {BookOpen,ExternalLink,X} from 'lucide-react';
+import {BookOpen,ExternalLink,X,ChevronDown} from 'lucide-react';
 import {StarRating,TagInput} from './fields.jsx';
 import WorkMetadata from './WorkMetadata.jsx';
 
@@ -8,8 +8,8 @@ const pick=p=>({title:p.title,rating:p.rating||0,note:p.note||'',tags:p.tags||[]
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 
 // 라이브러리 논문 정보 패널. 항상 편집 가능하며 바뀐 내용이 있을 때만 저장 버튼을 보인다.
-export default function PaperDetails({paper,folders,busy,api,json,onSaved,onClose,onAddReading,onImport,onError}){
-  const [draft,setDraft]=useState(()=>paper.external?null:pick(paper)),[saving,setSaving]=useState(false);
+export default function PaperDetails({paper,folders,busy,api,json,onSaved,onClose,onAddReading,onToggleReading,onImport,onError}){
+  const [draft,setDraft]=useState(()=>paper.external?null:pick(paper)),[saving,setSaving]=useState(false),[options,setOptions]=useState(false);
   const set=data=>setDraft(d=>({...d,...data})),dirty=draft&&!same(draft,pick(paper));
   async function save(){if(!draft.title.trim())return onError('제목을 입력하세요.');setSaving(true);try{await api(`/api/papers/${paper.id}`,json('PATCH',{title:draft.title.trim(),note:draft.note,rating:draft.rating}));await api(`/api/papers/${paper.id}/organization`,json('PUT',{folders:draft.folders,tags:draft.tags}));await onSaved()}catch(e){onError(e.message)}finally{setSaving(false)}}
   const close=<button className="icon details-close" aria-label="정보 닫기" onClick={onClose}><X/></button>;
@@ -17,12 +17,12 @@ export default function PaperDetails({paper,folders,busy,api,json,onSaved,onClos
     <dl className="details-meta"><dt>피인용</dt><dd>{paper.citation_count?.toLocaleString()??'—'}</dd></dl>
     <WorkMetadata api={api} url={`/api/works/${paper.id}/metadata`}/>
     <a className="text-link" href={paper.openalex_id} target="_blank" rel="noopener noreferrer">OpenAlex에서 보기<ExternalLink/></a>
-    <div className="details-actions"><button className="primary" disabled={busy} onClick={()=>onAddReading(paper)}>읽을 목록에 추가</button>{paper.arxiv_id&&<button className="secondary" disabled={busy} onClick={()=>onImport(paper)}>arXiv에서 PDF 가져오기</button>}</div></div>;
+    <div className="details-actions"><div className="reading-split"><button className="secondary" disabled={busy} onClick={()=>onAddReading(paper)}>읽을 목록에 추가</button><button className="secondary" aria-label="추가 옵션" aria-expanded={options} disabled={busy} onClick={()=>setOptions(!options)}><ChevronDown size={15}/></button></div>{options&&<button className="secondary" disabled={busy||!paper.arxiv_id} onClick={()=>onImport(paper)}>{busy&&<span className="spinner"/>}바로 읽기</button>}</div></div>;
   return <div className="paper-details"><header><h3>논문 정보</h3>{close}</header>
     <textarea className="details-title-input" aria-label="제목" rows={2} value={draft.title} maxLength={500} onChange={e=>set({title:e.target.value})}/>
     {paper.has_pdf?<Link className="primary open-paper" to={`/paper/${paper.id}`}><BookOpen size={15}/>논문 보기</Link>
-      :<div className="details-missing"><p className="muted">PDF가 아직 없습니다.</p>{paper.arxiv_id?<button className="primary" disabled={busy} onClick={()=>onImport(paper)}>arXiv에서 PDF 가져오기</button>:<p className="muted">같은 논문으로 확인되는 PDF를 업로드하면 이 항목에 연결됩니다.</p>}</div>}
-    <div className="field"><span className="field-label">별점</span><StarRating value={draft.rating} onChange={rating=>set({rating})}/></div>
+      :<div className="details-missing"><p className="muted">PDF가 아직 없습니다.</p>{paper.arxiv_id?<button className="primary" disabled={busy} onClick={()=>onImport(paper)}>{busy&&<span className="spinner"/>}arXiv에서 PDF 가져오기</button>:<p className="muted">같은 논문으로 확인되는 PDF를 업로드하면 이 항목에 연결됩니다.</p>}</div>}
+    <button className="secondary" disabled={busy} onClick={()=>onToggleReading(paper)}>{paper.in_reading_list?'읽기 목록에서 제거':'읽을 목록에 추가'}</button><div className="field"><span className="field-label">별점</span><StarRating value={draft.rating} onChange={rating=>set({rating})}/></div>
     <div className="field"><span className="field-label">태그</span><TagInput tags={draft.tags} onChange={tags=>set({tags})}/></div>
     <div className="field"><span className="field-label">폴더</span>{folders.length?<div className="folder-toggles">{folders.map(f=>{const on=draft.folders.includes(f.id);return <button type="button" key={f.id} aria-pressed={on} className={on?'on':''} onClick={()=>set({folders:on?draft.folders.filter(x=>x!==f.id):[...draft.folders,f.id]})}>{f.name}</button>})}</div>:<p className="muted field-hint">아직 폴더가 없습니다. 왼쪽 목록의 폴더 + 버튼으로 만들 수 있습니다.</p>}</div>
     <label className="field"><span className="field-label">노트</span><textarea className="note-editor" value={draft.note} maxLength={10000} placeholder="노트를 적어 두세요." onChange={e=>set({note:e.target.value})}/></label>

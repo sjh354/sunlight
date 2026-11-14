@@ -59,6 +59,16 @@ export function pdfTitle(info,text){
  const title=String(info||'').match(/^Title:\s*(.+)$/mi)?.[1]?.trim()||'',normalized=normalizeTitle(title);
  return title.length<=500&&normalized.length>=10&&normalizeTitle(paperHeader(text)).includes(normalized)?title:'';
 }
+// Recover a truncated filename title only when it appears at the beginning of the PDF header.
+export function headerTitle(filename,text){
+ const expected=normalizeTitle(filename);if(expected.length<20)return '';
+ const lines=paperHeader(text).split(/\r?\n/).map(line=>line.trim()).filter(Boolean).slice(0,4);
+ for(let n=1;n<=lines.length;n++){
+  const title=lines.slice(0,n).join(' ').replace(/\s+/g,' ').trim(),actual=normalizeTitle(title);
+  if(actual.startsWith(expected)&&actual.length<=expected.length+30&&title.length<=500)return title;
+ }
+ return '';
+}
 export function retryAfterMs(value,now=Date.now()){
  if(!value)return null;
  if(/^\d+$/.test(value)){const seconds=Number(value);return Number.isSafeInteger(seconds)&&seconds<=Number.MAX_SAFE_INTEGER/1000?seconds*1000:null}

@@ -126,9 +126,27 @@ export async function metadataStatus(pool){
 }
 
 const shown=`status,publication_year,publication_date,work_type,language,venue,authors,author_count,topic,keywords,abstract,counts_by_year,fwci,citation_percentile,oa_url,is_retracted,fetched_at`;
+const aclAbstracts=new Map();
+async function aclAbstract(doi){
+  const match=String(doi||'').match(/^10\.18653\/v1\/([a-z0-9-]+)$/i);if(!match)return '';
+  const key=match[1].toUpperCase(),cached=aclAbstracts.get(key);if(cached&&cached.until>Date.now())return cached.text;
+  try{
+    const response=await fetch(`https://aclanthology.org/${key}/`,{signal:AbortSignal.timeout(5000),redirect:'error'});if(!response.ok)return '';
+    const html=(await response.text()).slice(0,500000),content=html.match(/class="card-body acl-abstract"[^>]*>[\s\S]*?<span>([\s\S]*?)<\/span>/i)?.[1]||'';
+    const text=content.replace(/<[^>]*>/g,' ').replace(/&(?:amp|lt|gt|quot|#39);/g,c=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&#39;':"'"}[c])).replace(/\s+/g,' ').trim().slice(0,8000);
+    aclAbstracts.set(key,{text,until:Date.now()+86400000});return text;
+  }catch{return ''}
+}
 async function metadataOf(pool,workId){
   const row=workId&&(await pool.query(`SELECT ${shown} FROM work_metadata WHERE work_id=$1`,[workId])).rows[0];
-  return row?.status==='ok'?row:null;
+  if(row?.status!=='ok')return null;
+  const first=row.authors?.[0]?.name;
+  if(first&&row.abstract?.toLowerCase().startsWith(first.toLowerCase())&&row.abstract.length<400){
+    // ACL's own publication page supplies the abstract when OpenAlex stores a citation instead.
+    const doi=(await pool.query("SELECT value FROM work_identifiers WHERE work_id=$1 AND kind='doi' ORDER BY value LIMIT 1",[workId])).rows[0]?.value;
+    row.abstract=await aclAbstract(doi);
+  }
+  return row;
 }
 
 export function publicMetadataRoutes(app,pool){

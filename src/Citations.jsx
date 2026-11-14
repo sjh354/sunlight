@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {ChevronDown,ExternalLink} from 'lucide-react';
+import {parseReference} from './references.js';
 
 const LINK=/(?:arXiv\s+preprint\s+)?arXiv:\s?(\d{4}\.\d{4,5})(?:v\d+)?|https?:\/\/arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?|https?:\/\/(?:dx\.)?doi\.org\/(10\.\S+)|\bdoi:\s?(10\.\S+)|(https?:\/\/[^\s<>]+)/gi;
 
@@ -45,7 +46,7 @@ export default function Citations({api,id,references,onReference}){
   const toggle=name=>setOpen(old=>old===name?null:name);
   return <div className="citations">
     <Section title="참고 문헌" count={references.length||null} open={open==='outgoing'} onToggle={()=>toggle('outgoing')}>
-      {references.length?references.map(ref=><div className="reference-item" key={ref.number} role="button" tabIndex="0" title="본문 인용 위치로 이동" onClick={()=>onReference(ref)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onReference(ref)}}}>{linkedReference(ref.text)}</div>)
+      {references.length?references.map(ref=>{const parsed=parseReference(ref.text),url=parsed.url||ref.links?.[0];return <div className="relation-item" key={ref.key||ref.number}><button className="reference-title" title="본문 인용 위치로 이동" onClick={()=>onReference(ref)}>{parsed.title||ref.text}</button>{parsed.year&&<small>{parsed.year}</small>}{url&&<a className="reference-source" href={url} target="_blank" rel="noopener noreferrer">원문 보기 <ExternalLink/></a>}</div>})
         :<RelationList state={outgoing} load={loadOutgoing} empty="수집된 참고 문헌이 없습니다."/>}
     </Section>
     <Section title="피인용 논문" open={open==='incoming'} onToggle={()=>toggle('incoming')}><RelationList state={incoming} load={loadIncoming} empty="수집된 피인용 논문이 없습니다."/></Section>
