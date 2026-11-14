@@ -34,12 +34,13 @@ test('PostgreSQL private routes isolate folders and annotations across accounts'
     assert.equal(annotations[0].body,'private');assert.deepEqual(JSON.parse(annotations[0].rects),[{x:0.1,y:0.1,w:0.2,h:0.05}]);
     assert.equal((await call(b,`/api/annotations/${annotations[0].id}`,'DELETE')).status,404);
     assert.equal((await(await call(a,`/api/papers/${paper}/annotations`)).json()).length,1);
-    const stroke={id:randomUUID(),page:1,points:[[.1,.2],[.3,.4]],color:'#ff70b4',width:20,tool:'highlighter'};
+    const stroke={id:randomUUID(),page:1,points:[[.1,.2,.6],[.3,.4,.8]],color:'#ff70b4',width:20,tool:'highlighter'};
     assert.equal((await call(a,`/api/papers/${paper}/ink`,'POST',stroke)).status,201);
     assert.deepEqual((await(await call(a,`/api/papers/${paper}/ink`)).json())[0],stroke);
     assert.equal((await call(b,`/api/papers/${paper}/ink`)).status,404);
     assert.equal((await call(b,`/api/ink/${stroke.id}`,'DELETE')).status,404);
     assert.equal((await call(a,`/api/papers/${paper}/ink`,'POST',{...stroke,id:randomUUID(),width:1000})).status,400);
+    assert.equal((await call(a,`/api/papers/${paper}/ink`,'POST',{...stroke,id:randomUUID(),points:[[.1,.2,1.1]]})).status,400);
     assert.equal((await call(a,`/api/ink/${stroke.id}`,'DELETE')).status,204);
 
   } finally {
