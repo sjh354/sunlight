@@ -1,4 +1,5 @@
 import {identifierOf} from './catalog-routes.js';
+import {verifyVisibleVersions} from './version-links.js';
 
 // Why a library paper is or is not in the shared citation graph yet.
 export function linkStatus(work){
@@ -21,10 +22,10 @@ export function libraryGraphRoutes(app,pool){
   let client;
   try{
    client=await pool.connect();await client.query('BEGIN READ ONLY');await client.query("SET LOCAL statement_timeout = '5s'");
-   const papers=(await client.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.version_id IS NOT NULL AS has_pdf,COALESCE(v.work_id,i.work_id) AS work_id,
+   const papers=(await client.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.in_reading_list,i.version_id IS NOT NULL AS has_pdf,COALESCE(v.work_id,i.work_id) AS work_id,
      COALESCE(array_agg(DISTINCT t.tag) FILTER (WHERE t.tag IS NOT NULL),'{}') tags,COALESCE(array_agg(DISTINCT f.folder_id::text) FILTER (WHERE f.folder_id IS NOT NULL),'{}') folders
      FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN paper_tags t ON t.library_item_id=i.id LEFT JOIN paper_folders f ON f.library_item_id=i.id
-     WHERE i.user_id=$1 AND i.deleted_at IS NULL AND (v.origin IS NULL OR v.origin <> 'web') GROUP BY i.id,v.work_id ORDER BY i.id`,[req.userId])).rows
+     WHERE i.user_id=$1 AND i.deleted_at IS NULL AND (i.version_id IS NOT NULL OR i.in_reading_list) AND (v.origin IS NULL OR v.origin <> 'web') GROUP BY i.id,v.work_id ORDER BY i.id`,[req.userId])).rows
      .filter(p=>(!tagFilter.length||p.tags.some(t=>tagFilter.includes(t)))&&(!folderFilter.length||p.folders.some(f=>folderFilter.includes(f.toLowerCase()))));
    const works=(await client.query(`SELECT w.id,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id,j.status,ij.status AS identity_status
      FROM works w LEFT JOIN enrichment_jobs j ON j.work_id=w.id LEFT JOIN identity_jobs ij ON ij.work_id=w.id WHERE w.id=ANY($1::uuid[])`,[[...new Set(papers.map(p=>p.work_id))]])).rows;
@@ -38,6 +39,12 @@ export function libraryGraphRoutes(app,pool){
    const roots=[...own.keys()].sort(),nodes=new Map(),edges=new Map();
    for(const id of roots.slice(0,500)){const work=byId.get(id),paper=own.get(id);nodes.set(id,{id,openalex_id:work.openalex_id,title:paper.title,citation_count:work.citation_count,paper,arxiv_id:work.arxiv_id,depth:0});}
    let truncated=roots.length>500;
+   const linkedRoots=(await client.query(`SELECT CASE WHEN preprint_work_id=ANY($1::uuid[]) THEN published_work_id ELSE preprint_work_id END AS id
+     FROM work_version_links WHERE preprint_work_id=ANY($1::uuid[]) OR published_work_id=ANY($1::uuid[])`,[[...nodes.keys()]])).rows.map(r=>r.id).filter(id=>!nodes.has(id));
+   if(linkedRoots.length){
+    const extra=(await client.query(`SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id FROM works w WHERE w.id=ANY($1::uuid[])`,[linkedRoots])).rows;
+    for(const work of extra){if(nodes.size>=500){truncated=true;break}nodes.set(work.id,{...work,paper:own.get(work.id)||null,depth:0})}
+   }
    const rootNodes=[...nodes.keys()];
    const directions=[{prior:false,max:depth,frontier:rootNodes,visited:new Set(rootNodes)},
     {prior:true,max:priorDepth,frontier:rootNodes,visited:new Set(rootNodes)}];
@@ -68,7 +75,18 @@ export function libraryGraphRoutes(app,pool){
    // The citation percentile is shown in node details; the year places nodes in the year layout.
    const metadata=new Map((await client.query("SELECT work_id,citation_percentile,publication_year FROM work_metadata WHERE work_id=ANY($1::uuid[]) AND status='ok'",[[...nodes.keys()]])).rows.map(r=>[r.work_id,r]));
    for(const node of nodes.values()){const m=metadata.get(node.id);node.percentile=m?.citation_percentile??null;node.year=m?.publication_year??null;}
-   await client.query('COMMIT');res.json({nodes:[...nodes.values()],edges:[...edges.values()],unmatched,truncated});
+   await client.query('COMMIT');
+   await verifyVisibleVersions(client,[...nodes.values()]);
+   const links=(await client.query('SELECT preprint_work_id,published_work_id FROM work_version_links WHERE preprint_work_id=ANY($1::uuid[]) OR published_work_id=ANY($1::uuid[])',[[...nodes.keys()]])).rows;
+   const aliases=new Map(links.map(r=>[r.preprint_work_id,r.published_work_id]));
+   const missing=[...new Set(links.map(r=>r.published_work_id).filter(id=>!nodes.has(id)))];
+   if(missing.length){
+    const extra=(await client.query(`SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id,m.publication_year,m.citation_percentile FROM works w LEFT JOIN work_metadata m ON m.work_id=w.id WHERE w.id=ANY($1::uuid[])`,[missing])).rows;
+    for(const w of extra)nodes.set(w.id,{...w,paper:null,depth:0,year:w.publication_year,percentile:w.citation_percentile});
+   }
+   for(const [pre,pub] of aliases){const from=nodes.get(pre),to=nodes.get(pub);if(!from||!to)continue;if(from.paper&&(!to.paper||(!to.paper.has_pdf&&from.paper.has_pdf)))to.paper=from.paper;to.arxiv_id||=from.arxiv_id;if(to.paper&&!to.paper.arxiv_id&&to.arxiv_id)to.paper={...to.paper,arxiv_id:to.arxiv_id};nodes.delete(pre)}
+   const combined=new Map();for(const edge of edges.values()){const source=aliases.get(edge.source)||edge.source,target=aliases.get(edge.target)||edge.target;if(source!==target)combined.set(`${source}|${target}`,{source,target})}
+   res.json({nodes:[...nodes.values()],edges:[...combined.values()],unmatched,truncated});
   }catch(error){if(client)await client.query('ROLLBACK').catch(()=>{});if(error.code==='57014')return res.status(503).json({error:'그래프 조회 시간이 초과됐습니다. 탐색 깊이를 줄여 주세요.'});throw error;}
   finally{client?.release();active--;}
  });

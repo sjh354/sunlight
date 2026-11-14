@@ -12,11 +12,11 @@ export function CatalogSearch({api,json,navigate,onAdded}) {
   const [query,setQuery]=useState(''),[items,setItems]=useState([]),[error,setError]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false),[selected,setSelected]=useState(null);
   async function search(event){event.preventDefault();setError('');setStatus('');setSelected(null);try{setItems(await api(`/api/catalog?q=${encodeURIComponent(query)}`))}catch(e){setError(e.message)}}
   async function importPdf(item){setBusy(true);setError('');try{const paper=await api('/api/import/arxiv',json('POST',{id:item.arxiv_id}));navigate(`/paper/${paper.id}`)}catch(e){setError(e.message)}finally{setBusy(false)}}
-  async function addReading(item){setBusy(true);setError('');try{await api('/api/reading-list',json('POST',{workId:item.id}));setItems(old=>old.map(x=>x.id===item.id?{...x,in_library:true}:x));setStatus(`읽을 목록에 추가했습니다: ${item.title}`);onAdded?.()}catch(e){setError(e.message)}finally{setBusy(false)}}
+  async function addReading(item){setBusy(true);setError('');try{await api('/api/reading-list',json('POST',{workId:item.id}));setItems(old=>old.map(x=>x.id===item.id?{...x,in_library:true,in_reading_list:true}:x));setStatus(`읽을 목록에 추가했습니다: ${item.title}`);onAdded?.()}catch(e){setError(e.message)}finally{setBusy(false)}}
   return <section><form className="import-box" onSubmit={search}><label htmlFor="catalog-search">공용 논문 검색</label><div><input id="catalog-search" value={query} onChange={e=>setQuery(e.target.value)} minLength={2} required/><button>검색</button></div></form>
     {error&&<p role="alert">{error}</p>}{status&&<p role="status">{status}</p>}
     {items.map(item=><div className="citation-card" key={item.id}><a href={item.openalex_id} target="_blank" rel="noopener noreferrer">{item.title} · 피인용 {item.citation_count}</a>
-      {item.in_library?<span className="muted">서재에 있음</span>:<button disabled={busy} onClick={()=>addReading(item)}>읽을 목록에 추가</button>}
+      {item.in_reading_list?<span className="muted">읽을 목록에 있음</span>:<button disabled={busy} onClick={()=>addReading(item)}>읽을 목록에 추가</button>}
       {item.arxiv_id&&<button disabled={busy} onClick={()=>importPdf(item)}>arXiv에서 PDF 가져오기</button>}
       <button onClick={()=>setSelected(selected?.id===item.id?null:item)}>인용 관계</button>
       {selected?.id===item.id&&<ReferenceList key={item.id} api={api} path={`/api/works/${item.id}/references`}/>}</div>)}

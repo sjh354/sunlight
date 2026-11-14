@@ -36,6 +36,8 @@ Chrome 또는 Edge의 확장 프로그램 관리 화면에서 개발자 모드�
 
 `extension/Readability.js`는 `@mozilla/readability` 0.6.0의 `Readability.js`를 수정 없이 넣은 것입니다(Apache-2.0, `extension/Readability.LICENSE.md`).
 
+읽을 목록의 독립 상태와 그림 설명 저장을 사용하려면 기존 DB에 백업 후 `node server/db/migrate-reading-list.js`를 실행합니다. 자동 배포는 백업 후 이관을 실행합니다.
+
 PDF 필기 기능을 사용하려면 기존 DB에 백업 후 `node server/db/migrate-ink.js`를 실행합니다. 필기 색·굵기 저장을 위해 `node server/db/migrate-ink-style.js`도 실행합니다. 자동 배포는 백업 후 이관을 실행합니다.
 
 기존 DB에는 백업 후 `node server/db/migrate-web-capture.js`를 실행해야 합니다. 구조 정보 열(`web_captures.structure`)이 추가되어 이미 실행한 DB에도 한 번 더 실행합니다(다시 실행해도 안전). 자동 배포는 기존 이관과 마찬가지로 백업 후 일회성 이관을 실행합니다.

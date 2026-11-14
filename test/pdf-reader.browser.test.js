@@ -208,8 +208,8 @@ test('citation preview shows one reference with title link, authors and abstract
   await toc.click();await page.waitForFunction(()=>{const s=document.querySelector('.pdf-scroll').getBoundingClientRect(),p=document.getElementById('page-2').getBoundingClientRect();return Math.abs(p.top-s.top)<60});
   assert.equal(await page.locator('.result-popup').count(),0);assert.equal(asked.length,2);
   // 번호 없는(저자·연도) 참고 문헌도 PDF의 인용 목적지로 목록을 만든다.
-  await page.getByRole('button',{name:'인용 관계'}).click();await page.locator('.reference-item').first().waitFor();
-  assert.equal(await page.locator('.reference-item').count(),1);assert.match(await page.locator('.reference-item').textContent(),/^Gregoire Deletang.*Language modeling is compression/);
+  await page.getByRole('button',{name:'인용 관계'}).click();await page.locator('.relation-item .reference-title').first().waitFor();
+  assert.equal(await page.locator('.relation-item').count(),1);assert.match(await page.locator('.relation-item .reference-title').textContent(),/Language modeling is compression/);assert.equal(await page.locator('.reference-source').getAttribute('href'),'https://arxiv.org/abs/2309.10668');
 });
 
 test('library cards replace the table where the list is too narrow and hide secondary fields',async t=>{

@@ -9,7 +9,7 @@ import {pipeline} from 'node:stream/promises';
 import {addVersion,enqueueEnrichment,enqueueIdentity,fileHash,lockCatalog} from './catalog.js';
 import {identifierOf} from './catalog-routes.js';
 import {linkStatus} from './library-graph.js';
-import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv,pdfTitle,arxivCandidate} from '../metadata.js';
+import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv,pdfTitle,headerTitle,arxivCandidate} from '../metadata.js';
 import {latexCaptions,latexEquations} from '../latex.js';
 
 const run=promisify(execFile);
@@ -23,7 +23,7 @@ const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // Reading-list items have a work but no PDF version yet.
 export async function getLibraryItem(pool,userId,id) {
   if(!isId(id))return null;
-  return (await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.updated_at,i.last_opened_at,i.deleted_at,i.version_id IS NOT NULL AS has_pdf,
+  return (await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.updated_at,i.last_opened_at,i.deleted_at,i.in_reading_list,i.version_id IS NOT NULL AS has_pdf,
     v.id AS shared_version_id,v.origin,COALESCE(v.work_id,i.work_id) AS work_id,v.filename,v.extracted_text AS text,
     (SELECT json_build_object('url',wc.url,'siteName',wc.site_name,'capturedAt',wc.captured_at) FROM web_captures wc WHERE wc.library_item_id=i.id) AS "webCapture",
     -- 업로드한 PDF는 원문이 없으므로, 같은 논문의 arXiv 원문을 받아 두었으면 그것을 쓴다.
@@ -37,7 +37,11 @@ export async function getPaper(pool,userId,id) {
 }
 // Reuses the user's item for this PDF, then a reading-list item for the same work.
 async function addToLibrary(c,userId,v,{arxivId,metaTitle,title}) {
-  const existing=(await c.query('SELECT id FROM library_items WHERE user_id=$1 AND (version_id=$2 OR work_id=$3) ORDER BY version_id IS NULL,created_at LIMIT 1',[userId,v.id,v.work_id])).rows[0];
+  const existing=(await c.query(`SELECT i.id FROM library_items i
+    WHERE i.user_id=$1 AND (i.version_id=$2 OR (i.version_id IS NULL AND (i.work_id=$3 OR EXISTS (
+      SELECT 1 FROM work_version_links l WHERE (l.preprint_work_id=$3 AND l.published_work_id=i.work_id) OR
+      (l.published_work_id=$3 AND l.preprint_work_id=i.work_id)))))
+    ORDER BY (i.version_id=$2) DESC, (i.work_id=$3) DESC, i.created_at LIMIT 1`,[userId,v.id,v.work_id])).rows[0];
   const id=existing?.id||randomUUID();
   if(existing)await c.query("UPDATE library_items SET version_id=$6,work_id=NULL,deleted_at=NULL,arxiv_id=COALESCE(arxiv_id,$3),title=CASE WHEN title=$4 AND $5<>'' THEN $5 ELSE title END WHERE id=$1 AND user_id=$2",[id,userId,arxivId||null,`arXiv ${arxivId}`,metaTitle||'',v.id]);
   else await c.query('INSERT INTO library_items(id,user_id,version_id,title,arxiv_id) VALUES($1,$2,$3,$4,$5)',[id,userId,v.id,(metaTitle||title).slice(0,500),arxivId||null]);
@@ -64,7 +68,7 @@ export function postgresPaperRoutes(app,pool,root) {
         const verifiedTitle=meta?.title||identity.title||'';
         const v=await addVersion(c,sharedRoot,{path:temp,hash},{title:verifiedTitle,text:content,sourceText,arxivId:identity.arxivId,doi:meta?.doi,origin:arxivId?'arxiv':'upload'});
         // 공용 레지스트리 제목은 외부에서 확인한 값만 쓰고, PDF 자체 제목은 개인 서재 표시에만 쓴다.
-        const documentTitle=pdfTitle(info.stdout,content);
+        const documentTitle=pdfTitle(info.stdout,content)||headerTitle(title,content);
         const id=await addToLibrary(c,userId,v,{arxivId:identity.arxivId,metaTitle:verifiedTitle||documentTitle,title});
         // 확인하지 못한 arXiv ID나 PDF 제목이 있으면 식별 확인 큐가 나중에 다시 확인한다.
         if(arxivCandidate(content)||documentTitle)await enqueueIdentity(c,v.work_id,documentTitle);
@@ -74,7 +78,7 @@ export function postgresPaperRoutes(app,pool,root) {
   }
   app.get('/api/config',(_,res)=>res.json({ai:process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY),model:process.env.OPENAI_MODEL||'gpt-6-luna'}));
   app.get('/api/papers',async(req,res)=>{
-    res.json((await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.last_opened_at,i.deleted_at,i.version_id IS NOT NULL AS has_pdf,
+    res.json((await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.last_opened_at,i.deleted_at,i.in_reading_list,i.version_id IS NOT NULL AS has_pdf,
       (SELECT json_build_object('url',wc.url,'siteName',wc.site_name,'capturedAt',wc.captured_at) FROM web_captures wc WHERE wc.library_item_id=i.id) AS "webCapture",
       ARRAY(SELECT tag FROM paper_tags t WHERE t.library_item_id=i.id ORDER BY tag) AS tags,
       ARRAY(SELECT folder_id::text FROM paper_folders f WHERE f.library_item_id=i.id) AS folders
@@ -119,9 +123,15 @@ export function postgresPaperRoutes(app,pool,root) {
     if(!work)return res.sendStatus(404);
     const existing=(await pool.query('SELECT i.id FROM library_items i LEFT JOIN versions v ON v.id=i.version_id WHERE i.user_id=$1 AND COALESCE(v.work_id,i.work_id)=$2 ORDER BY i.created_at LIMIT 1',[req.userId,workId])).rows[0];
     const id=existing?.id||randomUUID();
-    if(existing)await pool.query('UPDATE library_items SET deleted_at=NULL WHERE id=$1',[id]);
-    else await pool.query('INSERT INTO library_items(id,user_id,work_id,title,arxiv_id) VALUES($1,$2,$3,$4,$5)',[id,req.userId,workId,(work.title||'제목 없는 논문').slice(0,500),work.arxiv_id]);
+    if(existing)await pool.query('UPDATE library_items SET deleted_at=NULL,in_reading_list=true WHERE id=$1',[id]);
+    else await pool.query('INSERT INTO library_items(id,user_id,work_id,title,arxiv_id,in_reading_list) VALUES($1,$2,$3,$4,$5,true)',[id,req.userId,workId,(work.title||'제목 없는 논문').slice(0,500),work.arxiv_id]);
     res.status(existing?200:201).json(withoutSource(await getLibraryItem(pool,req.userId,id)));
+  });
+  app.put('/api/papers/:id/reading-list',async(req,res)=>{
+    if(typeof req.body.enabled!=='boolean')return res.status(400).json({error:'읽기 목록 상태를 확인해 주세요.'});
+    const result=await pool.query('UPDATE library_items SET in_reading_list=$3 WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL RETURNING id',[req.params.id,req.userId,req.body.enabled]);
+    if(!result.rowCount)return res.sendStatus(404);
+    res.json({in_reading_list:req.body.enabled});
   });
   app.get('/api/papers/:id',async(req,res)=>{
     const paper=await getLibraryItem(pool,req.userId,req.params.id);if(!paper)return res.sendStatus(404);

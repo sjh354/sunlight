@@ -10,7 +10,8 @@ export function catalogRoutes(app,pool) {
     if(query.length<2)return res.json([]);
     const escaped=query.replace(/[\\%_]/g,'\\$&');
     const result=await pool.query(`SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id,
-      EXISTS(SELECT 1 FROM library_items i LEFT JOIN versions v ON v.id=i.version_id WHERE i.user_id=$2 AND i.deleted_at IS NULL AND COALESCE(v.work_id,i.work_id)=w.id) AS in_library
+      EXISTS(SELECT 1 FROM library_items i LEFT JOIN versions v ON v.id=i.version_id WHERE i.user_id=$2 AND i.deleted_at IS NULL AND COALESCE(v.work_id,i.work_id)=w.id) AS in_library,
+      EXISTS(SELECT 1 FROM library_items i LEFT JOIN versions v ON v.id=i.version_id WHERE i.user_id=$2 AND i.deleted_at IS NULL AND i.in_reading_list AND COALESCE(v.work_id,i.work_id)=w.id) AS in_reading_list
       FROM works w WHERE w.citation_count IS NOT NULL AND (w.title ILIKE $1 ESCAPE '\\'
         OR EXISTS(SELECT 1 FROM work_identifiers wi WHERE wi.work_id=w.id AND wi.kind='arxiv' AND wi.value ILIKE $1 ESCAPE '\\'))
       ORDER BY w.citation_count DESC,w.id LIMIT 30`,[`%${escaped}%`,req.userId]);
