@@ -98,7 +98,7 @@ export function postgresLibraryRoutes(app,pool) {
   app.post('/api/papers/:id/ink',async(req,res)=>{
     if(!await owned(pool,req,req.params.id))return res.sendStatus(404);
     const {id,page,points,color='#17365d',width=3,tool='pen'}=req.body;
-    if(!/^#[0-9a-f]{6}$/i.test(color)||!Number.isFinite(width)||width<1||width>40||!['pen','highlighter'].includes(tool)||!validId(id)||!Number.isSafeInteger(page)||page<1||!Array.isArray(points)||points.length<1||points.length>10000||!points.every(p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&n>=0&&n<=1)))return res.status(400).json({error:'필기 데이터가 올바르지 않습니다.'});
+    if(!/^#[0-9a-f]{6}$/i.test(color)||!Number.isFinite(width)||width<1||width>40||!['pen','highlighter'].includes(tool)||!validId(id)||!Number.isSafeInteger(page)||page<1||!Array.isArray(points)||points.length<1||points.length>10000||!points.every(p=>Array.isArray(p)&&(p.length===2||p.length===3)&&p.every(n=>Number.isFinite(n)&&n>=0&&n<=1)))return res.status(400).json({error:'필기 데이터가 올바르지 않습니다.'});
     const result=await pool.query('INSERT INTO ink_strokes(id,library_item_id,page,points,color,width,tool) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING RETURNING id,page,points,color,width,tool',[id,req.params.id,page,JSON.stringify(points),color,width,tool]);
     if(!result.rowCount){const existing=await pool.query('SELECT id,page,points,color,width,tool FROM ink_strokes WHERE id=$1 AND library_item_id=$2',[id,req.params.id]);return existing.rowCount?res.json(existing.rows[0]):res.sendStatus(409)}
     res.status(201).json(result.rows[0]);

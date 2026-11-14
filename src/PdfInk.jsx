@@ -6,7 +6,7 @@ function hits(a,b,c,d,r){return crosses(a,b,c,d)||Math.min(distance(a,c,d),dista
 
 export default function PdfInk({page,strokes,mode,style,onSave,onErase}){
   const [draft,setDraft]=useState(null),[cursor,setCursor]=useState(null),active=useRef(null),fingers=useRef(new Map());
-  const point=e=>{const r=e.currentTarget.getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))]};
+  const point=e=>{const r=e.currentTarget.getBoundingClientRect(),p=[Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))];if(e.pointerType==='pen'&&e.pressure>0)p.push(Math.min(1,e.pressure));return p};
   const path=points=>points.map(([x,y],i)=>`${i?'L':'M'}${x*1000} ${y*1000}`).join(' ')+(points.length===1?' l .01 .01':'');
   function erase(from,to,el){const rect=el.getBoundingClientRect(),px=p=>({x:p[0]*rect.width,y:p[1]*rect.height}),a=px(from),b=px(to);for(const stroke of strokes){if(stroke.page!==page)continue;const pts=stroke.points.map(px),radius=10+(stroke.width||3)*rect.width/2000;for(let i=0;i<pts.length;i++){if(hits(a,b,pts[Math.max(0,i-1)],pts[i],radius)){onErase(stroke.id);break}}}}
   function down(e){
@@ -19,7 +19,7 @@ export default function PdfInk({page,strokes,mode,style,onSave,onErase}){
     if(fingers.current.has(e.pointerId)){const previous=fingers.current.get(e.pointerId);if(fingers.current.size===1&&!active.current){const scroll=e.currentTarget.closest('.pdf-scroll');scroll.scrollTop+=previous.y-e.clientY;scroll.scrollLeft+=previous.x-e.clientX}fingers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});return}
     if(active.current?.id!==e.pointerId)return;
     const events=e.nativeEvent.getCoalescedEvents?.();
-    for(const event of events?.length?events:[e.nativeEvent]){const r=e.currentTarget.getBoundingClientRect(),p=[Math.max(0,Math.min(1,(event.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(event.clientY-r.top)/r.height))];if(active.current.mode==='erase')erase(active.current.points.at(-1),p,e.currentTarget);active.current.points.push(p)}
+    for(const event of events?.length?events:[e.nativeEvent]){const r=e.currentTarget.getBoundingClientRect(),p=[Math.max(0,Math.min(1,(event.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(event.clientY-r.top)/r.height))];if(event.pointerType==='pen'&&event.pressure>0)p.push(Math.min(1,event.pressure));if(active.current.mode==='erase')erase(active.current.points.at(-1),p,e.currentTarget);active.current.points.push(p)}
     if(active.current.mode!=='erase')setDraft({points:[...active.current.points],style:active.current.style});
   }
   function end(e){fingers.current.delete(e.pointerId);if(active.current?.id!==e.pointerId)return;const stroke=active.current;active.current=null;setDraft(null);if(stroke.mode!=='erase')onSave(page,stroke.points,stroke.style)}

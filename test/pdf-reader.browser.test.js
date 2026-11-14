@@ -77,13 +77,16 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   await page.locator('#page-1 .annotation-marker').click();assert.match(await page.locator('.result-popup').innerText(),/주석 내용/);
   await page.setViewportSize({width:390,height:844});await page.locator('.scale-label').click();await page.getByRole('menuitemradio',{name:'자동 (폭 맞춤)'}).click();assert.equal(await page.getByRole('menu').count(),0);await page.locator('#page-1').scrollIntoViewIfNeeded();
   const oldWidth=await page.locator('#page-1').evaluate(el=>el.getBoundingClientRect().width);
-  await page.locator('.pdf-scroll').evaluate(el=>{
-    const r=el.getBoundingClientRect(),x=r.left+80,y=r.top+80;
+  const preview=await page.locator('.pdf-scroll').evaluate(el=>{
+    const r=el.getBoundingClientRect(),x=r.left+80,y=r.top+80,slot=el.querySelector('#page-1'),before=slot.getBoundingClientRect();
     const touch=(id,cx)=>new Touch({identifier:id,target:el,clientX:cx,clientY:y});
     el.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[touch(1,x),touch(2,x+80)]}));
-    el.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[touch(1,x-30),touch(2,x+110)]}));
-    el.dispatchEvent(new TouchEvent('touchend',{bubbles:true,touches:[],changedTouches:[touch(1,x-30),touch(2,x+110)]}));
+    el.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[touch(1,x-20),touch(2,x+120)]}));
+    const during=slot.getBoundingClientRect(),factor=during.width/before.width,expectedLeft=x+50+(before.left-(x+40))*factor;
+    el.dispatchEvent(new TouchEvent('touchend',{bubbles:true,touches:[],changedTouches:[touch(1,x-20),touch(2,x+120)]}));
+    return {factor,error:Math.abs(during.left-expectedLeft)};
   });
+  assert.ok(preview.factor>1.7&&preview.error<1,JSON.stringify(preview));
   await page.waitForFunction(width=>document.querySelector('#page-1').getBoundingClientRect().width>width*1.3,oldWidth);
   await page.waitForFunction(()=>{const slot=document.querySelector('#page-1'),layer=slot.querySelector('.textLayer');return layer&&Math.abs(Number(layer.style.getPropertyValue('--scale-factor'))-slot.getBoundingClientRect().width/612)<.01&&layer.querySelectorAll('span').length>=2});
   const pinchWidth=await page.locator('#page-1').evaluate(el=>el.getBoundingClientRect().width);
@@ -290,6 +293,8 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
   await draw([.2,.2],[.3,.3]);
   await page.getByRole('button',{name:'필기 저장 재시도'}).click();await page.waitForFunction(()=>!document.body.textContent.includes('필기 저장 재시도'));assert.equal(strokes.length,1);assert.equal(strokes[0].color,'#d32f2f');assert.equal(strokes[0].width,5);
   await page.getByRole('button',{name:'형광펜',exact:true}).click();await page.getByRole('button',{name:'분홍 형광펜'}).click();await draw([.2,.4],[.3,.4]);await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);await page.waitForTimeout(100);assert.equal(strokes.length,2);assert.equal(strokes[1].tool,'highlighter');
+  await page.getByRole('button',{name:'필기 실행 취소'}).click();await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===1);assert.equal(strokes.length,1);
+  await page.getByRole('button',{name:'필기 다시 실행'}).click();await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);assert.equal(strokes.length,2);
   await page.reload();await page.locator('#page-1 .ink-line').first().waitFor();assert.equal(await page.locator('#page-1 .ink-line[opacity="0.32"]').count(),1);
   await page.getByRole('button',{name:'필기',exact:true}).click();await page.getByRole('button',{name:'지우개',exact:true}).click();await draw([.25,.1],[.25,.5]);await page.waitForFunction(()=>!document.querySelector('#page-1 .ink-line'));assert.equal(strokes.length,0);
   await page.getByRole('button',{name:'필기 닫기'}).click();assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),false);
