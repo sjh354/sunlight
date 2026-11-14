@@ -289,9 +289,9 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
   assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),true);
   assert.equal(await page.getByRole('button',{name:'영역을 골라 설명'}).isDisabled(),true);
   await page.getByRole('button',{name:'빨강 펜'}).click();await page.getByRole('button',{name:'굵기 3'}).click();
-  const draw=async (a,b)=>page.locator('#page-1 .pdf-ink').evaluate((el,{a,b})=>{const r=el.getBoundingClientRect(),send=(type,p)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:1,pointerType:'pen',button:0,buttons:type==='pointerup'?0:1,clientX:r.left+r.width*p[0],clientY:r.top+r.height*p[1]}));el.setPointerCapture=()=>{};send('pointerdown',a);send('pointermove',b);send('pointerup',b)},{a,b});
+  const draw=async (a,b)=>page.locator('#page-1 .pdf-ink').evaluate((el,{a,b})=>{const r=el.getBoundingClientRect(),send=(type,p)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:1,pointerType:'pen',pressure:type==='pointerup'?0:.7,button:0,buttons:type==='pointerup'?0:1,clientX:r.left+r.width*p[0],clientY:r.top+r.height*p[1]}));el.setPointerCapture=()=>{};send('pointerdown',a);send('pointermove',b);send('pointerup',b)},{a,b});
   await draw([.2,.2],[.3,.3]);
-  await page.getByRole('button',{name:'필기 저장 재시도'}).click();await page.waitForFunction(()=>!document.body.textContent.includes('필기 저장 재시도'));assert.equal(strokes.length,1);assert.equal(strokes[0].color,'#d32f2f');assert.equal(strokes[0].width,5);
+  await page.getByRole('button',{name:'필기 저장 재시도'}).click();await page.waitForFunction(()=>!document.body.textContent.includes('필기 저장 재시도'));assert.equal(strokes.length,1);assert.equal(strokes[0].color,'#d32f2f');assert.equal(strokes[0].width,5);assert.ok(strokes[0].points.every(p=>Math.abs(p[2]-.7)<.001));
   await page.getByRole('button',{name:'형광펜',exact:true}).click();await page.getByRole('button',{name:'분홍 형광펜'}).click();await draw([.2,.4],[.3,.4]);await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);await page.waitForTimeout(100);assert.equal(strokes.length,2);assert.equal(strokes[1].tool,'highlighter');
   await page.getByRole('button',{name:'필기 실행 취소'}).click();await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===1);assert.equal(strokes.length,1);
   await page.getByRole('button',{name:'필기 다시 실행'}).click();await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);assert.equal(strokes.length,2);
@@ -299,4 +299,31 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
   await page.getByRole('button',{name:'필기',exact:true}).click();await page.getByRole('button',{name:'지우개',exact:true}).click();await draw([.25,.1],[.25,.5]);await page.waitForFunction(()=>!document.querySelector('#page-1 .ink-line'));assert.equal(strokes.length,0);
   await page.getByRole('button',{name:'필기 닫기'}).click();assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),false);
   await page.getByRole('button',{name:'배율 자동'}).click();await page.getByRole('menuitemradio',{name:'400%'}).click();await page.waitForFunction(()=>document.querySelector('#page-1').getBoundingClientRect().width>612*3.9);
+});
+
+test('touch gestures in ink mode pan and pinch without drawing',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const context=await browser.newContext({viewport:{width:700,height:700},hasTouch:true}),page=await context.newPage();
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1'?paper:path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);await page.locator('#page-1 .textLayer span').first().waitFor();
+  await page.getByRole('button',{name:'필기',exact:true}).click();const ink=page.locator('#page-1 .pdf-ink'),b=await ink.boundingBox(),cdp=await context.newCDPSession(page),scroller=page.locator('.pdf-scroll');
+  const send=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points});
+  const x=b.x+b.width/2,y=Math.min(b.y+b.height/2,500);
+  const palmScroll=await scroller.evaluate(el=>{const target=el.querySelector('.pdf-ink'),rect=target.getBoundingClientRect(),x=rect.left+50,y=rect.top+120,t=(cy)=>new Touch({identifier:7,target,clientX:x,clientY:cy});el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'pen',pointerId:19}));target.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[t(y)]}));target.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[t(y-80)]}));const position=el.scrollTop;target.dispatchEvent(new TouchEvent('touchend',{bubbles:true,touches:[],changedTouches:[t(y-80)]}));window.dispatchEvent(new PointerEvent('pointerup',{pointerType:'pen',pointerId:19}));return position});assert.equal(palmScroll,0);
+  await send('touchStart',[{x,y,id:1}]);await send('touchMove',[{x,y:y-100,id:1}]);
+  assert.ok(await scroller.evaluate(el=>el.scrollTop)>50);await send('touchEnd',[]);
+  await scroller.evaluate(el=>{el.scrollTop=0});const before=await page.locator('#page-1').evaluate(el=>el.getBoundingClientRect().width);
+  await send('touchStart',[{x:x-30,y,id:1},{x:x+30,y,id:2}]);await send('touchMove',[{x:x-70,y,id:1},{x:x+70,y,id:2}]);
+  const during=await page.locator('#page-1').evaluate(el=>el.getBoundingClientRect().width);assert.ok(during>before*1.8,`${before} -> ${during}`);
+  await send('touchEnd',[{x:x-70,y,id:1}]);await page.waitForFunction(width=>document.querySelector('#page-1').getBoundingClientRect().width>width*1.8,before);
+  const beforePan=await scroller.evaluate(el=>el.scrollTop);await send('touchMove',[{x:x+70,y:y-50,id:2}]);assert.ok(await scroller.evaluate(el=>el.scrollTop)>beforePan+25);await send('touchEnd',[]);
+  assert.equal(await page.locator('#page-1 .ink-line').count(),0);
+});
+
+test('page coordinate conversion accounts for the displayed transform',async()=>{
+  const {pagePoint}=await import('../src/pdfCoordinates.js');
+  const element={getBoundingClientRect:()=>({left:20,top:30,width:400,height:600})};
+  assert.deepEqual(pagePoint(element,120,180,200,300),{x:50,y:75});
+  assert.deepEqual(pagePoint(element,-100,900,200,300),{x:0,y:300});
 });
