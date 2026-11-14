@@ -301,7 +301,7 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
   await page.getByRole('button',{name:'배율 자동'}).click();await page.getByRole('menuitemradio',{name:'400%'}).click();await page.waitForFunction(()=>document.querySelector('#page-1').getBoundingClientRect().width>612*3.9);
 });
 
-test('touch gestures in ink mode pan and pinch without drawing',async t=>{
+test('PDF selection touch gestures in ink mode pan and pinch without drawing',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
   const context=await browser.newContext({viewport:{width:700,height:700},hasTouch:true}),page=await context.newPage();
