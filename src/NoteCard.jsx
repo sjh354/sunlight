@@ -24,10 +24,10 @@ function ClampedQuote({text}){
 }
 
 // 하이라이트와 주석이 함께 쓰는 카드. 카드를 누르면 원문 위치로 이동한다.
-export default function NoteCard({page,text,body,color,onOpen,onColor,onDelete,kind}){
+export default function NoteCard({page,text,body,color,onOpen,onColor,onDelete,kind,pending=false}){
   return <article className={'note-card'+(color?' '+color:'')} role="button" tabIndex="0" aria-label={`${kind} · 페이지 ${page}로 이동`}
     onClick={e=>{if(!e.target.closest('button'))onOpen()}} onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();onOpen()}}}>
-    <header><span className="note-page">p. {page}</span>{onColor&&<ColorPicker color={color} onChange={onColor}/>}<button className="note-delete" aria-label={`${kind} 삭제`} title="삭제" onClick={onDelete}><Trash2 size={14}/></button></header>
+    <header><span className="note-page">p. {page}</span>{onColor&&!pending&&<ColorPicker color={color} onChange={onColor}/>}<button className="note-delete" disabled={pending} aria-label={`${kind} 삭제`} title="삭제" onClick={onDelete}><Trash2 size={14}/></button></header>
     <ClampedQuote text={text}/>
     {body&&<p className="note-body">{body}</p>}
   </article>;

@@ -173,3 +173,7 @@ th.row-actions,td.row-actions{width:1%;text-align:right;padding-right:8px}.row-a
 .relation-item .reference-title{padding:0;text-align:left;color:var(--link);font-size:13px;line-height:1.5}.relation-item .reference-title:hover{text-decoration:underline}.reader-library .reference-source{display:flex;width:max-content;align-items:center;gap:3px;margin-top:4px;font-size:11px}.reference-source svg{width:11px;height:11px}
 
 .figure-explain.saved{background:var(--primary);color:var(--on-primary)}
+
+/* PDF render and mobile figure controls */
+.page{isolation:isolate}.highlight-group{mix-blend-mode:multiply}.pdf-loading{display:flex;align-items:center;gap:8px;margin:48px auto;color:var(--text-2)}.page-loading{position:absolute;top:48px;left:20px;display:flex;align-items:center;gap:8px;white-space:nowrap;color:var(--text-2)}.mobile-figure-toggle{display:none}
+@media(max-width:800px){.mobile-figure-toggle{display:inline-flex;width:auto;padding:0 9px;gap:5px;white-space:nowrap}.figure-area.mobile-visible .figure-explain{display:block;opacity:1;min-width:40px;min-height:40px}}

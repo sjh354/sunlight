@@ -18,14 +18,15 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:2});
-  const highlights=[],annotations=[],posts=[],translations=[];let serial=0,aiRequests=0,imageRequests=0;
+  const highlights=[],annotations=[],posts=[],translations=[];let serial=0,aiRequests=0,imageRequests=0,releaseHighlight,releasePdf,failHighlight=false;const highlightGate=new Promise(resolve=>{releaseHighlight=resolve}),pdfGate=new Promise(resolve=>{releasePdf=resolve});
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname,method=route.request().method();
-    if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+    if(path.endsWith('/file')){await pdfGate;return route.fulfill({body:fixturePdf(),contentType:'application/pdf'})}
     if(path==='/api/ai')aiRequests++;if(path.endsWith('/layout-translation')){translations.push(route.request().postDataJSON().page);return route.fulfill({json:{translations:[]}})}if(path==='/api/image-explanation'){imageRequests++;return route.fulfill({json:{text:'생성된 그림 설명'}})}
     const type=path.includes('annotations')?'annotations':'highlights',rows=type==='annotations'?annotations:highlights;
     if(path.endsWith('/batch')){
       const data=route.request().postDataJSON();posts.push(data);
+      if(type==='highlights'&&posts.filter(p=>p.color).length===1)await highlightGate;if(type==='highlights'&&failHighlight)return route.fulfill({status:500,json:{error:'저장 실패'}});
       const created=data.groups.map(group=>({...group,id:String(++serial),rects:JSON.stringify(group.rects),...(type==='annotations'?{body:data.body}:{color:data.color})}));rows.push(...created);return route.fulfill({json:created});
     }
     if(path.startsWith('/api/highlights/')&&method==='PATCH'){
@@ -39,11 +40,17 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
     return route.fulfill({json:data});
   });
   const url=`http://127.0.0.1:${server.httpServer.address().port}/paper/1`;
-  await page.goto(url);await page.locator('#page-1 .textLayer span').first().waitFor();
+  await page.goto(url);await page.getByRole('status').filter({hasText:'PDF를 불러오는 중'}).waitFor();releasePdf();await page.locator('#page-1 .textLayer span').first().waitFor();
   await page.locator('#page-1 .figure-area').waitFor();
-  await page.locator('#page-1 .figure-area').evaluate(el=>{const r=el.getBoundingClientRect(),target=el.parentElement.querySelector('.textLayer'),t=new Touch({identifier:1,target,clientX:r.left+r.width/2,clientY:r.top+r.height/2});target.dispatchEvent(new TouchEvent('touchstart',{touches:[t],bubbles:true}));});
-  await page.getByText('생성된 그림 설명',{exact:true}).waitFor();assert.equal(imageRequests,1);
+  const figure=page.locator('#page-1 .figure-explain').first(),toggle=page.getByRole('button',{name:'감지 영역 AI 설명'});
+  assert.equal(await toggle.getAttribute('aria-pressed'),'false');assert.equal(await figure.isVisible(),false);
+  await page.locator('#page-1 .figure-area').evaluate(el=>{const r=el.getBoundingClientRect(),t=new Touch({identifier:1,target:el,clientX:r.left+r.width/2,clientY:r.top+r.height/2});el.dispatchEvent(new TouchEvent('touchstart',{touches:[t],bubbles:true}))});await page.waitForTimeout(600);assert.equal(imageRequests,0);
+  await toggle.click();assert.equal(await figure.isVisible(),true);
+  await page.getByRole('button',{name:'필기',exact:true}).click();assert.equal(await figure.count(),0);
+  await page.getByRole('button',{name:'필기 닫기'}).click();assert.equal(await figure.isVisible(),true);
+  await figure.click();await page.getByText('생성된 그림 설명',{exact:true}).waitFor();assert.equal(imageRequests,1);
   await page.locator('.result-popup button').click();
+  await toggle.click();assert.equal(await figure.isVisible(),false);
   await page.getByRole('button',{name:'AI와 함께'}).click();assert.equal(await page.locator('.assistant-panel').count(),1);
   await page.getByRole('button',{name:'AI와 함께'}).click();assert.equal(await page.locator('.assistant-panel').count(),0);
   assert.equal(await page.getByRole('button',{name:'번역과 도구'}).count(),0);
@@ -58,7 +65,9 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   },{startPage,startIndex,endPage,endIndex});
   await selectPdf(1,1,2,0);await page.getByRole('button',{name:'하이라이트 H'}).click();
   await page.waitForFunction(()=>document.querySelector('#page-1 .highlight')&&document.querySelector('#page-2 .highlight'));
-  assert.equal(await page.locator('#page-1 .highlight-group').count(),1);
+  assert.equal(highlights.length,0);await page.getByRole('button',{name:'하이라이트',exact:true}).click();assert.equal(await page.locator('.note-card .note-delete:disabled').count(),2);releaseHighlight();await page.waitForFunction(()=>document.querySelectorAll('.note-card .note-delete:not(:disabled)').length===2);await page.getByRole('button',{name:'하이라이트',exact:true}).click();
+  assert.equal(await page.locator('#page-1 .highlight-group').count(),1);assert.equal(await page.locator('#page-1 .highlight-group').evaluate(el=>getComputedStyle(el).mixBlendMode),'multiply');
+  failHighlight=true;await selectPdf(1,0);await page.getByRole('button',{name:'하이라이트 H'}).click();await page.getByRole('alert').waitFor();assert.equal(await page.locator('#page-1 .highlight-group').count(),1);failHighlight=false;await page.getByRole('alert').locator('button').click();
   await page.locator('#page-1 .page-translate').click();await page.waitForFunction(()=>document.querySelector('#page-1 .page-translate.on'));assert.deepEqual(translations,[1]);
   await page.locator('#page-1 .page-translate').click();assert.equal(await page.locator('#page-1 .page-translate.on').count(),0);assert.deepEqual(translations,[1]);
   await page.getByRole('button',{name:'전체 페이지 번역'}).click();await page.waitForFunction(()=>document.querySelector('#page-2 .page-translate.on'));assert.deepEqual(translations.sort(),[1,2]);
@@ -67,7 +76,8 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   assert.equal(aiRequests,0);
   const overlap=await page.evaluate(()=>{const span=document.querySelectorAll('#page-1 .textLayer span')[1],mark=document.querySelector('#page-1 .highlight'),r=document.createRange();r.selectNodeContents(span);const a=r.getBoundingClientRect(),b=mark.getBoundingClientRect();return Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))/a.width});
   assert.ok(overlap>.98);
-  await page.getByRole('button',{name:'확대',exact:true}).click();
+  const oldCanvas=await page.locator('#page-1 canvas').first().elementHandle();await page.getByRole('button',{name:'확대',exact:true}).click();
+  await page.waitForFunction(old=>document.querySelector('#page-1 canvas')!==old,oldCanvas);assert.ok(await oldCanvas.evaluate(el=>el.width>0&&el.height>0));
   await page.waitForFunction(()=>document.querySelector('#page-1 .highlight')&&document.querySelectorAll('#page-1 .textLayer span').length>1);
   await page.setViewportSize({width:844,height:390});
   await page.waitForFunction(()=>{const slot=document.querySelector('#page-1'),layer=slot.querySelector('.textLayer');return layer&&Math.abs(Number(layer.style.getPropertyValue('--scale-factor'))-slot.getBoundingClientRect().width/612)<.01&&layer.querySelectorAll('span').length>=2});
