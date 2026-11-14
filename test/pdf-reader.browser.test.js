@@ -299,7 +299,7 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
   assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),true);
   assert.equal(await page.getByRole('button',{name:'영역을 골라 설명'}).isDisabled(),true);
   await page.getByRole('button',{name:'빨강 펜'}).click();await page.getByRole('button',{name:'굵기 3'}).click();
-  const draw=async (a,b)=>page.locator('#page-1 .pdf-ink').evaluate((el,{a,b})=>{const r=el.getBoundingClientRect(),send=(type,p)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:1,pointerType:'pen',pressure:type==='pointerup'?0:.7,button:0,buttons:type==='pointerup'?0:1,clientX:r.left+r.width*p[0],clientY:r.top+r.height*p[1]}));el.setPointerCapture=()=>{};send('pointerdown',a);send('pointermove',b);send('pointerup',b)},{a,b});
+  const draw=async (a,b)=>page.locator('#page-1 .pdf-ink').evaluate((el,{a,b})=>{const r=el.getBoundingClientRect(),send=(type,p)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:1,pointerType:'pen',pressure:type==='pointerup'?0:.7,button:0,buttons:type==='pointerup'?0:1,clientX:r.left+r.width*p[0],clientY:r.top+r.height*p[1]}));el.parentElement.setPointerCapture=()=>{};send('pointerdown',a);send('pointermove',b);send('pointerup',b)},{a,b});
   await draw([.2,.2],[.3,.3]);
   await page.getByRole('button',{name:'필기 저장 재시도'}).click();await page.waitForFunction(()=>!document.body.textContent.includes('필기 저장 재시도'));assert.equal(strokes.length,1);assert.equal(strokes[0].color,'#d32f2f');assert.equal(strokes[0].width,5);assert.ok(strokes[0].points.every(p=>Math.abs(p[2]-.7)<.001));
   await page.getByRole('button',{name:'형광펜',exact:true}).click();await page.getByRole('button',{name:'분홍 형광펜'}).click();await draw([.2,.4],[.3,.4]);await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);await page.waitForTimeout(100);assert.equal(strokes.length,2);assert.equal(strokes[1].tool,'highlighter');
@@ -320,6 +320,9 @@ test('PDF selection touch gestures in ink mode pan and pinch without drawing',as
   await page.getByRole('button',{name:'필기',exact:true}).click();const ink=page.locator('#page-1 .pdf-ink'),b=await ink.boundingBox(),cdp=await context.newCDPSession(page),scroller=page.locator('.pdf-scroll');
   const send=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points});
   const x=b.x+b.width/2,y=Math.min(b.y+b.height/2,500);
+  await page.getByRole('button',{name:'필기 도구 최소화'}).click();
+  const textTarget=page.locator('#page-1 .textLayer span').nth(1),textBox=await textTarget.boundingBox();
+  assert.equal(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('.textLayer')!==null,{x:textBox.x+textBox.width/2,y:textBox.y+textBox.height/2}),true);
   const palmScroll=await scroller.evaluate(el=>{const target=el.querySelector('.pdf-ink'),rect=target.getBoundingClientRect(),x=rect.left+50,y=rect.top+120,t=(cy)=>new Touch({identifier:7,target,clientX:x,clientY:cy});el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'pen',pointerId:19}));target.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[t(y)]}));target.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[t(y-80)]}));const position=el.scrollTop;target.dispatchEvent(new TouchEvent('touchend',{bubbles:true,touches:[],changedTouches:[t(y-80)]}));window.dispatchEvent(new PointerEvent('pointerup',{pointerType:'pen',pointerId:19}));return position});assert.equal(palmScroll,0);
   await send('touchStart',[{x,y,id:1}]);await send('touchMove',[{x,y:y-100,id:1}]);
   assert.ok(await scroller.evaluate(el=>el.scrollTop)>50);await send('touchEnd',[]);
