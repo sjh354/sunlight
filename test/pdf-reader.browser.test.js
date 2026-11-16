@@ -193,11 +193,11 @@ function citedPdf(){
 test('citation preview shows one reference with title link, authors and abstract and closes on Escape or outside click',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());const page=await browser.newPage({viewport:{width:1200,height:900}});
-  const asked=[];
+  const asked=[];let found=true;
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     if(path.endsWith('/file'))return route.fulfill({body:citedPdf(),contentType:'application/pdf'});
-    if(path.endsWith('/reference-preview')){asked.push(route.request().postDataJSON());return route.fulfill({json:{found:true,source:'arxiv',title:'Language Modeling Is Compression',authors:['Grégoire Delétang','Anian Ruoss','Joel Veness'],authorCount:12,abstract:'It has long been established that predictive models can be transformed into lossless compressors.',url:'https://arxiv.org/abs/2309.10668'}})}
+    if(path.endsWith('/reference-preview')){asked.push(route.request().postDataJSON());if(!found)return route.fulfill({json:{found:false}});return route.fulfill({json:{found:true,source:'arxiv',title:'Language Modeling Is Compression',authors:['Grégoire Delétang','Anian Ruoss','Joel Veness'],authorCount:12,abstract:'It has long been established that predictive models can be transformed into lossless compressors.',url:'https://arxiv.org/abs/2309.10668'}})}
     const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
     const data=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1'?paper:path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[];return route.fulfill({json:data});
   });
@@ -214,8 +214,14 @@ test('citation preview shows one reference with title link, authors and abstract
   assert.equal(await title.textContent(),'Language Modeling Is Compression');assert.equal(await title.getAttribute('href'),'https://arxiv.org/abs/2309.10668');
   assert.equal(await page.locator('.result-popup .reference-authors').textContent(),'Grégoire Delétang, Anian Ruoss, Joel Veness, et al.');
   assert.match(await page.locator('.result-popup .reference-abstract').textContent(),/lossless compressors/);
+  // 제목·저자·초록이 위에서 아래로 놓이고, 팝업은 누른 링크 바로 아래 같은 왼쪽 위치에 뜬다.
+  const tops=await page.evaluate(()=>['.reference-title','.reference-authors','.reference-abstract'].map(s=>document.querySelector('.result-popup '+s).getBoundingClientRect().top));assert.ok(tops[0]<tops[1]&&tops[1]<tops[2],`order ${tops}`);
+  const box=await page.locator('.result-popup').boundingBox(),link=await cite.boundingBox();
+  assert.ok(box.y>=link.y+link.height&&box.y-(link.y+link.height)<20,`popup top ${box.y}, link bottom ${link.y+link.height}`);assert.ok(Math.abs(box.x-link.x)<20,`popup left ${box.x}, link left ${link.x}`);
   await page.keyboard.press('Escape');await page.locator('.result-popup').waitFor({state:'detached'});
-  await cite.click();await page.locator('.result-popup .reference-title').waitFor();
+  // 초록이 없으면 그 사실만 알리고, 제목·저자가 겹치는 참고 문헌 원문은 다시 보이지 않는다.
+  found=false;await cite.click();await page.locator('.result-popup .reference-title').waitFor();await page.getByText('초록을 찾지 못했습니다.').waitFor();
+  assert.equal(await page.locator('.result-popup .reference-source').count(),0);assert.equal(await page.locator('.result-popup .reference-authors').count(),1);found=true;
   await page.mouse.click(30,450);await page.locator('.result-popup').waitFor({state:'detached'});
   // 목차·절 링크는 팝업 없이 그 위치로 이동한다.
   await toc.click();await page.waitForFunction(()=>{const s=document.querySelector('.pdf-scroll').getBoundingClientRect(),p=document.getElementById('page-2').getBoundingClientRect();return Math.abs(p.top-s.top)<60});
