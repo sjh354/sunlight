@@ -15,7 +15,6 @@ import {identifierOf} from './catalog-routes.js';
 import {linkStatus} from './library-graph.js';
 import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv,pdfTitle,headerTitle,arxivCandidate} from '../metadata.js';
 import {latexCaptions,latexEquations} from '../latex.js';
-import {arxivFetch} from '../arxiv.js';
 
 const run=promisify(execFile);
 // Uploads pass through Cloudflare, which rejects request bodies over 100MB.
@@ -112,7 +111,7 @@ export function postgresPaperRoutes(app,pool,root) {
         });
         if(itemId)return res.status(201).json(withoutSource(await getPaper(pool,req.userId,itemId)));
       }
-      const response=await arxivFetch(`https://arxiv.org/pdf/${id}`,{signal:AbortSignal.timeout(120000),redirect:'error'});
+      const response=await fetch(`https://arxiv.org/pdf/${id}`,{signal:AbortSignal.timeout(120000),redirect:'error'});
       if(!response.ok)throw new Error('arXiv에서 논문을 가져오지 못했습니다.');
       if(Number(response.headers.get('content-length'))>MAX_PDF_BYTES)throw new Error(tooLarge);
       const temp=tempPath('import');let size=0;

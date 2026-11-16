@@ -80,7 +80,8 @@ export function retryAfterMs(value,now=Date.now()){
  const date=Date.parse(value);return Number.isFinite(date)?Math.max(0,date-now):null;
 }
 export async function latexSource(id,{bulk=false}={}){
- const response=await arxivFetch(`https://${bulk?'export.arxiv.org':'arxiv.org'}/src/${id}`,{signal:AbortSignal.timeout(15000),redirect:'error'});if(response.status===429||response.status>=500)throw Object.assign(Error('arXiv temporarily unavailable'),{code:`HTTP_${response.status}`,retryAfterMs:retryAfterMs(response.headers.get('retry-after'))});if(!response.ok)return '';
+ // 백그라운드 수집(bulk)은 export.arxiv.org로 간격을 지키고, 사용자가 누른 가져오기는 arxiv.org에서 바로 받는다.
+ const response=await (bulk?arxivFetch:fetch)(`https://${bulk?'export.arxiv.org':'arxiv.org'}/src/${id}`,{signal:AbortSignal.timeout(15000),redirect:'error'});if(response.status===429||response.status>=500)throw Object.assign(Error('arXiv temporarily unavailable'),{code:`HTTP_${response.status}`,retryAfterMs:retryAfterMs(response.headers.get('retry-after'))});if(!response.ok)return '';
  const length=Number(response.headers.get('content-length'));if(length>15*1024*1024)return '';
  const raw=Buffer.from(await response.arrayBuffer());if(raw.length>15*1024*1024)return '';
  const unpacked=raw[0]===0x1f&&raw[1]===0x8b?gunzipSync(raw,{maxOutputLength:20*1024*1024}):raw;
