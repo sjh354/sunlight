@@ -19,17 +19,24 @@ test('web capture extension prints and restores the source page',async t=>{
  try{
   context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,chromiumSandbox:true,viewport:{width:1000,height:700},args:[`--disable-extensions-except=${ext}`,`--load-extension=${ext}`]});
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');const page=await context.newPage(),url=`http://127.0.0.1:${server.address().port}`;await page.goto(url);await page.locator('input').fill('unsaved');
-  await worker.evaluate(async ({url})=>{await chrome.storage.local.set({serviceOrigin:url});const tabs=await chrome.tabs.query({});const tab=tabs.find(t=>t.url===url+'/');await capture(tab.id,'main')},{url});
-  const result=await worker.evaluate(()=>chrome.storage.local.get('captureState'));assert.equal(result.captureState.stage,'저장됨');assert.equal(posts,1);assert.ok(bodyBytes>1000);
+  const result=await worker.evaluate(async ({url})=>{await chrome.storage.local.set({serviceOrigin:url});const tabs=await chrome.tabs.query({});const tab=tabs.find(t=>t.url===url+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
+  assert.equal(result.stage,'저장됨');assert.equal(posts,1);assert.ok(bodyBytes>1000);
   assert.equal(await page.locator('input').inputValue(),'unsaved');assert.equal(await page.locator('header').evaluate(el=>el.style.display),'');assert.equal(await page.locator('article').evaluate(el=>el.style.maxWidth),'');
-  fail=true;await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'full')},{url});
-  assert.equal((await worker.evaluate(()=>chrome.storage.local.get('captureState'))).captureState.stage,'실패');assert.equal(await page.locator('input').inputValue(),'unsaved');assert.equal(await page.locator('header').evaluate(el=>el.style.display),'');
+  fail=true;const failed=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'full');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
+  assert.equal(failed.stage,'실패');assert.equal(await page.locator('input').inputValue(),'unsaved');assert.equal(await page.locator('header').evaluate(el=>el.style.display),'');
   // Cancelling while the PDF is printed restores the page, uploads nothing and releases the debugger for the next capture.
   fail=false;const before=posts;
-  const cancelled=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');const once=changes=>{if(changes.captureState?.newValue?.stage!=='PDF 생성 중')return;chrome.storage.onChanged.removeListener(once);cancelCapture()};chrome.storage.onChanged.addListener(once);await capture(tab.id,'main');return (await chrome.storage.local.get('captureState')).captureState.stage},{url});
+  const cancelled=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');const once=changes=>{if(changes[stateKey(tab.id)]?.newValue?.stage!=='PDF 생성 중')return;chrome.storage.onChanged.removeListener(once);cancelCapture()};chrome.storage.onChanged.addListener(once);await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)].stage},{url});
   assert.equal(cancelled,'취소됨');assert.equal(posts,before);assert.equal(await page.locator('input').inputValue(),'unsaved');assert.equal(await page.locator('header').evaluate(el=>el.style.display),'');assert.equal(await page.locator('article').evaluate(el=>el.style.maxWidth),'');
-  const again=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'main');return (await chrome.storage.local.get('captureState')).captureState},{url});
+  const again=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
   assert.equal(again.stage,'저장됨',again.error);assert.equal(posts,before+1);
+  // The popup shows only the active tab's result, and only while that tab stays on the saved address.
+  const popup=await context.newPage();await popup.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
+  assert.equal(await popup.locator('#status').textContent(),'');assert.equal(await popup.locator('#main').isDisabled(),false);
+  const show=async(own,other)=>{await popup.evaluate(async ([own,other])=>{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});await chrome.storage.session.clear();await chrome.storage.session.set({...(own?{['capture:'+tab.id]:{...own,url:own.url??tab.url}}:{}),...(other?{'capture:999999':other}:{})})},[own,other]);await popup.reload();await popup.waitForFunction(()=>document.getElementById('pageTitle').textContent!=='');return popup.locator('#status').textContent()};
+  assert.equal(await show({stage:'저장됨',itemId:'12345678-1234-1234-1234-123456789abc',serviceOrigin:url}),'저장됨서재에서 열기');
+  assert.equal(await show({stage:'저장됨',itemId:'12345678-1234-1234-1234-123456789abc',serviceOrigin:url,url:url+'/other'}),'');
+  assert.equal(await show(null,{stage:'PDF 생성 중',url:url+'/'}),'다른 탭에서 저장 중입니다.');assert.equal(await popup.locator('#main').isDisabled(),true);
  }finally{await context?.close();await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true})}
 });
 
@@ -50,8 +57,8 @@ test('web capture extension uploads with a real session into an isolated databas
   context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,chromiumSandbox:true,viewport:{width:1000,height:700},args:[`--disable-extensions-except=${ext}`,`--load-extension=${ext}`]});
   await context.addCookies([{name:'sunlight_session',value:cookie.slice('sunlight_session='.length),domain:'127.0.0.1',path:'/',httpOnly:true,sameSite:'Lax'}]);
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),page=await context.newPage();await page.goto(site);
-  await worker.evaluate(async ({base,site})=>{await chrome.storage.local.set({serviceOrigin:base});const tab=(await chrome.tabs.query({})).find(t=>t.url===site+'/');await capture(tab.id,'main')},{base,site});
-  const {captureState}=await worker.evaluate(()=>chrome.storage.local.get('captureState'));assert.equal(captureState.stage,'저장됨',captureState.error);
+  const captureState=await worker.evaluate(async ({base,site})=>{await chrome.storage.local.set({serviceOrigin:base});const tab=(await chrome.tabs.query({})).find(t=>t.url===site+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{base,site});
+  assert.equal(captureState.stage,'저장됨',captureState.error);
   const item=await fetch(`${base}/api/papers/${captureState.itemId}`,{headers:{cookie}});assert.equal(item.status,200);assert.equal((await item.json()).webCapture.url,site+'/');
  }finally{
   if(context)await context.close();if(server)await new Promise(r=>server.close(r));await new Promise(r=>fixture.close(r));await db?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});for(const [k,v] of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;rmSync(dir,{recursive:true,force:true});
@@ -87,7 +94,7 @@ const off=document.createElement('canvas');off.width=360;off.height=200;draw(off
  try{
   context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,chromiumSandbox:true,viewport:{width:1000,height:700},args:[`--disable-extensions-except=${ext}`,`--load-extension=${ext}`]});
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');const page=await context.newPage(),url=`http://127.0.0.1:${server.address().port}`;await page.goto(url);
-  const state=await worker.evaluate(async ({url})=>{await chrome.storage.local.set({serviceOrigin:url});const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'main');return (await chrome.storage.local.get('captureState')).captureState},{url});
+  const state=await worker.evaluate(async ({url})=>{await chrome.storage.local.set({serviceOrigin:url});const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
   assert.equal(state.stage,'저장됨',state.error);
   const structure=JSON.parse(upload.get('structure'));
   assert.deepEqual(structure.elements.map(e=>e.kind).sort(),['code','equation','figure','figure','figure','table']);
@@ -118,4 +125,20 @@ const off=document.createElement('canvas');off.width=360;off.height=200;draw(off
   let wrong=0;for(let n=1;n<=pdf.numPages;n++){const p=await pdf.getPage(n),viewport=p.getViewport({scale:1});wrong+=(await mapWebStructure(shifted,p,viewport,await p.getTextContent())).regions.length}
   assert.equal(wrong,0);
  }finally{await context?.close();await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true})}
+});
+
+test('narrowing a wide page to its body text keeps the title banner rows unwrapped',async()=>{
+ // crypto.subtle for the content hash needs a secure origin, so the fixture is served from 127.0.0.1.
+ const html=`<!doctype html><style>main{max-width:1400px;margin:auto}.links{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}.links a{flex:none;width:180px;border:1px solid}.grid{display:grid;grid-template-columns:200px 1fr}article{max-width:640px}</style><main><section><h1>Title</h1><div class="links">${['Paper','Code','Dataset','Model'].map(x=>`<a href="#">${x}</a>`).join('')}</div></section><div class="grid"><nav>Contents</nav><article>${'<p>This paragraph is long enough to count as body text for the capture width heuristic and repeats.</p>'.repeat(6)}</article></div></main>`;
+ const server=createServer((req,res)=>{res.writeHead(200,{'content-type':'text/html'});res.end(html)});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:900}});await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.addScriptTag({path:resolve('extension/Readability.js')});await page.addScriptTag({path:resolve('extension/page.js')});
+  const info=await page.evaluate(()=>window.__sunlightPrepare({scope:'main'}));
+  assert.equal(info.scopeUsed,'main');assert.ok(info.targetWidth<1000,`body width ${info.targetWidth}`);
+  await page.setViewportSize({width:Math.ceil(info.targetWidth)+32,height:900});
+  const tops=await page.locator('.links a').evaluateAll(links=>links.map(a=>Math.round(a.getBoundingClientRect().top)));
+  assert.equal(new Set(tops).size,1,`button rows ${tops}`);
+ }finally{await browser.close();await new Promise(r=>server.close(r))}
 });

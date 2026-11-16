@@ -193,11 +193,11 @@ function citedPdf(){
 test('citation preview shows one reference with title link, authors and abstract and closes on Escape or outside click',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());const page=await browser.newPage({viewport:{width:1200,height:900}});
-  const asked=[];
+  const asked=[];let found=true;
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     if(path.endsWith('/file'))return route.fulfill({body:citedPdf(),contentType:'application/pdf'});
-    if(path.endsWith('/reference-preview')){asked.push(route.request().postDataJSON());return route.fulfill({json:{found:true,source:'arxiv',title:'Language Modeling Is Compression',authors:['Grégoire Delétang','Anian Ruoss','Joel Veness'],authorCount:12,abstract:'It has long been established that predictive models can be transformed into lossless compressors.',url:'https://arxiv.org/abs/2309.10668'}})}
+    if(path.endsWith('/reference-preview')){asked.push(route.request().postDataJSON());if(!found)return route.fulfill({json:{found:false}});return route.fulfill({json:{found:true,source:'arxiv',title:'Language Modeling Is Compression',authors:['Grégoire Delétang','Anian Ruoss','Joel Veness'],authorCount:12,abstract:'It has long been established that predictive models can be transformed into lossless compressors.',url:'https://arxiv.org/abs/2309.10668'}})}
     const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
     const data=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1'?paper:path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[];return route.fulfill({json:data});
   });
@@ -214,8 +214,14 @@ test('citation preview shows one reference with title link, authors and abstract
   assert.equal(await title.textContent(),'Language Modeling Is Compression');assert.equal(await title.getAttribute('href'),'https://arxiv.org/abs/2309.10668');
   assert.equal(await page.locator('.result-popup .reference-authors').textContent(),'Grégoire Delétang, Anian Ruoss, Joel Veness, et al.');
   assert.match(await page.locator('.result-popup .reference-abstract').textContent(),/lossless compressors/);
+  // 제목·저자·초록이 위에서 아래로 놓이고, 팝업은 누른 링크 바로 아래 같은 왼쪽 위치에 뜬다.
+  const tops=await page.evaluate(()=>['.reference-title','.reference-authors','.reference-abstract'].map(s=>document.querySelector('.result-popup '+s).getBoundingClientRect().top));assert.ok(tops[0]<tops[1]&&tops[1]<tops[2],`order ${tops}`);
+  const box=await page.locator('.result-popup').boundingBox(),link=await cite.boundingBox();
+  assert.ok(box.y>=link.y+link.height&&box.y-(link.y+link.height)<20,`popup top ${box.y}, link bottom ${link.y+link.height}`);assert.ok(Math.abs(box.x-link.x)<20,`popup left ${box.x}, link left ${link.x}`);
   await page.keyboard.press('Escape');await page.locator('.result-popup').waitFor({state:'detached'});
-  await cite.click();await page.locator('.result-popup .reference-title').waitFor();
+  // 초록이 없으면 그 사실만 알리고, 제목·저자가 겹치는 참고 문헌 원문은 다시 보이지 않는다.
+  found=false;await cite.click();await page.locator('.result-popup .reference-title').waitFor();await page.getByText('초록을 찾지 못했습니다.').waitFor();
+  assert.equal(await page.locator('.result-popup .reference-source').count(),0);assert.equal(await page.locator('.result-popup .reference-authors').count(),1);found=true;
   await page.mouse.click(30,450);await page.locator('.result-popup').waitFor({state:'detached'});
   // 목차·절 링크는 팝업 없이 그 위치로 이동한다.
   await toc.click();await page.waitForFunction(()=>{const s=document.querySelector('.pdf-scroll').getBoundingClientRect(),p=document.getElementById('page-2').getBoundingClientRect();return Math.abs(p.top-s.top)<60});
@@ -223,6 +229,27 @@ test('citation preview shows one reference with title link, authors and abstract
   // 번호 없는(저자·연도) 참고 문헌도 PDF의 인용 목적지로 목록을 만든다.
   await page.getByRole('button',{name:'인용 관계'}).click();await page.locator('.relation-item .reference-title').first().waitFor();
   assert.equal(await page.locator('.relation-item').count(),1);assert.match(await page.locator('.relation-item .reference-title').textContent(),/Language modeling is compression/);assert.equal(await page.locator('.reference-source').getAttribute('href'),'https://arxiv.org/abs/2309.10668');
+});
+
+test('reader reopens a paper at the last page read, offers to start over and saves the page',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());const page=await browser.newPage({viewport:{width:1200,height:700}});
+  const positions=[];
+  await page.route('**/api/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/file'))return route.fulfill({body:citedPdf(),contentType:'application/pdf'});
+    if(path.endsWith('/position')){positions.push(route.request().postDataJSON().page);return route.fulfill({status:204})}
+    const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01',last_page:2};
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1'?paper:path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[]});
+  });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);
+  const toast=page.locator('.resume-toast');await toast.waitFor();assert.match(await toast.textContent(),/2쪽에서 이어 읽기/);
+  await page.waitForFunction(()=>{const s=document.querySelector('.pdf-scroll').getBoundingClientRect(),p=document.getElementById('page-2').getBoundingClientRect();return Math.abs(p.top-s.top)<60});
+  // 이어 읽은 쪽을 2초 뒤 저장하고, 옮기기 전의 1쪽은 저장하지 않는다.
+  await page.waitForTimeout(2300);assert.deepEqual(positions,[2]);
+  await toast.getByRole('button',{name:'처음부터'}).click();await toast.waitFor({state:'detached'});
+  await page.waitForFunction(()=>{const s=document.querySelector('.pdf-scroll').getBoundingClientRect(),p=document.getElementById('page-1').getBoundingClientRect();return Math.abs(p.top-s.top)<60});
+  await page.waitForTimeout(2300);assert.deepEqual(positions,[2,1]);
 });
 
 test('library cards replace the table where the list is too narrow and hide secondary fields',async t=>{
@@ -339,4 +366,71 @@ test('page coordinate conversion accounts for the displayed transform',async()=>
   const element={getBoundingClientRect:()=>({left:20,top:30,width:400,height:600})};
   assert.deepEqual(pagePoint(element,120,180,200,300),{x:50,y:75});
   assert.deepEqual(pagePoint(element,-100,900,200,300),{x:0,y:300});
+});
+
+test('user page replaces the sidebar items, saves profile, plan, theme and remembered settings, shows usage, exports and deletes the account',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());const page=await browser.newPage({viewport:{width:1280,height:900}});
+  const ai={mode:'free',planEnabled:false,keyHint:null,credits:0,monthCredits:0,freeUsed:6,freeLimit:50,canStoreKeys:true},sent=[],base=`http://127.0.0.1:${server.httpServer.address().port}`;
+  let profile={displayName:'',birthYear:null,researchField:'',careerStage:null,answerLevel:null,bio:'',currentWork:'',interests:[],systemPrompt:''};
+  const fiveDaysAgo=new Date(Date.now()-5*86400000-3600000).toISOString();
+  const usage={entries:[{at:'2026-11-16T05:02:00Z',kind:'usage',mode:'byok',feature:'ask',credits:null,balanceAfter:null},{at:'2026-11-16T04:55:00Z',kind:'usage',mode:'plan',feature:'layout-translation',credits:-38,balanceAfter:62},{at:'2026-11-15T00:12:00Z',kind:'grant',mode:'plan',feature:null,credits:100,balanceAfter:100}],freeDays:[{day:'2026-11-16',credits:6}],freeLimit:50};
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),address=new URL(request.url()),path=address.pathname,body=request.postDataJSON?.(),method=request.method();
+    if(path==='/api/me')return method==='DELETE'?(sent.push(['delete',body]),route.fulfill({status:204})):route.fulfill({json:{email:'reader@example.com',name:'Reader',profile,ai}});
+    if(path==='/api/me/profile'){sent.push(['profile',body]);profile=body;return route.fulfill({json:body})}
+    if(path==='/api/me/ai'){sent.push(['ai',body]);Object.assign(ai,{planEnabled:body.planEnabled,mode:body.planEnabled?'plan':'free',credits:1234});return route.fulfill({json:ai})}
+    if(path==='/api/me/usage')return route.fulfill({json:usage});
+    if(path==='/api/me/preferences'){if(method==='GET')return route.fulfill({json:{'library.sort':'title'}});sent.push(['prefs',method,body??null]);return method==='DELETE'?route.fulfill({status:204}):route.fulfill({json:body})}
+    if(path==='/api/papers'&&address.searchParams.get('trash')==='1')return route.fulfill({json:[{id:'9',title:'Trashed paper',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01',deleted_at:fiveDaysAgo}]});
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:[]});
+  });
+  page.on('dialog',dialog=>dialog.accept());
+  await page.goto(base+'/');
+  // 기억한 정렬을 첫 화면부터 쓰고, 바꾸면 1초 뒤 계정에 저장한다.
+  const entry=page.getByRole('button',{name:'사용자 페이지'});await entry.waitFor();
+  assert.match(await page.locator('.library-toolbar').textContent(),/제목 순/);
+  await page.getByRole('button',{name:/^정렬:/}).click();await page.getByRole('menuitemradio',{name:'추가한 순'}).click();
+  await page.waitForTimeout(1300);
+  assert.deepEqual(sent.find(x=>x[0]==='prefs'),['prefs','PUT',{'library.sort':'added'}]);
+  // 사이드바 아래쪽에는 사용자 버튼 하나만 있다.
+  for(const name of ['로그아웃','휴지통','다크 모드','라이트 모드'])assert.equal(await page.locator('.library-nav').getByRole('button',{name,exact:true}).count(),0);
+  assert.match(await entry.textContent(),/reader@example.com/);
+  await entry.click();await page.getByRole('heading',{name:'사용자 페이지'}).waitFor();
+  for(const name of ['프로필','AI 이용','화면','데이터','휴지통','계정'])await page.getByRole('heading',{name,exact:true}).waitFor();
+  assert.equal(await page.locator('.library-toolbar').count(),0);
+  // 무료: 키 입력란과 오늘 사용량이 보인다.
+  await page.getByLabel('OpenAI API 키').waitFor();assert.match(await page.locator('.plan-panel').textContent(),/오늘 사용: 6\/50/);
+  // 프로필 저장: 바뀐 값이 있을 때만 저장할 수 있고, 저장하면 사이드바 이름도 바뀐다.
+  const save=page.locator('.me-actions .primary');assert.equal(await save.isDisabled(),true);
+  await page.locator('.me-field',{hasText:'표시 이름'}).locator('input').fill('연구자');await page.locator('.me-field',{hasText:'출생 연도'}).locator('input').fill('1999');
+  await page.locator('.me-field',{hasText:'연구 분야'}).locator('input').fill('자연어처리');await page.locator('.me-field',{hasText:'학위·경력 단계'}).locator('select').selectOption('phd');
+  await page.getByRole('group',{name:'답변 수준'}).getByRole('button',{name:'전공'}).click();
+  await save.click();await page.getByText('저장됨').waitFor();
+  assert.deepEqual(sent.find(x=>x[0]==='profile'),['profile',{displayName:'연구자',birthYear:1999,researchField:'자연어처리',careerStage:'phd',answerLevel:'major',bio:'',currentWork:'',interests:[],systemPrompt:''}]);assert.match(await entry.textContent(),/연구자/);
+  // 사용 내역: 본인 키로 쓴 요청도 보이고 크레딧은 비어 있다. 운영자 지급은 +로 보인다.
+  await page.getByRole('button',{name:'사용 내역'}).click();const rows=page.locator('.usage tbody tr');await rows.first().waitFor();
+  assert.deepEqual(await rows.evaluateAll(trs=>trs.slice(0,3).map(tr=>[...tr.children].slice(1).map(td=>td.textContent))),[['질문','본인 키','—',''],['페이지 번역','크레딧','−38','62'],['운영자 지급','크레딧','+100','100']]);
+  // 요금제를 켜면 잔여 크레딧을 보여준다.
+  await page.getByRole('switch',{name:'요금제'}).click();await page.getByText('잔여 크레딧').waitFor();
+  assert.deepEqual(sent.find(x=>x[0]==='ai'),['ai',{planEnabled:true}]);assert.match(await page.locator('.credit').textContent(),/1,234/);
+  // 테마: 다크를 고르면 바로 바뀌고 저장된다. 시스템 설정은 저장한 선택을 지운다. 기억한 화면 설정은 지울 수 있다.
+  await page.getByRole('button',{name:'다크'}).click();assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),'dark');assert.equal(await page.evaluate(()=>localStorage.getItem('sunlight-theme')),'dark');
+  await page.getByRole('button',{name:'시스템 설정'}).click();assert.equal(await page.evaluate(()=>localStorage.getItem('sunlight-theme')),null);
+  await page.getByRole('button',{name:'기본값으로 되돌리기'}).click();await page.getByText('화면 설정을 기본값으로 되돌렸습니다.',{exact:false}).waitFor();assert.ok(sent.some(x=>x[0]==='prefs'&&x[1]==='DELETE'));
+  // 내보내기: 세 형식의 내려받기 링크
+  assert.deepEqual(await page.locator('.export-list a').evaluateAll(as=>as.map(a=>a.getAttribute('href'))),['/api/me/export?format=bib','/api/me/export?format=md','/api/me/export?format=json']);
+  // 계정 삭제: 이메일을 그대로 입력해야 누를 수 있다.
+  await page.getByRole('button',{name:'계정 삭제'}).click();const confirm=page.getByRole('dialog',{name:'계정을 삭제할까요?'});await confirm.waitFor();
+  const remove=confirm.getByRole('button',{name:'영구 삭제'});assert.equal(await remove.isDisabled(),true);
+  await confirm.locator('input').fill('other@example.com');assert.equal(await remove.isDisabled(),true);
+  await confirm.getByRole('button',{name:'취소'}).click();await confirm.waitFor({state:'detached'});
+  // 휴지통 열기는 라이브러리의 휴지통 목록으로 가고, 자동 삭제까지 남은 날을 보여준다.
+  await page.getByRole('button',{name:'휴지통 열기'}).click();await page.getByRole('heading',{name:'휴지통',exact:true}).waitFor();
+  await page.getByText('25일 후 삭제').waitFor();assert.match(await page.locator('.table-wrap thead').textContent(),/자동 삭제/);
+  // /me 주소로 바로 열고, 이메일을 맞게 넣으면 계정을 지운 뒤 첫 화면으로 간다.
+  await page.goto(base+'/me');await page.getByRole('heading',{name:'사용자 페이지'}).waitFor();
+  await page.getByRole('button',{name:'계정 삭제'}).click();await page.getByRole('dialog').locator('input').fill(' Reader@example.com ');
+  await page.getByRole('button',{name:'영구 삭제'}).click();await page.waitForURL(base+'/');
+  assert.deepEqual(sent.find(x=>x[0]==='delete'),['delete',{confirmEmail:' Reader@example.com '}]);
 });

@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
+import {purgeTrashedItem} from './account-data.js';
 
 const validId = id => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 const owned = (pool,req,id) => validId(id) ? pool.query('SELECT id FROM library_items WHERE id=$1 AND user_id=$2',[id,req.userId]).then(r=>!!r.rowCount) : false;
 const checkGroups=groups=>Array.isArray(groups)&&groups.length>0&&groups.length<=50&&groups.every(g=>g&&Number.isSafeInteger(g.page)&&g.page>0&&typeof g.text==='string'&&g.text.trim()&&g.text.length<=10000&&Array.isArray(g.rects)&&g.rects.length>0&&g.rects.length<=500&&g.rects.every(r=>r&&['x','y','w','h'].every(k=>Number.isFinite(r[k])&&r[k]>=0&&r[k]<=1)&&r.w>0&&r.h>0&&r.x+r.w<=1.001&&r.y+r.h<=1.001));
 
-export function postgresLibraryRoutes(app,pool) {
+export function postgresLibraryRoutes(app,pool,root) {
   app.get('/api/folders',async(req,res)=>res.json((await pool.query('SELECT id,name,created_at FROM folders WHERE user_id=$1 ORDER BY name',[req.userId])).rows));
   app.post('/api/folders',async(req,res)=>{
     const name=String(req.body.name||'').trim().slice(0,100);
@@ -47,19 +48,10 @@ export function postgresLibraryRoutes(app,pool) {
     res.sendStatus(result.rowCount?204:404);
   });
   // Permanent delete only empties the trash; personal records cascade, shared registry data stays.
+  // 영구 삭제: 다른 서재가 쓰지 않는 업로드·웹 캡처 판본과 서버 파일도 함께 지운다(server/db/account-data.js).
   app.delete('/api/papers/:id',async(req,res)=>{
     if(!validId(req.params.id))return res.sendStatus(404);
-    const client=await pool.connect();try{
-      await client.query('BEGIN');
-      const item=await client.query("SELECT i.version_id,v.work_id,v.origin FROM library_items i LEFT JOIN versions v ON v.id=i.version_id WHERE i.id=$1 AND i.user_id=$2 AND i.deleted_at IS NOT NULL FOR UPDATE OF i",[req.params.id,req.userId]);
-      if(!item.rowCount){await client.query('ROLLBACK');return res.sendStatus(404)}
-      await client.query('DELETE FROM library_items WHERE id=$1 AND user_id=$2',[req.params.id,req.userId]);
-      if(item.rows[0].origin==='web'){
-        await client.query('DELETE FROM versions WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM library_items WHERE version_id=$1)',[item.rows[0].version_id]);
-        await client.query('DELETE FROM works WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM versions WHERE work_id=$1) AND NOT EXISTS (SELECT 1 FROM library_items WHERE work_id=$1)',[item.rows[0].work_id]);
-      }
-      await client.query('COMMIT');res.sendStatus(204);
-    }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
+    res.sendStatus(await purgeTrashedItem(pool,root,req.userId,req.params.id)?204:404);
   });
   for(const type of ['highlights','annotations']) {
     const annotation=type==='annotations';

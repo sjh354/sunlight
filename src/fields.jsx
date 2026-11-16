@@ -29,10 +29,10 @@ function Menu({className,trigger,label,children}){
   </div>;
 }
 
-// 네이티브 select 대신 쓰는 단일 선택 메뉴. options: [{value,label}]
-export function Dropdown({label,value,options,onChange,className=''}){
+// 네이티브 select 대신 쓰는 단일 선택 메뉴. options: [{value,label}], icon은 고른 값 앞에 붙는다.
+export function Dropdown({label,value,options,onChange,className='',icon=null}){
   const current=options.find(o=>o.value===value);
-  return <Menu className={className} label={`${label}: ${current?.text||current?.label}`} trigger={current?.label}>{close=>options.map(o=><button type="button" key={o.value} role="menuitemradio" aria-checked={o.value===value} onClick={()=>{close();if(o.value!==value)onChange(o.value)}}>{o.label}</button>)}</Menu>;
+  return <Menu className={className} label={`${label}: ${current?.text||current?.label}`} trigger={<>{icon}{current?.label}</>}>{close=>options.map(o=><button type="button" key={o.value} role="menuitemradio" aria-checked={o.value===value} onClick={()=>{close();if(o.value!==value)onChange(o.value)}}>{o.label}</button>)}</Menu>;
 }
 
 const starsAtLeast=n=><span className="stars-at-least">≥ <Star/> × {n}</span>;

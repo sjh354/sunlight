@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Dropdown,FolderFilter,TagFilter} from './fields.jsx';
+import {getPreference,savePreference,usePreference} from './preferences.js';
 import {forceCenter,forceCollide,forceLink,forceManyBody,forceSimulation,forceX,forceY} from 'd3-force';
 
 // 노드 크기: 화면에 보이는 노드끼리 피인용 수를 로그 비율로 비교한다(가장 적은 노드 5px, 가장 많은 노드 14px).
@@ -19,8 +20,10 @@ export const unmatchedStatus={linked:'인용 그래프에 연결됨',identifying
 export default function LibraryGraph({api,onSelect,revision,tags=[],folders=[]}){
  // 태그·폴더 필터는 고르는 즉시 그 논문들만 시작점으로 다시 불러온다.
  const [tagFilter,setTagFilter]=useState([]),[folderFilter,setFolderFilter]=useState([]),scope=[...tagFilter.map(t=>'&tag='+encodeURIComponent(t)),...folderFilter.map(f=>'&folder='+f)].join('');
- const [depth,setDepth]=useState(2),[priorDepth,setPriorDepth]=useState(1),[minimum,setMinimum]=useState(500),[settings,setSettings]=useState({depth:2,priorDepth:1,minimum:500});
- const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[shape,setShape]=useState(null),[arrangement,setArrangement]=useState('free'),[view,setView]=useState({x:0,y:0,k:1}),[size,setSize]=useState({width:1000,height:700});
+ // 마지막으로 적용한 탐색 설정과 배치 방식은 계정에 기억한다.
+ const initial={depth:getPreference('graph.depth',2),priorDepth:getPreference('graph.priorDepth',1),minimum:getPreference('graph.minimum',500)};
+ const [depth,setDepth]=useState(initial.depth),[priorDepth,setPriorDepth]=useState(initial.priorDepth),[minimum,setMinimum]=useState(initial.minimum),[settings,setSettings]=useState(initial);
+ const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[shape,setShape]=useState(null),[arrangement,setArrangement]=usePreference('graph.arrangement','free'),[view,setView]=useState({x:0,y:0,k:1}),[size,setSize]=useState({width:1000,height:700});
  const graph=useRef({nodes:[],edges:[]}),simulation=useRef(),drag=useRef(),touches=useRef(new Map()),pinch=useRef(null),svg=useRef(),lineEls=useRef([]),nodeEls=useRef([]),columnOf=useRef(new Map()),select=useRef(onSelect);select.current=onSelect;
  useEffect(()=>{let live=true;setBusy(true);setError('');api(`/api/library/graph?depth=${settings.depth}&priorDepth=${settings.priorDepth}&minimum=${settings.minimum}${scope}`).then(result=>{if(live)setData(result)}).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setBusy(false)});return()=>{live=false}},[settings,revision,scope]);
  useEffect(()=>{if(!data)return;const nodes=data.nodes.map(n=>({...n})),edges=data.edges.map(e=>({...e}));sizeNodes(nodes);graph.current={nodes,edges};
@@ -63,7 +66,7 @@ export default function LibraryGraph({api,onSelect,revision,tags=[],folders=[]})
   if(!drag.current)return;const d=drag.current;if(!d.moved&&Math.hypot(e.clientX-d.startX,e.clientY-d.startY)>3){d.moved=true;if(d.node)simulation.current?.alphaTarget(.2).restart()}if(!d.moved)return;if(d.node){const p=point(e),c=columnOf.current.get(d.node.year);d.node.fx=c?Math.max(c.left+14,Math.min(c.right-14,p.x)):p.x;d.node.fy=p.y}else setView({...d.view,x:d.view.x+e.clientX-d.startX,y:d.view.y+e.clientY-d.startY})}
  function up(e){touches.current.delete(e?.pointerId);if(pinch.current){if(touches.current.size<2)pinch.current=null;return}if(!drag.current)return;const d=drag.current;drag.current=null;if(!d.node)return;if(d.moved){d.node.fx=null;d.node.fy=null;simulation.current?.alphaTarget(0)}else onSelect(d.node)}
  const number=(label,value,set,options)=><div className="graph-option">{label}<Dropdown label={label} value={Number(value)} onChange={set} options={options.map(n=>({value:n,label:String(n)}))}/></div>;
- return <section className="graph-section"><form className="graph-controls" onSubmit={e=>{e.preventDefault();onSelect(null);setSettings({depth:Number(depth),priorDepth:Number(priorDepth),minimum:Number(minimum)})}}>
+ return <section className="graph-section"><form className="graph-controls" onSubmit={e=>{e.preventDefault();onSelect(null);const next={depth:Number(depth),priorDepth:Number(priorDepth),minimum:Number(minimum)};setSettings(next);savePreference('graph.depth',next.depth);savePreference('graph.priorDepth',next.priorDepth);savePreference('graph.minimum',next.minimum)}}>
   <label>피인용 ≥<input aria-label="피인용수 하한" type="number" min="500" max="2147483647" step="100" value={minimum} onChange={e=>setMinimum(e.target.value)} required/></label>
   {number('후속 연구 깊이',depth,setDepth,[0,1,2,3,4,5])}{number('선행 연구 깊이',priorDepth,setPriorDepth,[0,1,2,3,4,5])}
   <button className="primary" disabled={busy}>{busy?'불러오는 중…':'적용'}</button>

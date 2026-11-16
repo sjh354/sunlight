@@ -74,7 +74,8 @@ test('PostgreSQL permanent delete only removes the owner\'s trashed item and its
     assert.equal((await call(a,`/api/papers/${paper}`,'DELETE')).status,204);
     assert.equal((await pool.query('SELECT count(*)::int n FROM library_items')).rows[0].n,0);
     assert.equal((await pool.query('SELECT count(*)::int n FROM highlights')).rows[0].n,0);
-    assert.equal((await pool.query('SELECT count(*)::int n FROM versions')).rows[0].n,1,'shared version stays');
+    // 다른 서재가 쓰지 않는 업로드 판본은 영구 삭제와 함께 지운다(데이터 정책). 다른 계정이 쓰는 경우는 test/db-account-data.test.js가 확인한다.
+    assert.equal((await pool.query('SELECT count(*)::int n FROM versions')).rows[0].n,0,'unused upload version is removed');
   } finally {
     if(server)await new Promise(r=>server.close(r));await pool?.end();
     await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});

@@ -2,10 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {get} from 'node:http';
 import {createPostgresApp} from '../server/db/app.js';
+import {memorySessions} from '../server/auth.js';
 
 // Login, session and host checks all run before any database access.
 const pool={query:async()=>{throw Error('No database in auth tests')}};
-async function start(authOptions){const server=createPostgresApp({pool,authOptions}).app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));return server}
+async function start(authOptions){const server=createPostgresApp({pool,authOptions:{sessions:memorySessions(),...authOptions}}).app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));return server}
 function fakeGoogle(profiles={}){let nonce;return {generateAuthUrl(options){nonce=options.nonce;return `https://accounts.google.com/?state=${options.state}`},async getToken(code){return {tokens:{id_token:code}}},async verifyIdToken({idToken}){return {getPayload:()=>({sub:idToken,nonce,name:idToken,...profiles[idToken]})}}}}
 async function callback(url,code){const r=await fetch(url+'/api/auth/google',{redirect:'manual'});const state=new URL(r.headers.get('location')).searchParams.get('state'),cookie=r.headers.get('set-cookie').split(';')[0];return fetch(`${url}/api/auth/callback?state=${state}&code=${code}`,{redirect:'manual',headers:{cookie}})}
 
@@ -41,7 +42,7 @@ test('configured internal health host is accepted while unknown hosts are reject
  }finally{await new Promise(r=>server.close(r));if(previous===undefined)delete process.env.INTERNAL_HOST;else process.env.INTERNAL_HOST=previous}
 });
 
-test('extension origin is limited to web capture POST and preflight',async()=>{
+test('extension origin is limited to web capture POST, preflight and session check',async()=>{
  const previous=process.env.SUNLIGHT_EXTENSION_ORIGINS,origin='chrome-extension://abcdefghijklmnopabcdefghijklmnop';process.env.SUNLIGHT_EXTENSION_ORIGINS=origin;
  const server=await start(),url=`http://127.0.0.1:${server.address().port}`;
  try{
@@ -49,6 +50,8 @@ test('extension origin is limited to web capture POST and preflight',async()=>{
   assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-origin'),origin);assert.equal(preflight.headers.get('access-control-allow-credentials'),'true');
   assert.equal((await fetch(url+'/api/import/web',{method:'POST',headers:{origin}})).status,401);
   assert.equal((await fetch(url+'/api/papers',{headers:{origin}})).status,403);
+  const session=await fetch(url+'/api/auth/session',{headers:{origin}});assert.equal(session.status,200);assert.equal(session.headers.get('access-control-allow-origin'),origin);assert.equal((await session.json()).user,null);
+  assert.equal((await fetch(url+'/api/auth/logout',{method:'POST',headers:{origin}})).status,403);
   const denied=await fetch(url+'/api/import/web',{method:'POST',headers:{origin:'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}});assert.equal(denied.status,403);assert.deepEqual(await denied.json(),{error:'허용되지 않은 요청입니다.'});
  }finally{await new Promise(r=>server.close(r));if(previous===undefined)delete process.env.SUNLIGHT_EXTENSION_ORIGINS;else process.env.SUNLIGHT_EXTENSION_ORIGINS=previous}
 });
