@@ -6,7 +6,8 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {Readable,Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {addVersion,enqueueEnrichment,enqueueIdentity,fileHash,lockCatalog} from './catalog.js';
+import {setTimeout as delay} from 'node:timers/promises';
+import {addVersion,enqueueEnrichment,enqueueIdentity,fileHash,lockCatalog,replaceArxivPlaceholderTitles} from './catalog.js';
 import {identifierOf} from './catalog-routes.js';
 import {linkStatus} from './library-graph.js';
 import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv,pdfTitle,headerTitle,arxivCandidate} from '../metadata.js';
@@ -45,6 +46,8 @@ async function addToLibrary(c,userId,v,{arxivId,metaTitle,title}) {
   const id=existing?.id||randomUUID();
   if(existing)await c.query("UPDATE library_items SET version_id=$6,work_id=NULL,deleted_at=NULL,arxiv_id=COALESCE(arxiv_id,$3),title=CASE WHEN title=$4 AND $5<>'' THEN $5 ELSE title END WHERE id=$1 AND user_id=$2",[id,userId,arxivId||null,`arXiv ${arxivId}`,metaTitle||'',v.id]);
   else await c.query('INSERT INTO library_items(id,user_id,version_id,title,arxiv_id) VALUES($1,$2,$3,$4,$5)',[id,userId,v.id,(metaTitle||title).slice(0,500),arxivId||null]);
+  // 공용 목록에 이미 확인된 제목이 있으면 `arXiv {ID}` 대신 그 제목을 쓴다.
+  await replaceArxivPlaceholderTitles(c,v.work_id);
   await enqueueEnrichment(c,v.work_id);
   return id;
 }
@@ -111,7 +114,8 @@ export function postgresPaperRoutes(app,pool,root) {
       const limit=new Transform({transform(chunk,_encoding,done){size+=chunk.length;done(size>MAX_PDF_BYTES?new Error(tooLarge):null,chunk)}});
       try {await pipeline(Readable.fromWeb(response.body),limit,createWriteStream(temp,{flags:'wx',mode:0o600}));}
       catch(error){rmSync(temp,{force:true});throw error;}
-      const [source,metadata]=await Promise.all([latexSource(id).catch(error=>{console.error('arXiv source fetch failed:',id,error.code||error.name);return ''}),arxivMetadata(id).catch(error=>{console.error('arXiv metadata fetch failed:',id,error.code||error.name);return null})]);
+      // 제목을 일시 오류로 못 받으면 arXiv가 요구하는 3초 간격을 두고 한 번 더 묻는다.
+      const [source,metadata]=await Promise.all([latexSource(id).catch(error=>{console.error('arXiv source fetch failed:',id,error.code||error.name);return ''}),arxivMetadata(id).catch(()=>delay(3000).then(()=>arxivMetadata(id))).catch(error=>{console.error('arXiv metadata fetch failed:',id,error.code||error.name);return null})]);
       res.status(201).json(await addPdf(req.userId,temp,`arXiv ${id}`,id,metadata,source));
     }catch(error){res.status(400).json({error:error.message});}
   });

@@ -130,12 +130,27 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   const temporary=()=>readdirSync(join(root,'shared')).filter(f=>f.startsWith('.'));
   const form=new FormData();form.append('file',new Blob(['not a pdf']),'paper.pdf');
   assert.equal((await fetch(base+'/api/papers',{method:'POST',headers:{cookie:carol},body:form})).status,400);
-  const realFetch=globalThis.fetch;let arxivPdf;
-  globalThis.fetch=async(address,options)=>{const u=String(address);if(u.startsWith(base))return realFetch(address,options);return u.includes('arxiv.org/pdf/')?arxivPdf():new Response('',{status:404})};
+  const realFetch=globalThis.fetch;let arxivPdf,arxivApi=()=>new Response('',{status:404});
+  globalThis.fetch=async(address,options)=>{const u=String(address);if(u.startsWith(base))return realFetch(address,options);return u.includes('arxiv.org/pdf/')?arxivPdf():u.includes('export.arxiv.org/api/')?arxivApi(u):new Response('',{status:404})};
   try{
    arxivPdf=async()=>new Response(await samplePdf('A streamed arXiv paper.').arrayBuffer());
-   const streamed=await call(carol,'/api/import/arxiv','POST',{id:'2101.00002'});assert.equal(streamed.status,201);
-   assert.match(await(await call(carol,`/api/papers/${(await streamed.json()).id}/file`)).text(),/A streamed arXiv paper/);
+   const streamed=await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00002'})).json();
+   assert.match(await(await call(carol,`/api/papers/${streamed.id}/file`)).text(),/A streamed arXiv paper/);
+   // Without arXiv metadata the ID is a placeholder title until the registry confirms one.
+   assert.equal(streamed.title,'arXiv 2101.00002');
+   {const db=await pool.connect();try{await db.query('BEGIN');await lockCatalog(db);await saveOpenAlexWork(db,{id:W(20),title:'Confirmed later',cited_by_count:1,referenced_works:[]},{workId:streamed.work_id});await db.query('COMMIT')}catch(e){await db.query('ROLLBACK');throw e}finally{db.release()}}
+   assert.equal((await(await call(carol,`/api/papers/${streamed.id}`)).json()).title,'Confirmed later');
+   // A registry work that already has a title supplies it at once.
+   await save({id:W(21),title:'Known registry paper',cited_by_count:1,referenced_works:[]});
+   await pool.query("INSERT INTO work_identifiers(kind,value,work_id) VALUES('arxiv','2101.00006',$1)",[await workOf(21)]);
+   arxivPdf=async()=>new Response(await samplePdf('A registry arXiv paper.').arrayBuffer());
+   assert.equal((await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00006'})).json()).title,'Known registry paper');
+   // A failed metadata request is asked once more.
+   let metadataCalls=0;
+   arxivApi=u=>{if(metadataCalls++===0)throw Error('network');return new Response(`<feed><entry><id>http://arxiv.org/abs/2101.00007v1</id><title>Retried title</title></entry></feed>`)};
+   arxivPdf=async()=>new Response(await samplePdf('A retried arXiv paper.').arrayBuffer());
+   assert.equal((await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00007'})).json()).title,'Retried title');assert.equal(metadataCalls,2);
+   arxivApi=()=>new Response('',{status:404});
    arxivPdf=()=>new Response('',{headers:{'content-length':String(101*1024*1024)}});
    assert.equal((await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00003'})).json()).error,'파일 크기는 100MB 이하여야 합니다.');
    const chunk=new Uint8Array(1024*1024);let sent=0;

@@ -168,7 +168,9 @@ th.row-actions,td.row-actions{width:1%;text-align:right;padding-right:8px}.row-a
 
 .reader{height:100dvh}.reader-body,.reading-layout,.pdf-area{min-height:0}
 
-.reading-split{display:flex}.reading-split button:first-child{flex:1}.graph-reading{width:12px;height:12px;border:2px dashed var(--primary);border-radius:3px}.paper-details>.secondary{margin-bottom:18px}
+.reading-split{display:flex}.reading-split button:first-child{flex:1}/* 읽을 목록 노드: 그래프 배경과 구분되도록 주 색을 30% 섞어 불투명하게 채우고(안으로 엣지가 비치지 않고 가운데도 눌림) 주 색 점선 테두리. 범례도 같은 모양, 크기는 다른 범례 아이콘과 같다. */
+.graph-section{--reading-node:color-mix(in srgb,var(--primary) 30%,var(--surface))}
+.graph-legend .graph-reading{box-sizing:border-box;background:var(--reading-node);border:1.5px dashed var(--primary);border-radius:3px}.paper-details>.secondary{margin-bottom:18px}
 
 .relation-item .reference-title{padding:0;text-align:left;color:var(--link);font-size:13px;line-height:1.5}.relation-item .reference-title:hover{text-decoration:underline}.reader-library .reference-source{display:flex;width:max-content;align-items:center;gap:3px;margin-top:4px;font-size:11px}.reference-source svg{width:11px;height:11px}
 

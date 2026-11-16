@@ -108,6 +108,7 @@ export async function saveOpenAlexWork(client,work,{workId=null}={}) {
     await client.query(`INSERT INTO pending_references(citing_work_id,cited_openalex_id) SELECT $1::uuid,r FROM unnest($2::text[]) r
       WHERE NOT EXISTS (SELECT 1 FROM work_identifiers wi WHERE wi.kind='openalex' AND wi.value=r) ON CONFLICT DO NOTHING`,[target,references]);
   }
+  await replaceArxivPlaceholderTitles(client,target);
   return target;
 }
 
@@ -123,9 +124,17 @@ export async function attachIdentifiers(client,workId,{doi,arxivId,title=''}) {
   if(target!==workId)await mergeWork(client,workId,target);
   for(const [kind,value] of ids)await client.query('INSERT INTO work_identifiers(kind,value,work_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[kind,value,target]);
   if(title)await client.query("UPDATE works SET title=$2 WHERE id=$1 AND title=''",[target,title]);
+  await replaceArxivPlaceholderTitles(client,target);
   await client.query('DELETE FROM identity_jobs WHERE work_id=$1',[workId]);
   await enqueueEnrichment(client,target);
   return target;
+}
+
+// arXiv 가져오기에서 제목을 못 받아 `arXiv {ID}`로 저장한 서재 항목을, 공용 목록에서 확인된 제목으로 바꾼다.
+export async function replaceArxivPlaceholderTitles(client,workId) {
+  await client.query(`UPDATE library_items i SET title=left(w.title,500) FROM works w
+    WHERE w.id=$1 AND w.title<>'' AND i.title='arXiv '||i.arxiv_id
+      AND (i.work_id=w.id OR i.version_id IN (SELECT id FROM versions WHERE work_id=w.id))`,[workId]);
 }
 
 // Queues an identity check for a work that has no DOI, arXiv or OpenAlex ID.
