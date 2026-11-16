@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../server/env.js';
 import pg from 'pg';
 import {spawn} from 'node:child_process';
 import {createReadStream} from 'node:fs';

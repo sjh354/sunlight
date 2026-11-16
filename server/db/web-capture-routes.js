@@ -1,3 +1,5 @@
+import {inTransaction} from './transaction.js';
+import {isId} from './id.js';
 import multer from 'multer';
 import {randomUUID} from 'node:crypto';
 import {closeSync,copyFileSync,existsSync,mkdirSync,openSync,readSync,renameSync,rmSync} from 'node:fs';
@@ -9,7 +11,6 @@ import {MAX_PDF_BYTES} from './paper-routes.js';
 import {dropUnusedVersions,removeFiles} from './account-data.js';
 
 const run=promisify(execFile);
-const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 const KINDS=new Set(['figure','table','equation','code']);
 // 확장이 보낸 구조 정보를 알려진 필드만 남겨 다시 만든다. 형식·상한을 어기면 null 대신 예외를 던진다.
 export function parseStructure(raw){
@@ -45,20 +46,20 @@ export function webCaptureRoutes(app,pool,root){
    if(!valid)return res.status(400).json({error:'유효한 PDF 파일이 필요합니다.'});
    const hash=await fileHash(temp);
    const text=await run('pdftotext',[temp,'-'],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:30000}).then(r=>r.stdout.slice(0,1000000),()=> '');
-   const c=await pool.connect();let createdFile=null;try{
-    await c.query('BEGIN');
+   let createdFile=null;let result;try{
+    result=await inTransaction(pool,async c=>{
     // 같은 주소는 서재 항목 하나로 유지한다(planning/web-capture.md). 같은 사용자·주소의 동시 업로드는 이 잠금으로 줄을 세운다.
     await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([req.userId,url])]);
     const structureJson=structure?JSON.stringify(structure):null;
     const existing=mode==='new'?null:(await c.query(`SELECT i.id,i.version_id,v.work_id,v.origin,v.filename,w.content_hash,w.structure IS NOT DISTINCT FROM $3::jsonb AS same_structure
       FROM web_captures w JOIN library_items i ON i.id=w.library_item_id JOIN versions v ON v.id=i.version_id
       WHERE i.user_id=$1 AND i.deleted_at IS NULL AND w.url=$2 ORDER BY i.created_at DESC,i.id LIMIT 1 FOR UPDATE OF i`,[req.userId,url,structureJson])).rows[0];
-    if(existing&&existing.content_hash===contentHash&&existing.same_structure){await c.query('COMMIT');return res.json({status:'unchanged',itemId:existing.id})}
+    if(existing&&existing.content_hash===contentHash&&existing.same_structure)return {status:'unchanged',itemId:existing.id};
     if(existing&&mode!=='replace'){
       // 페이지·좌표로 예전 PDF에 묶인 표시가 있으면 바꾸기 전에 사용자에게 묻는다.
       const marks=(await c.query(`SELECT (SELECT count(*) FROM highlights WHERE library_item_id=$1)::int AS highlights,(SELECT count(*) FROM annotations WHERE library_item_id=$1)::int AS annotations,
         (SELECT count(*) FROM ink_strokes WHERE library_item_id=$1)::int AS ink,(SELECT count(*) FROM figure_explanations WHERE library_item_id=$1)::int AS figures`,[existing.id])).rows[0];
-      if(Object.values(marks).some(Boolean)){await c.query('COMMIT');return res.status(409).json({status:'confirm',itemId:existing.id,marks})}
+      if(Object.values(marks).some(Boolean))return {status:'confirm',itemId:existing.id,marks};
     }
     await lockCatalog(c);
     const work=randomUUID(),version=randomUUID(),item=existing?.id||randomUUID(),filename=`${hash}.pdf`,path=resolve(dir,filename);
@@ -74,23 +75,24 @@ export function webCaptureRoutes(app,pool,root){
       for(const table of ['highlights','annotations','ink_strokes','figure_explanations','private_translations'])await c.query(`DELETE FROM ${table} WHERE library_item_id=$1`,[item]);
       if(existing.content_hash!==contentHash)await c.query('DELETE FROM private_summaries WHERE library_item_id=$1',[item]);
       const files=await dropUnusedVersions(c,[existing]);
-      await c.query('COMMIT');createdFile=null;
-      await removeFiles(pool,root,files.filter(f=>f!==filename));
-      return res.json({status:'updated',itemId:item});
+      return {status:'updated',itemId:item,files:files.filter(f=>f!==filename)};
     }
     await c.query('INSERT INTO library_items(id,user_id,version_id,title) VALUES($1,$2,$3,$4)',[item,req.userId,version,title.trim()]);
     await c.query('INSERT INTO web_captures(library_item_id,url,site_name,content_hash,captured_at,structure) VALUES($1,$2,$3,$4,$5,$6)',[item,url,siteName,contentHash,capturedAt,structureJson]);
-    await c.query('COMMIT');return res.status(201).json({status:'created',itemId:item});
+    return {status:'created',itemId:item};
+    });
+    createdFile=null;
    }catch(error){
-    await c.query('ROLLBACK').catch(()=>{});
     if(createdFile)try{
-      await c.query('BEGIN');await lockCatalog(c);
+      await inTransaction(pool,async c=>{await lockCatalog(c);
       const references=await c.query('SELECT 1 FROM versions WHERE filename=$1 LIMIT 1',[`${hash}.pdf`]);
       if(!references.rowCount&&existsSync(createdFile)&&await fileHash(createdFile)===hash)rmSync(createdFile);
-      await c.query('COMMIT');
-    }catch(cleanupError){await c.query('ROLLBACK').catch(()=>{});console.error('web capture cleanup failed:',cleanupError.code||cleanupError.name)}
+      });
+    }catch(cleanupError){console.error('web capture cleanup failed:',cleanupError.code||cleanupError.name)}
     throw error
-   }finally{c.release()}
+   }
+   if(result.files){await removeFiles(pool,root,result.files);delete result.files}
+   return res.status(result.status==='created'?201:result.status==='confirm'?409:200).json(result);
   }catch(error){console.error('web capture import failed:',error.code||error.name);return res.status(500).json({error:'웹 문서를 저장하지 못했습니다.'})}
   finally{if(temp)rmSync(temp,{force:true})}
  });

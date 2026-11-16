@@ -65,7 +65,7 @@ export function expandLatexMacros(source){
   const names=[...macros.keys()].sort((a,b)=>b.length-a.length),pattern=new RegExp(`\\\\(${names.join('|')})(?![A-Za-z])(?:\\{\\})?`,'g');
   let body=text.slice(begin),previous;
   // 매크로 안의 매크로까지 몇 번만 펼친다(자기 자신을 부르는 정의가 있어도 끝나도록).
-  for(let pass=0;pass<3&&body!==previous;pass++){previous=body;body=body.replace(pattern,(_,name)=>macros.get(name))}
+  for(let pass=0;pass<3&&body!==previous;pass++){previous=body;let size=body.length,overflow=false;const next=body.replace(pattern,(match,name)=>{const value=macros.get(name);size+=value.length-match.length;if(size>Math.max(1000000,text.length)){overflow=true;return match}return value});if(overflow)break;body=next}
   return {text:text.slice(0,begin)+body,changed:body!==text.slice(begin)};
 }
 

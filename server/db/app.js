@@ -22,12 +22,13 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   if(process.env.PUBLIC_ORIGIN)app.set('trust proxy',1);
   app.get('/api/health',async(_req,res)=>{try{await pool.query('SELECT 1');res.json({ok:true});}catch{res.sendStatus(503);}});
   publicMetadataRoutes(app,pool);
-  const requireUser=authRoutes(app,{sessions:pgSessions(pool),...authOptions});
+  const userIds=new Map();
+  const sessions=authOptions?.sessions||pgSessions(pool),login=sessions.login.bind(sessions);
+  const requireUser=authRoutes(app,{...authOptions,sessions:{...sessions,login:async user=>{await login(user);userIds.delete(createHash('sha256').update(user.sub).digest('hex'))}}});
   app.use('/api',requireUser);
   app.use(express.static(resolve('dist')));
   app.get('/{*path}',(req,res,next)=>{if(req.path.startsWith('/api/'))return next();res.sendFile(resolve('dist/index.html'));});
   app.use(express.json({limit:'2mb'}));
-  const userIds=new Map(); // Account IDs never change, so look each one up once per process.
   app.use('/api',async(req,res,next)=>{
     const hash=createHash('sha256').update(req.user.sub).digest('hex');
     // 이메일은 원문 대신 해시만 남긴다. 운영자가 이메일로 크레딧을 지급할 때 계정을 찾는 데만 쓴다.

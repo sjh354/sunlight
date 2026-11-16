@@ -1,3 +1,4 @@
+import {inTransaction} from './transaction.js';
 import {rmSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {lockCatalog} from './catalog.js';
@@ -42,19 +43,10 @@ export async function removeFiles(pool,root,files){
   if(!root)return;
   for(const filename of files){
     if(!/^[0-9a-f]{64}\.pdf$/.test(filename||''))continue;
-    const c=await pool.connect();
-    try{await c.query('BEGIN');await lockCatalog(c);
+    try{await inTransaction(pool,async c=>{await lockCatalog(c);
       if(!(await c.query('SELECT 1 FROM versions WHERE filename=$1 LIMIT 1',[filename])).rowCount)rmSync(resolve(root,'shared',filename),{force:true});
-      await c.query('COMMIT')}
-    catch(error){await c.query('ROLLBACK').catch(()=>{});console.error('pdf file cleanup failed:',error.code||error.name)}
-    finally{c.release()}
+    })}catch(error){console.error('pdf file cleanup failed:',error.code||error.name)}
   }
-}
-
-async function inTransaction(pool,work){
-  const c=await pool.connect();
-  try{await c.query('BEGIN');const result=await work(c);await c.query('COMMIT');return result}
-  catch(error){await c.query('ROLLBACK').catch(()=>{});throw error}finally{c.release()}
 }
 
 // 휴지통에 있는 항목 하나를 영구 삭제한다. 없으면 0.

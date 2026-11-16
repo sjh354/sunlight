@@ -584,3 +584,23 @@ test('user page replaces the sidebar items, saves profile, plan, theme and remem
   await page.getByRole('button',{name:'영구 삭제'}).click();await page.waitForURL(base+'/');
   assert.deepEqual(sent.find(x=>x[0]==='delete'),['delete',{confirmEmail:' Reader@example.com '}]);
 });
+
+test('PDF selection delayed summary does not replace the newly opened paper summary',async t=>{
+ const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});
+ await server.listen();t.after(()=>server.close());
+ const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+ const page=await browser.newPage({viewport:{width:1280,height:800}});let release,started;const gate=new Promise(r=>release=r),requestStarted=new Promise(r=>started=r);
+ await page.route('**/api/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path==='/api/papers/1/summary'){started();await gate;return route.fulfill({json:{short_summary:'오래된 A 요약',summary:'오래된 A 본문',keywords:['이전키워드']}})}
+  if(path==='/api/papers/2/summary')return route.fulfill({json:{short_summary:'새로운 B 요약',summary:'새로운 B 본문',keywords:['새키워드']}});
+  if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+  if(/^\/api\/papers\/[12]$/.test(path)){const id=path.split('/').pop();return route.fulfill({json:{id,title:`Paper ${id}`,has_pdf:true,tags:[],folders:[],text:'',rating:0}})}
+  const data=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/config'?{ai:false}:path.endsWith('/figure-explanations')?{}:[];
+  return route.fulfill({json:data});
+ });
+ await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);await requestStarted;
+ await page.evaluate(()=>{history.pushState({},'', '/paper/2');dispatchEvent(new PopStateEvent('popstate'))});
+ await page.getByText('새로운 B 요약',{exact:false}).first().waitFor();release();
+ await page.waitForTimeout(200);assert.equal(await page.getByText('오래된 A 요약',{exact:false}).count(),0);assert.ok(await page.getByText('새로운 B 요약',{exact:false}).count());
+});

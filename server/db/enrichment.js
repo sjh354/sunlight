@@ -1,3 +1,4 @@
+import {inTransaction} from './transaction.js';
 import {setTimeout as delay} from 'node:timers/promises';
 import {attachIdentifiers,lockCatalog,saveOpenAlexWork} from './catalog.js';
 import {openalexUrl} from '../openalex.js';
@@ -29,9 +30,8 @@ export async function runEnrichmentOnce(pool,{fetcher=fetch}={}) {
   let found=null,failure=null;
   const status=ids.some(x=>x.kind==='openalex')?'done':dois.length?'not_found':'no_identifier';
   if(status==='not_found')try{for(const doi of dois)if((found=await lookup(fetcher,doi)))break}catch(error){failure=error}
-  const client=await pool.connect();
-  try {
-    await client.query('BEGIN');await lockCatalog(client);
+  await inTransaction(pool,async client=>{
+    await lockCatalog(client);
     // An upload may have merged this work away while OpenAlex was being asked.
     if((await client.query("SELECT 1 FROM enrichment_jobs WHERE work_id=$1 AND status='running'",[job.work_id])).rowCount) {
       if(found)await saveOpenAlexWork(client,found,{workId:job.work_id});
@@ -40,8 +40,7 @@ export async function runEnrichmentOnce(pool,{fetcher=fetch}={}) {
         next_run_at=now()+make_interval(mins=>power(2,attempts)::int),last_error=$2,updated_at=now() WHERE work_id=$1`,[job.work_id,String(failure.message).slice(0,200)]);
       else await client.query('UPDATE enrichment_jobs SET status=$2,updated_at=now() WHERE work_id=$1',[job.work_id,status]);
     }
-    await client.query('COMMIT');
-  } catch(error) {await client.query('ROLLBACK');throw error;} finally {client.release();}
+  });
   return true;
 }
 
@@ -73,9 +72,8 @@ export async function runIdentityOnce(pool,{fetcher=fetch}={}) {
     if(candidate)arxiv=await verifyArxiv(candidate,text,{fetcher});
     if(!arxiv&&job.title.length>=20)work=await searchTitle(fetcher,job.title,text);
   } catch(error) {failure=error;console.error('identity check failed:',job.work_id,error.code||error.message);}
-  const client=await pool.connect();
-  try {
-    await client.query('BEGIN');await lockCatalog(client);
+  await inTransaction(pool,async client=>{
+    await lockCatalog(client);
     // An upload may have merged this work away while the check was running.
     if((await client.query("SELECT 1 FROM identity_jobs WHERE work_id=$1 AND status='running'",[job.work_id])).rowCount) {
       if(arxiv)await attachIdentifiers(client,job.work_id,arxiv);
@@ -90,8 +88,7 @@ export async function runIdentityOnce(pool,{fetcher=fetch}={}) {
           [job.work_id,status,wait,failure?String(failure.code||failure.message).slice(0,200):null]);
       }
     }
-    await client.query('COMMIT');
-  } catch(error) {await client.query('ROLLBACK');throw error;} finally {client.release();}
+  });
   return true;
 }
 

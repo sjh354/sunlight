@@ -9,6 +9,7 @@ import {createPostgresApp} from '../server/db/app.js';
 import {applySchema} from '../server/db/schema.js';
 import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
 import {runEnrichmentOnce} from '../server/db/enrichment.js';
+import {deleteAccount} from '../server/db/account-data.js';
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
 function samplePdf(body='A test paper about science.'){const text=`BT /F1 12 Tf 72 700 Td (${body}) Tj ET`;const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',`<< /Length ${text.length} >>\nstream\n${text}\nendstream`];let pdf='%PDF-1.4\n',offsets=[0];objects.forEach((x,i)=>{offsets.push(Buffer.byteLength(pdf));pdf+=`${i+1} 0 obj\n${x}\nendobj\n`});let start=Buffer.byteLength(pdf);pdf+='xref\n0 6\n0000000000 65535 f \n'+offsets.slice(1).map(x=>`${String(x).padStart(10,'0')} 00000 n \n`).join('')+`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;return new Blob([pdf],{type:'application/pdf'});}
 test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!url},async()=>{
@@ -158,5 +159,11 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
    assert.equal((await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00004'})).json()).error,'파일 크기는 100MB 이하여야 합니다.');
   }finally{globalThis.fetch=realFetch}
   assert.deepEqual(temporary(),[]);
+  // 별도 프로세스에서 지워진 계정이 다시 로그인하면 예전 캐시가 아닌 새 계정에 저장한다.
+  const dave=await login('dave');let daveFolder=await call(dave,'/api/folders','POST',{name:'old'});assert.equal(daveFolder.status,201);
+  const oldId=(await pool.query('SELECT user_id FROM folders WHERE id=$1',[(await daveFolder.json()).id])).rows[0].user_id;
+  await deleteAccount(pool,root,oldId);
+  const newDave=await login('dave');daveFolder=await call(newDave,'/api/folders','POST',{name:'new'});assert.equal(daveFolder.status,201);
+  const newId=(await pool.query('SELECT user_id FROM folders WHERE id=$1',[(await daveFolder.json()).id])).rows[0].user_id;assert.notEqual(newId,oldId);
  }finally{if(server)await new Promise(r=>server.close(r));await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});rmSync(root,{recursive:true,force:true});}
 });

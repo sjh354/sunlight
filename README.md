@@ -22,7 +22,7 @@ npm run dev
 
 Google Cloud에서 OAuth 동의 화면을 설정하고 웹 애플리케이션 클라이언트를 생성한 뒤 승인된 리디렉션 URI에 `http://127.0.0.1:5173/api/auth/callback`을 등록합니다. 발급받은 값을 `.env`의 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`에 입력합니다. 테스트 상태의 OAuth 앱은 Google Cloud에서 테스트 사용자를 등록해야 합니다. `.env`의 `ALLOWED_EMAILS`에 이메일을 쉼표로 나열하면 Google이 확인한 해당 이메일만 로그인할 수 있습니다. 비워두면 OAuth 앱 설정이 허용하는 모든 Google 계정이 로그인하므로 공개 서비스에서는 설정하세요. 브라우저에서 http://127.0.0.1:5173 을 열고 Google로 로그인합니다. 서버를 재시작하면 다시 로그인해야 합니다.
 
-공용 논문·판본·식별자와 공용 분석 결과, 계정별 서재·기록은 PostgreSQL에 보관합니다. PDF 원본은 데이터 디렉터리의 `shared/`에 저장하므로 운영 환경에서는 디렉터리를 영속 볼륨으로 연결해야 합니다. 기존 SQLite 데이터는 서비스를 중단하고 백업한 뒤 `DATABASE_URL=... node server/db/import-sqlite.js DATA_ROOT`로 빈 DB에 이전합니다. 오류가 발생하면 DB 변경은 롤백되며 원본 파일은 변경하지 않습니다. 공용 판본 연결이 없거나 PDF가 없거나 무결성이 맞지 않는 기존 항목은 자동으로 건너뛰지 않고 이전을 중단합니다.
+공용 논문·판본·식별자와 공용 분석 결과, 계정별 서재·기록은 PostgreSQL에 보관합니다. PDF 원본은 데이터 디렉터리의 `shared/`에 저장하므로 운영 환경에서는 디렉터리를 영속 볼륨으로 연결해야 합니다.
 
  `.env`의 `OPENAI_MODEL` 기본값은 `gpt-6-luna`입니다. 논문을 처음 열면 3줄 요약과 상세 요약, AI 키워드가 자동으로 준비되고 공용 DB에 저장됩니다. 같은 분석 입력과 모델의 결과가 있으면 재사용하며 최초 생성에는 시간이 걸립니다. API 키가 설정되면 AI가 기본 활성화됩니다. 키가 없으면 데모 모드입니다. DOI·arXiv 식별에 필요한 메타데이터 조회는 데모 모드에서도 네트워크를 사용합니다. 그림 설명, 설명 및 질문은 데모 결과로 화면 흐름을 확인할 수 있습니다. `SUNLIGHT_AI=false`로 설정하면 API 호출을 끕니다. 데모 모드는 원문 발췌만 제공하며 번역이나 생성형 답변을 만들지 않습니다. 실제 AI를 켜면 논문을 처음 열 때 요약이 자동으로 요청되므로 별도 버튼을 누르지 않아도 비용이 발생할 수 있습니다. 레이아웃 유지 번역은 페이지 오른쪽 아래 버튼으로 그 페이지만 실행하거나 툴바의 `전체 번역`을 켜서 보는 페이지마다 실행하며, 같은 PDF 판본·모델·내용의 공용 캐시를 재사용합니다. `전체 번역`을 켜 두면 스크롤하는 페이지마다 요청되어 비용이 생길 수 있습니다. 선택 번역·설명과 그림 설명도 동일한 요청의 결과를 재사용하고 자동 재시도는 하지 않습니다. 비용 없이 실행하려면 `SUNLIGHT_AI=false npm run server`를 사용하세요.
 
@@ -34,9 +34,9 @@ npm run credits -- grant user@example.com 1000
 
 운영자는 허용 목록에서 뺀 계정을 `npm run account -- delete user@example.com`으로 바로 지울 수 있습니다. 서버는 6시간마다 휴지통에 30일 넘게 있던 항목과, 허용 목록에서 빠진 뒤 90일 동안 로그인하지 않은 계정을 지웁니다(다른 서재가 쓰지 않는 업로드·웹 캡처 PDF 파일 포함). 로그인 세션은 DB에 저장되어 서버를 다시 시작해도 유지됩니다.
 
-기존 DB에는 백업 후 `node server/db/migrate-user-settings.js`로 사용자 페이지·세션 테이블을 추가합니다. 자동 배포는 백업 후 이관을 실행합니다(표식 `user-settings-v1`).
+기존 DB에는 백업 후 `node server/db/migrate.js user-settings-migration.sql`로 사용자 페이지·세션 테이블을 추가합니다. 자동 배포는 백업 후 이관을 실행합니다(표식 `user-settings-v1`).
 
-폴더 안에 폴더를 두고 논문을 폴더 하나에만 넣으려면 기존 DB에 백업 후 `node server/db/migrate-folder-tree.js`를 실행합니다(다시 실행해도 안전). 한 논문이 두 폴더 이상에 들어 있으면 이관이 실패하고 아무것도 바뀌지 않습니다. 자동 배포는 백업 후 이관을 실행합니다(표식 `folder-tree-v1`).
+폴더 안에 폴더를 두고 논문을 폴더 하나에만 넣으려면 기존 DB에 백업 후 `node server/db/migrate.js folder-tree-migration.sql`를 실행합니다(다시 실행해도 안전). 한 논문이 두 폴더 이상에 들어 있으면 이관이 실패하고 아무것도 바뀌지 않습니다. 자동 배포는 백업 후 이관을 실행합니다(표식 `folder-tree-v1`).
 
 AI 기능을 사용하면 선택된 본문과 논문 텍스트 일부가 OpenAI API로 전송되며 사용량이 과금될 수 있습니다. 키는 서버에서만 읽고 `.env`는 Git에서 제외됩니다. 문서 데이터는 `.data/`에 저장됩니다.
 
@@ -50,9 +50,9 @@ Chrome 또는 Edge의 확장 프로그램 관리 화면에서 개발자 모드�
 
 읽을 목록의 독립 상태와 그림 설명 저장을 사용하려면 기존 DB에 백업 후 `node server/db/migrate-reading-list.js`를 실행합니다. 자동 배포는 백업 후 이관을 실행합니다.
 
-PDF 필기 기능을 사용하려면 기존 DB에 백업 후 `node server/db/migrate-ink.js`를 실행합니다. 필기 색·굵기 저장을 위해 `node server/db/migrate-ink-style.js`도 실행합니다. 자동 배포는 백업 후 이관을 실행합니다.
+PDF 필기 기능을 사용하려면 기존 DB에 백업 후 `node server/db/migrate.js ink-migration.sql`를 실행합니다. 필기 색·굵기 저장을 위해 `node server/db/migrate.js ink-style-migration.sql`도 실행합니다. 자동 배포는 백업 후 이관을 실행합니다.
 
-기존 DB에는 백업 후 `node server/db/migrate-web-capture.js`를 실행해야 합니다. 구조 정보 열(`web_captures.structure`)이 추가되어 이미 실행한 DB에도 한 번 더 실행합니다(다시 실행해도 안전). 자동 배포는 기존 이관과 마찬가지로 백업 후 일회성 이관을 실행합니다.
+기존 DB에는 백업 후 `node server/db/migrate.js web-capture-migration.sql`를 실행해야 합니다. 구조 정보 열(`web_captures.structure`)이 추가되어 이미 실행한 DB에도 한 번 더 실행합니다(다시 실행해도 안전). 자동 배포는 기존 이관과 마찬가지로 백업 후 일회성 이관을 실행합니다.
 
 ## 검증
 
@@ -86,4 +86,4 @@ GitHub Actions는 PR의 병합 결과와 서명된 기록을 비교합니다. `m
 
 저장된 전체 수집 파일로 arXiv 대조나 원문 요청 없이 OpenAlex 인용 관계와 공통 인용 대상 메타데이터를 적재하려면 DB 마이그레이션 후 `node scripts/load-openalex-graph.mjs`를 실행합니다. 수집 파일의 DOI도 공용 식별자로 저장되어, DOI로 확인된 업로드 논문이 같은 OpenAlex 논문과 합쳐집니다.
 
-기존 DB는 `node server/db/migrate-catalog.js`로 공용 논문 레지스트리로 이관합니다. 자동 배포는 백업 후 이 명령을 한 번 실행합니다. 수집 작업이 실행 중이면 이관을 거부하므로 먼저 중지하세요. 이관은 한 트랜잭션으로 실행되며, 운영 규모의 합성 데이터(논문 약 6만 편, 인용 관계 약 148만 건)로 개발 환경에서 측정했을 때 약 30초가 걸렸습니다. 그동안 논문·서재 테이블이 잠겨 요청이 대기합니다. 이전 `catalog_*` 테이블은 이관 후 사용하지 않지만 삭제하지 않고 남겨 둡니다. 전체 기존 수집에서 원문만 생략하려면 `node scripts/run-catalog-keyless.mjs --skip-sources`를 사용합니다. 식별 확인 큐 테이블은 `node server/db/migrate-identity.js`로 추가하며 자동 배포가 같은 백업 뒤 한 번 실행합니다. 이미 식별자 없이 저장된 업로드는 이때 큐에 들어갑니다.
+기존 DB는 `node server/db/migrate.js catalog-migration.sql registry-migration.sql`로 공용 논문 레지스트리로 이관합니다. 자동 배포는 백업 후 이 명령을 한 번 실행합니다. 수집 작업이 실행 중이면 이관을 거부하므로 먼저 중지하세요. 이관은 한 트랜잭션으로 실행되며, 운영 규모의 합성 데이터(논문 약 6만 편, 인용 관계 약 148만 건)로 개발 환경에서 측정했을 때 약 30초가 걸렸습니다. 그동안 논문·서재 테이블이 잠겨 요청이 대기합니다. 이전 `catalog_*` 테이블은 이관 후 사용하지 않지만 삭제하지 않고 남겨 둡니다. 전체 기존 수집에서 원문만 생략하려면 `node scripts/run-catalog-keyless.mjs --skip-sources`를 사용합니다. 식별 확인 큐 테이블은 `node server/db/migrate.js identity-migration.sql`로 추가하며 자동 배포가 같은 백업 뒤 한 번 실행합니다. 이미 식별자 없이 저장된 업로드는 이때 큐에 들어갑니다.

@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../server/env.js';
 import {openalexUrl} from '../server/openalex.js';
 import {createReadStream} from 'node:fs';
 import {mkdir,readFile,writeFile,rename} from 'node:fs/promises';

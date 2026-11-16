@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './env.js';
 import {createPostgresApp} from './db/app.js';
 import {startEnrichment,startIdentityChecks} from './db/enrichment.js';
 import {startMetadataCollection} from './db/work-metadata.js';

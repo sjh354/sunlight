@@ -1,3 +1,5 @@
+import {inTransaction} from './transaction.js';
+import {isId} from './id.js';
 import {identifierOf} from './catalog-routes.js';
 import {verifyVisibleVersions} from './version-links.js';
 
@@ -16,12 +18,12 @@ export function libraryGraphRoutes(app,pool){
   // 태그·폴더를 고르면 그중 하나라도 해당하는 라이브러리 논문만 시작점으로 쓴다(태그와 폴더를 함께 고르면 둘 다 맞아야 한다).
   const tagFilter=[].concat(req.query.tag??[]).map(String),folderFilter=[].concat(req.query.folder??[]).map(String);
   if(!Number.isSafeInteger(depth)||depth<0||depth>5||!Number.isSafeInteger(priorDepth)||priorDepth<0||priorDepth>5||!Number.isSafeInteger(minimum)||minimum<500||minimum>2147483647
-    ||tagFilter.length>50||folderFilter.length>50||tagFilter.some(t=>t.length>50)||folderFilter.some(id=>!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))return res.status(400).json({error:'탐색 설정을 확인해 주세요.'});
+    ||tagFilter.length>50||folderFilter.length>50||tagFilter.some(t=>t.length>50)||folderFilter.some(id=>!isId(id)))return res.status(400).json({error:'탐색 설정을 확인해 주세요.'});
   if(active>=2)return res.status(429).json({error:'그래프 조회가 많습니다. 잠시 후 다시 시도해 주세요.'});
   active++;
-  let client;
   try{
-   client=await pool.connect();await client.query('BEGIN READ ONLY');await client.query("SET LOCAL statement_timeout = '5s'");
+   const {nodes,edges,unmatched,truncated}=await inTransaction(pool,async client=>{
+   await client.query("SET LOCAL statement_timeout = '5s'");
    // 폴더를 고르면 그 하위 폴더에 든 논문도 포함한다.
    const folderScope=new Set(folderFilter.length?(await client.query('WITH RECURSIVE down AS (SELECT id FROM folders WHERE user_id=$1 AND id=ANY($2::uuid[]) UNION SELECT f.id FROM folders f JOIN down ON f.parent_id=down.id) SELECT id::text FROM down',[req.userId,folderFilter])).rows.map(r=>r.id):[]);
    const papers=(await client.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.in_reading_list,i.version_id IS NOT NULL AS has_pdf,COALESCE(v.work_id,i.work_id) AS work_id,
@@ -77,19 +79,20 @@ export function libraryGraphRoutes(app,pool){
    // The citation percentile is shown in node details; the year places nodes in the year layout.
    const metadata=new Map((await client.query("SELECT work_id,citation_percentile,publication_year FROM work_metadata WHERE work_id=ANY($1::uuid[]) AND status='ok'",[[...nodes.keys()]])).rows.map(r=>[r.work_id,r]));
    for(const node of nodes.values()){const m=metadata.get(node.id);node.percentile=m?.citation_percentile??null;node.year=m?.publication_year??null;}
-   await client.query('COMMIT');
-   await verifyVisibleVersions(client,[...nodes.values()]);
-   const links=(await client.query('SELECT preprint_work_id,published_work_id FROM work_version_links WHERE preprint_work_id=ANY($1::uuid[]) OR published_work_id=ANY($1::uuid[])',[[...nodes.keys()]])).rows;
+   return {nodes,edges,unmatched,truncated};
+   },{readOnly:true});
+   await verifyVisibleVersions(pool,[...nodes.values()]);
+   const links=(await pool.query('SELECT preprint_work_id,published_work_id FROM work_version_links WHERE preprint_work_id=ANY($1::uuid[]) OR published_work_id=ANY($1::uuid[])',[[...nodes.keys()]])).rows;
    const aliases=new Map(links.map(r=>[r.preprint_work_id,r.published_work_id]));
    const missing=[...new Set(links.map(r=>r.published_work_id).filter(id=>!nodes.has(id)))];
    if(missing.length){
-    const extra=(await client.query(`SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id,m.publication_year,m.citation_percentile FROM works w LEFT JOIN work_metadata m ON m.work_id=w.id WHERE w.id=ANY($1::uuid[])`,[missing])).rows;
+    const extra=(await pool.query(`SELECT w.id,w.title,w.citation_count,${identifierOf('openalex','w')} AS openalex_id,${identifierOf('arxiv','w')} AS arxiv_id,m.publication_year,m.citation_percentile FROM works w LEFT JOIN work_metadata m ON m.work_id=w.id WHERE w.id=ANY($1::uuid[])`,[missing])).rows;
     for(const w of extra)nodes.set(w.id,{...w,paper:null,depth:0,year:w.publication_year,percentile:w.citation_percentile});
    }
    for(const [pre,pub] of aliases){const from=nodes.get(pre),to=nodes.get(pub);if(!from||!to)continue;if(from.paper&&(!to.paper||(!to.paper.has_pdf&&from.paper.has_pdf)))to.paper=from.paper;to.arxiv_id||=from.arxiv_id;if(to.paper&&!to.paper.arxiv_id&&to.arxiv_id)to.paper={...to.paper,arxiv_id:to.arxiv_id};nodes.delete(pre)}
    const combined=new Map();for(const edge of edges.values()){const source=aliases.get(edge.source)||edge.source,target=aliases.get(edge.target)||edge.target;if(source!==target)combined.set(`${source}|${target}`,{source,target})}
    res.json({nodes:[...nodes.values()],edges:[...combined.values()],unmatched,truncated});
-  }catch(error){if(client)await client.query('ROLLBACK').catch(()=>{});if(error.code==='57014')return res.status(503).json({error:'그래프 조회 시간이 초과됐습니다. 탐색 깊이를 줄여 주세요.'});throw error;}
-  finally{client?.release();active--;}
+  }catch(error){if(error.code==='57014')return res.status(503).json({error:'그래프 조회 시간이 초과됐습니다. 탐색 깊이를 줄여 주세요.'});throw error;}
+  finally{active--;}
  });
 }

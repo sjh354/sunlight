@@ -65,3 +65,9 @@ test('bundled extension origin is allowed by default and can be disabled',async(
   assert.equal((await fetch(url+'/api/import/web',{method:'OPTIONS',headers:{origin}})).status,403);
  }finally{await new Promise(r=>server.close(r));if(previous===undefined)delete process.env.SUNLIGHT_EXTENSION_ORIGINS;else process.env.SUNLIGHT_EXTENSION_ORIGINS=previous}
 });
+
+test('existing sessions are rejected after their email leaves the allow list',async()=>{
+ const sessions=memorySessions();await sessions.create('existing',{sub:'alice',email:'alice@example.com'},Date.now()+60000);
+ const server=await start({sessions,allowedEmails:'bob@example.com'}),url=`http://127.0.0.1:${server.address().port}`;
+ try{const headers={cookie:'sunlight_session=existing'};assert.equal((await fetch(url+'/api/papers',{headers})).status,401);assert.equal((await(await fetch(url+'/api/auth/session',{headers})).json()).user,null)}finally{await new Promise(r=>server.close(r))}
+});

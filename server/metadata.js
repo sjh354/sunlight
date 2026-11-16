@@ -17,6 +17,10 @@ export function legacyTarLatex(buffer){
   size+=Buffer.byteLength(entry.stdout);if(size>2000000)return '';
   files[name]=entry.stdout;
  }
+ return flattenSourceFiles(files);
+}
+
+function flattenSourceFiles(files){
  const direct=flattenLatex(files);if(direct)return direct;
  const roots=Object.entries(files).filter(([,text])=>/\\begin\s*\{document\}/.test(text));
  const titled=roots.filter(([,text])=>/\\title\s*(?:\[[^\]]*\]\s*)?\{/.test(text.replace(/(^|[^\\])%[^\n]*/g,'$1')));
@@ -81,7 +85,7 @@ export async function latexSource(id,{bulk=false}={}){
  const unpacked=raw[0]===0x1f&&raw[1]===0x8b?gunzipSync(raw,{maxOutputLength:20*1024*1024}):raw;
  if(unpacked.subarray(0,5).toString()==='%PDF-')return '';
  if(unpacked.subarray(257,262).toString()!=='ustar')return flattenLatex({'main.tex':unpacked.toString('utf8')});
- try{return await new Promise((resolve,reject)=>{const files={};let size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.(?:tex|macro)$/i.test(header.name)&&header.size<=2*1024*1024;const chunks=[];stream.on('data',chunk=>{if(use&&size+chunk.length<=2000000){chunks.push(chunk);size+=chunk.length}});stream.on('end',()=>{if(use&&Buffer.concat(chunks).length===header.size)files[header.name]=Buffer.concat(chunks).toString('utf8');next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(flattenLatex(files)));extract.on('error',reject);extract.end(unpacked)});}catch{return legacyTarLatex(unpacked)}
+ try{return await new Promise((resolve,reject)=>{const files={};let size=0;const extract=tar.extract();extract.on('entry',(header,stream,next)=>{const use=header.type==='file'&&/\.(?:tex|macro)$/i.test(header.name)&&header.size<=2*1024*1024;const chunks=[];stream.on('data',chunk=>{if(use&&size+chunk.length<=2000000){chunks.push(chunk);size+=chunk.length}});stream.on('end',()=>{if(use&&Buffer.concat(chunks).length===header.size)files[header.name]=Buffer.concat(chunks).toString('utf8');next()});stream.on('error',reject);stream.resume()});extract.on('finish',()=>resolve(flattenSourceFiles(files)));extract.on('error',reject);extract.end(unpacked)});}catch{return legacyTarLatex(unpacked)}
 }
 export const normalizeTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
 export const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abstract|introduction|references|bibliography)\b/i)[0];

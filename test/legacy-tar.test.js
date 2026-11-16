@@ -45,3 +45,9 @@ test('old signed-checksum archive without a LaTeX root does not fail collection'
   globalThis.fetch=async()=>new Response(data);
   try{assert.equal(await latexSource('test',{bulk:true}),'')}finally{globalThis.fetch=previous}
 });
+
+test('normal tar chooses the only titled document',async()=>{
+ const data=await archive({'main.tex':'\\begin{document}\\title{Paper}Main text\\end{document}','figure.tex':'\\begin{document}Figure\\end{document}'});
+ const previous=globalThis.fetch;globalThis.fetch=async()=>new Response(data);
+ try{const result=await latexSource('test');assert.match(result,/Main text/);assert.doesNotMatch(result,/Figure/)}finally{globalThis.fetch=previous}
+});

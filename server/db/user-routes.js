@@ -1,3 +1,4 @@
+import {isId} from './id.js';
 import OpenAI from 'openai';
 import {aiStatus,canStoreKeys,encryptKey,kstDay,usageHistory} from './ai-access.js';
 import {deleteAccount} from './account-data.js';
@@ -9,9 +10,9 @@ const choice=(value,allowed)=>value===null||value===undefined||value===''?null:a
 // 계정에 저장하는 마지막 화면 선택. 허용한 키와 값 범위만 받는다(planning/user-page.md의 마지막 선택 기억).
 const int=(min,max)=>v=>Number.isInteger(v)&&v>=min&&v<=max,num=(min,max)=>v=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max,one=(...values)=>v=>values.includes(v),bool=v=>typeof v==='boolean',hex=v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v);
 export const PREFERENCES={
-  'library.view':v=>['recent','all','graph'].includes(v)||(typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)),
+  'library.view':v=>['recent','all','graph'].includes(v)||(typeof v==='string'&&isId(v)),
   'library.sort':one('opened','added','title'),'library.navCollapsed':bool,'library.navWidth':num(200,400),'library.detailsWidth':num(260,640),
-  'library.openFolders':v=>Array.isArray(v)&&v.length<=500&&v.every(id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)),
+  'library.openFolders':v=>Array.isArray(v)&&v.length<=500&&v.every(id=>typeof id==='string'&&isId(id)),
   'graph.depth':int(0,5),'graph.priorDepth':int(0,5),'graph.minimum':int(500,2147483647),'graph.arrangement':one('free','year'),
   'reader.panel':one('ai','annotations','highlights','info'),'reader.open':bool,'reader.rightWidth':num(300,800),'reader.leftWidth':num(200,560),
   'reader.penColor':hex,'reader.penWidth':one(2,3,5,8),'reader.markerColor':hex,'reader.markerWidth':one(12,20,28)

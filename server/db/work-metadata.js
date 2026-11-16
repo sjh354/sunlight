@@ -1,3 +1,5 @@
+import {inTransaction} from './transaction.js';
+import {isId} from './id.js';
 import {setTimeout as delay} from 'node:timers/promises';
 import {lockCatalog} from './catalog.js';
 import {getLibraryItem,paperInfo} from './paper-routes.js';
@@ -73,10 +75,9 @@ export async function runMetadataOnce(pool,{fetcher=fetch}={}){
   const data=await response.json();
   if(!Array.isArray(data?.results))throw Error('Invalid OpenAlex response');
   const found=new Map(data.results.filter(w=>openalexId.test(w?.id||'')).map(w=>[w.id,w]));
-  const client=await pool.connect();
-  try{
+  await inTransaction(pool,async client=>{
     // The registry lock keeps a merge from removing a work while its metadata is written.
-    await client.query('BEGIN');await lockCatalog(client);
+    await lockCatalog(client);
     for(const row of rows){
       if(!(await client.query('SELECT 1 FROM works WHERE id=$1',[row.work_id])).rowCount)continue;
       const work=found.get(row.openalex_id);
@@ -92,8 +93,7 @@ export async function runMetadataOnce(pool,{fetcher=fetch}={}){
       if(Number.isSafeInteger(work.cited_by_count)&&work.cited_by_count>=0)await client.query('UPDATE works SET citation_count=$2,observed_at=now() WHERE id=$1',[row.work_id,work.cited_by_count]);
     }
     await client.query(`UPDATE metadata_usage SET works=works+$1 WHERE day=${today}`,[rows.length]);
-    await client.query('COMMIT');
-  }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
+  });
   // Stop for the day when the shared keyless budget runs low.
   const limit=header('x-ratelimit-limit'),remaining=header('x-ratelimit-remaining');
   if(limit>0&&Number.isFinite(remaining)&&remaining<limit*.2){await pause(pool,header('x-ratelimit-reset')||3600);return 'limited';}
@@ -155,7 +155,7 @@ export function publicMetadataRoutes(app,pool){
 
 export function metadataRoutes(app,pool){
   app.get('/api/works/:id/metadata',async(req,res)=>{
-    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id))return res.sendStatus(400);
+    if(!isId(req.params.id))return res.sendStatus(400);
     res.json({metadata:await metadataOf(pool,req.params.id)});
   });
   app.get('/api/papers/:id/metadata',async(req,res)=>{
