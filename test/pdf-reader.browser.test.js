@@ -121,6 +121,23 @@ test('library title alone opens PDF while the rest of its row opens details',asy
   await page.getByRole('link',{name:'A short title'}).click();assert.equal(new URL(page.url()).pathname,'/paper/1');
 });
 
+test('a newly imported paper opens on the summary panel even when another panel was last used',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:800}});
+  const paper={id:'1',title:'Imported paper',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/me/preferences'?{'reader.panel':'info','reader.open':true}:path==='/api/import/arxiv'||path==='/api/papers/1'?paper:path.endsWith('/summary')?{short_summary:'짧은 요약',summary:'',keywords:[]}:path==='/api/config'?{ai:false}:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+  await page.getByRole('button',{name:'논문 추가'}).click();await page.getByRole('menuitem',{name:/arXiv에서 가져오기/}).click();
+  await page.getByLabel('arXiv ID 또는 주소').fill('1512.03385');await page.getByRole('button',{name:'가져오기'}).click();
+  await page.getByRole('heading',{name:'3줄 요약'}).waitFor();assert.equal(new URL(page.url()).pathname,'/paper/1');
+  // The import mark is cleared, so reloading keeps whatever panel the reader chose afterwards.
+  await page.getByRole('button',{name:'논문 정보'}).click();await page.reload();
+  await page.locator('.assistant-panel h3',{hasText:'논문 정보'}).waitFor();
+});
+
 test('web capture translation shows a long page only after every batch succeeds',async t=>{
  const stream=Array.from({length:320},(_,i)=>`BT /F1 8 Tf ${20+(i%8)*72} ${760-Math.floor(i/8)*18} Td (Word${i}) Tj ET`).join('\n');
  const pdf=fixturePdf([stream,'BT /F1 12 Tf 72 720 Td (Other page) Tj ET']);

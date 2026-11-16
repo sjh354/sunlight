@@ -33,10 +33,10 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   const [selected,setSelected]=useState(null),[navWidth,setNavWidth]=usePreference('library.navWidth',232),[detailsWidth,setDetailsWidth]=usePreference('library.detailsWidth',320);
   const [mobileNav,setMobileNav]=useState(false);
   const [folderName,setFolderName]=useState(''),[creatingFolder,setCreatingFolder]=useState(false),[graphRevision,setGraphRevision]=useState(0);
-  async function addGraphPaper(node){setBusy(true);try{const paper=await api('/api/import/arxiv',json('POST',{id:node.arxiv_id}));navigate(`/paper/${paper.id}`)}catch(err){setError(err.message)}finally{setBusy(false)}}
+  async function addGraphPaper(node){setBusy(true);try{const paper=await api('/api/import/arxiv',json('POST',{id:node.arxiv_id}));navigate(`/paper/${paper.id}`,{state:{imported:true}})}catch(err){setError(err.message)}finally{setBusy(false)}}
   async function addReading(node){setBusy(true);try{await api('/api/reading-list',json('POST',{workId:node.id}));await load();setSelected(null);setGraphRevision(x=>x+1)}catch(err){setError(err.message)}finally{setBusy(false)}}
   async function toggleReading(p){setBusy(true);try{await api(`/api/papers/${p.id}/reading-list`,json('PUT',{enabled:!p.in_reading_list}));await load();setGraphRevision(x=>x+1)}catch(err){setError(err.message)}finally{setBusy(false)}}
-  async function attachPdf(p){setBusy(true);setError('');try{const paper=await api('/api/import/arxiv',json('POST',{id:p.arxiv_id}));navigate(`/paper/${paper.id}`)}catch(err){setError(err.message)}finally{setBusy(false)}}
+  async function attachPdf(p){setBusy(true);setError('');try{const paper=await api('/api/import/arxiv',json('POST',{id:p.arxiv_id}));navigate(`/paper/${paper.id}`,{state:{imported:true}})}catch(err){setError(err.message)}finally{setBusy(false)}}
   const fileInput=useRef();const navigate=useNavigate();
   // 사이드바 아래쪽 사용자 버튼의 이름. 표시 이름이 없으면 Google 이메일을 쓴다.
   useEffect(()=>{api('/api/me').then(setMe).catch(()=>{})},[]);
@@ -44,8 +44,8 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   async function purge(p){if(!window.confirm(`'${p.title}'을(를) 영구 삭제할까요? 하이라이트·주석·노트·대화도 함께 삭제되며 되돌릴 수 없습니다.`))return;try{await api(`/api/papers/${p.id}`,{method:'DELETE'});await load()}catch(err){setError(err.message)}}
   async function load(){try{const [rows,dirs]=await Promise.all([api(`/api/papers${view==='trash'?'?trash=1':''}`),api('/api/folders')]);setPapers(rows);setFolders(dirs);if(isFolderId(view)&&!dirs.some(f=>f.id===view))setView('all')}catch(e){setError(e.message)}}
   useEffect(()=>{load()},[view]);
-  async function upload(e){if(!e.target.files[0])return;setError('');setBusy(true);try{const data=new FormData();data.append('file',e.target.files[0]);const p=await api('/api/papers',{method:'POST',body:data});navigate(`/paper/${p.id}`)}catch(err){setError(err.message)}finally{setBusy(false);e.target.value=''}}
-  async function importArxiv(e){e.preventDefault();setBusy(true);setError('');try{const p=await api('/api/import/arxiv',json('POST',{id:arxiv}));navigate(`/paper/${p.id}`)}catch(err){setError(err.message)}finally{setBusy(false)}}
+  async function upload(e){if(!e.target.files[0])return;setError('');setBusy(true);try{const data=new FormData();data.append('file',e.target.files[0]);const p=await api('/api/papers',{method:'POST',body:data});navigate(`/paper/${p.id}`,{state:{imported:true}})}catch(err){setError(err.message)}finally{setBusy(false);e.target.value=''}}
+  async function importArxiv(e){e.preventDefault();setBusy(true);setError('');try{const p=await api('/api/import/arxiv',json('POST',{id:arxiv}));navigate(`/paper/${p.id}`,{state:{imported:true}})}catch(err){setError(err.message)}finally{setBusy(false)}}
   async function addFolder(e){e.preventDefault();try{await api('/api/folders',json('POST',{name:folderName}));setFolderName('');setCreatingFolder(false);await load()}catch(err){setError(err.message)}}
   async function update(p,data){try{await api(`/api/papers/${p.id}`,json('PATCH',data));await load()}catch(err){setError(err.message)}}
   async function trash(p){try{await api(`/api/papers/${p.id}/${view==='trash'?'restore':'trash'}`,{method:'POST'});if(selected?.id===p.id)setSelected(null);await load()}catch(err){setError(err.message)}}
