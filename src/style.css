@@ -177,3 +177,50 @@ th.row-actions,td.row-actions{width:1%;text-align:right;padding-right:8px}.row-a
 /* PDF render and mobile figure controls */
 .page{isolation:isolate}.highlight-group{mix-blend-mode:multiply}.pdf-loading{display:flex;align-items:center;gap:8px;margin:48px auto;color:var(--text-2)}.page-loading{position:absolute;top:48px;left:20px;display:flex;align-items:center;gap:8px;white-space:nowrap;color:var(--text-2)}.mobile-figure-toggle{display:none}
 @media(max-width:800px){.mobile-figure-toggle{display:inline-flex;width:auto;padding:0 9px;gap:5px;white-space:nowrap}.figure-area.mobile-visible .figure-explain{display:block;opacity:1;min-width:40px;min-height:40px}}
+
+/* 사용자 페이지 (planning/user-page.md) */
+.nav-item.user-entry .avatar{width:24px;height:24px;border-radius:50%;background:var(--primary);color:var(--on-primary);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-style:normal;font-weight:650;flex:none}
+.nav-item.user-entry span{overflow:hidden;text-overflow:ellipsis}
+.me-page{max-width:720px;display:flex;flex-direction:column;gap:16px;padding-bottom:40px}
+.me-section{border:1px solid var(--border);border-radius:10px;padding:20px;background:var(--surface)}
+.me-section h2{display:flex;align-items:center;gap:8px;font-size:15px;margin:0 0 4px}
+.me-section h2 svg{width:17px;height:17px;color:var(--text-2)}
+.me-desc{margin:0 0 16px;font-size:12.5px;color:var(--text-3);line-height:1.5}
+.me-grid{display:grid;grid-template-columns:1fr 120px;gap:14px 16px}
+.me-grid .wide{grid-column:1/-1;display:flex;flex-direction:column;gap:6px}
+.me-field{display:flex;flex-direction:column;gap:6px}
+.me-field>span{display:flex;justify-content:space-between;font-size:12px;font-weight:600;color:var(--text-3)}
+.me-field>span small{font-weight:400}
+.me-input{height:36px;padding:0 10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);box-sizing:border-box;width:100%;min-width:0}
+textarea.me-input{height:auto;min-height:76px;padding:8px 10px;resize:vertical;line-height:1.5}
+.me-input:focus{outline:0;border-color:var(--ring);box-shadow:0 0 0 3px var(--ring-soft)}
+.me-hint{font-size:12px;color:var(--text-3)}
+.me-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:16px}
+.me-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.me-row b{font-weight:600;overflow-wrap:anywhere}
+.me-sub{font-size:12.5px;color:var(--text-3);margin-top:2px;line-height:1.5}
+.outline{border:1px solid var(--border-strong);border-radius:7px;padding:8px 12px;color:var(--text);background:var(--surface);display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
+.outline svg{width:15px;height:15px}
+.outline:hover{background:var(--surface-2)}
+.outline.danger{color:var(--danger)}
+.outline.danger:hover{background:var(--danger-soft)}
+.me-page .primary{white-space:nowrap;flex:none}
+.me-page .primary:disabled{opacity:.5;cursor:default}
+.switch{position:relative;width:40px;height:22px;border-radius:11px;background:var(--border-strong);flex:none;transition:background .15s}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--surface);transition:left .15s}
+.switch[aria-checked=true]{background:var(--primary)}
+.switch[aria-checked=true]::after{left:21px}
+.plan-panel{margin-top:14px;padding:14px 16px;border-radius:8px;background:var(--surface-2)}
+.credit{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums}
+.credit small{font-size:13px;font-weight:400;color:var(--text-3);margin-left:6px}
+.key-row{display:flex;gap:8px}
+.key-row .me-input{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.key-row .me-input::placeholder{font-family:var(--font-ui)}
+.meter{height:6px;margin-top:8px;max-width:120px;border-radius:3px;background:var(--border-strong);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--accent)}
+.admin-note{display:flex;align-items:center;gap:8px;padding:12px 14px;border-radius:8px;background:var(--primary-soft);color:var(--text)}
+.admin-note svg{width:18px;height:18px;flex:none}
+.me-page .segmented button{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.me-page .segmented svg{width:14px;height:14px}
+@media(prefers-reduced-motion:reduce){.switch,.switch::after{transition:none}}
+@media(max-width:800px){.me-grid{grid-template-columns:1fr 90px}.me-section{padding:16px}.me-row.stack{flex-direction:column;align-items:stretch}.me-row.stack .segmented button{flex:1;justify-content:center}}

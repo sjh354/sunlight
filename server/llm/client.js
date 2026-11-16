@@ -12,11 +12,13 @@ export function presetFingerprint(name){
 const wellFormed=value=>typeof value==='string'?value.toWellFormed():Array.isArray(value)?value.map(wellFormed):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([key,item])=>[key,wellFormed(item)])):value;
 // 실패 원인 진단용 로그 문자열. 오류 메시지에 섞일 수 있는 API 키는 가린다.
 export const describeError=error=>[error?.name,error?.status??error?.code,String(error?.message??error).replace(/sk-[\w*.-]+/g,'sk-***').slice(0,300)].filter(x=>x!==undefined&&x!=='').join(' ');
-export async function callLlm({preset,input,maxOutputTokens}){
+// apiKey가 있으면 그 키(사용자 키)로 부르고, onUsage에는 응답이 미완성이어도 쓴 토큰 사용량을 넘긴다.
+export async function callLlm({preset,input,maxOutputTokens,apiKey,onUsage}){
   const config=presets[preset];if(!config)throw new Error('Unknown LLM preset');
   if(Array.isArray(input)&&input.some(message=>Array.isArray(message.content)&&message.content.some(part=>part.type==='input_file'||(part.type==='input_image'&&preset!=='image-explanation'))))throw new Error('Image or file input is not allowed for this preset');
-  const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,maxRetries:0,timeout:60000});
+  const client=new OpenAI({apiKey:apiKey||process.env.OPENAI_API_KEY,maxRetries:0,timeout:60000});
   const response=await client.responses.create({model:process.env.OPENAI_MODEL||'gpt-6-luna',store:false,max_output_tokens:maxOutputTokens,reasoning:{effort:'none'},instructions:config.system_prompt,input:wellFormed(input),...(config.response_format?{text:{format:config.response_format}}:{})});
+  await onUsage?.(response.usage);
   if(response.status!=='completed')throw new Error(`LLM response incomplete: ${response.incomplete_details?.reason||response.status}`);
   if(response.output?.some(item=>item.type==='message'&&item.content?.some(part=>part.type==='refusal')))throw new Error('LLM response refused');
   // output_text는 중간 설명(commentary)까지 모든 message를 이어 붙이므로 최종 답 message 하나만 읽는다.

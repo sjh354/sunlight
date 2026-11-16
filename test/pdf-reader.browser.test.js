@@ -346,3 +346,41 @@ test('page coordinate conversion accounts for the displayed transform',async()=>
   assert.deepEqual(pagePoint(element,120,180,200,300),{x:50,y:75});
   assert.deepEqual(pagePoint(element,-100,900,200,300),{x:0,y:300});
 });
+
+test('user page replaces the sidebar theme, trash and logout items and saves profile, plan and theme',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());const page=await browser.newPage({viewport:{width:1280,height:900}});
+  const ai={mode:'free',planEnabled:false,keyHint:null,credits:0,monthCredits:0,freeUsed:6,freeLimit:50,canStoreKeys:true},sent=[];
+  let profile={displayName:'',birthYear:null,bio:'',currentWork:'',interests:[],systemPrompt:''};
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),path=new URL(request.url()).pathname,body=request.postDataJSON?.();
+    if(path==='/api/me')return route.fulfill({json:{email:'reader@example.com',name:'Reader',profile,ai}});
+    if(path==='/api/me/profile'){sent.push(['profile',body]);profile=body;return route.fulfill({json:body})}
+    if(path==='/api/me/ai'){sent.push(['ai',body]);Object.assign(ai,{planEnabled:body.planEnabled,mode:body.planEnabled?'plan':'free',credits:1234});return route.fulfill({json:ai})}
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers'?[]:[]});
+  });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+  // 사이드바 아래쪽에는 사용자 버튼 하나만 있다.
+  const entry=page.getByRole('button',{name:'사용자 페이지'});await entry.waitFor();
+  for(const name of ['로그아웃','휴지통','다크 모드','라이트 모드'])assert.equal(await page.locator('.library-nav').getByRole('button',{name,exact:true}).count(),0);
+  assert.match(await entry.textContent(),/reader@example.com/);
+  await entry.click();await page.getByRole('heading',{name:'사용자 페이지'}).waitFor();
+  for(const name of ['프로필','AI 이용','화면','휴지통','계정'])await page.getByRole('heading',{name,exact:true}).waitFor();
+  assert.equal(await page.locator('.library-toolbar').count(),0);
+  // 무료: 키 입력란과 오늘 사용량이 보인다.
+  await page.getByLabel('OpenAI API 키').waitFor();assert.match(await page.locator('.plan-panel').textContent(),/오늘 사용: 6\/50/);
+  // 프로필 저장: 바뀐 값이 있을 때만 저장할 수 있고, 저장하면 사이드바 이름도 바뀐다.
+  const save=page.locator('.me-actions .primary');assert.equal(await save.isDisabled(),true);
+  await page.locator('.me-field',{hasText:'표시 이름'}).locator('input').fill('연구자');await page.locator('.me-field',{hasText:'출생 연도'}).locator('input').fill('1999');
+  await save.click();await page.getByText('저장됨').waitFor();
+  assert.deepEqual(sent[0],['profile',{displayName:'연구자',birthYear:1999,bio:'',currentWork:'',interests:[],systemPrompt:''}]);assert.match(await entry.textContent(),/연구자/);
+  // 요금제를 켜면 잔여 크레딧을 보여준다.
+  await page.getByRole('switch',{name:'요금제'}).click();await page.getByText('잔여 크레딧').waitFor();
+  assert.deepEqual(sent[1],['ai',{planEnabled:true}]);assert.match(await page.locator('.credit').textContent(),/1,234/);
+  // 테마: 다크를 고르면 바로 바뀌고 저장된다. 시스템 설정은 저장한 선택을 지운다.
+  await page.getByRole('button',{name:'다크'}).click();assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),'dark');assert.equal(await page.evaluate(()=>localStorage.getItem('sunlight-theme')),'dark');
+  await page.getByRole('button',{name:'시스템 설정'}).click();assert.equal(await page.evaluate(()=>localStorage.getItem('sunlight-theme')),null);
+  // 휴지통 열기는 라이브러리의 휴지통 목록으로 간다. /me 주소로 바로 열 수도 있다.
+  await page.getByRole('button',{name:'휴지통 열기'}).click();await page.getByRole('heading',{name:'휴지통',exact:true}).waitFor();
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/me`);await page.getByRole('heading',{name:'사용자 페이지'}).waitFor();
+});

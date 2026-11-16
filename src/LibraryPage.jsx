@@ -1,11 +1,11 @@
 import React, {useEffect,useRef,useState} from 'react';
 import {Link,useNavigate} from 'react-router-dom';
-import {BookOpen,PanelLeft,Library,Search,Plus,Upload,Folder,Trash2,Star,ChevronDown,RotateCcw,Network,Sun,Moon,X,Link2,Globe,LogOut,ArrowUpDown} from 'lucide-react';
+import {BookOpen,PanelLeft,Library,Search,Plus,Upload,Folder,Trash2,Star,ChevronDown,RotateCcw,Network,X,Link2,Globe,ArrowUpDown} from 'lucide-react';
 import {CatalogSearch} from './Catalog.jsx';
 import LibraryGraph from './LibraryGraph.jsx';
 import ResizeHandle from './ResizeHandle.jsx';
 import PaperDetails from './PaperDetails.jsx';
-import {useTheme} from './theme.js';
+import UserPage from './UserPage.jsx';
 import {Dropdown,RatingFilter,TagFilter} from './fields.jsx';
 
 function AddMenu({busy,onUpload,onArxiv,onCatalog}){
@@ -17,8 +17,8 @@ function AddMenu({busy,onUpload,onArxiv,onCatalog}){
   </div>;
 }
 
-export default function LibraryPage({api,json,IconButton}) {
-  const [papers,setPapers]=useState([]),[folders,setFolders]=useState([]),[view,setView]=useState('all');
+export default function LibraryPage({api,json,IconButton,initialView='all'}) {
+  const [papers,setPapers]=useState([]),[folders,setFolders]=useState([]),[view,setView]=useState(initialView),[me,setMe]=useState(null);
   const [sort,setSort]=useState('opened');
   const [query,setQuery]=useState(''),[tagFilter,setTagFilter]=useState([]),[ratingFilter,setRatingFilter]=useState(0),[arxiv,setArxiv]=useState('');
   const [importDialog,setImportDialog]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[collapsed,setCollapsed]=useState(false);
@@ -29,7 +29,10 @@ export default function LibraryPage({api,json,IconButton}) {
   async function addReading(node){setBusy(true);try{await api('/api/reading-list',json('POST',{workId:node.id}));await load();setSelected(null);setGraphRevision(x=>x+1)}catch(err){setError(err.message)}finally{setBusy(false)}}
   async function toggleReading(p){setBusy(true);try{await api(`/api/papers/${p.id}/reading-list`,json('PUT',{enabled:!p.in_reading_list}));await load();setGraphRevision(x=>x+1)}catch(err){setError(err.message)}finally{setBusy(false)}}
   async function attachPdf(p){setBusy(true);setError('');try{const paper=await api('/api/import/arxiv',json('POST',{id:p.arxiv_id}));navigate(`/paper/${paper.id}`)}catch(err){setError(err.message)}finally{setBusy(false)}}
-  const fileInput=useRef();const navigate=useNavigate();const [theme,toggleTheme]=useTheme();
+  const fileInput=useRef();const navigate=useNavigate();
+  // 사이드바 아래쪽 사용자 버튼의 이름. 표시 이름이 없으면 Google 이메일을 쓴다.
+  useEffect(()=>{api('/api/me').then(setMe).catch(()=>{})},[]);
+  const userName=me?.profile?.displayName||me?.email||me?.name||'사용자';
   async function purge(p){if(!window.confirm(`'${p.title}'을(를) 영구 삭제할까요? 하이라이트·주석·노트·대화도 함께 삭제되며 되돌릴 수 없습니다.`))return;try{await api(`/api/papers/${p.id}`,{method:'DELETE'});await load()}catch(err){setError(err.message)}}
   async function load(){try{const [rows,dirs]=await Promise.all([api(`/api/papers${view==='trash'?'?trash=1':''}`),api('/api/folders')]);setPapers(rows);setFolders(dirs)}catch(e){setError(e.message)}}
   useEffect(()=>{load()},[view]);
@@ -51,18 +54,18 @@ export default function LibraryPage({api,json,IconButton}) {
       <button aria-label="그래프" className={'nav-item '+(view==='graph'?'active':'')} onClick={()=>{setSelected(null);setView('graph')}}><Network/><span>그래프</span></button>
       <div className="nav-heading"><span>폴더</span><button className="icon" title="새 폴더" aria-label="새 폴더" onClick={()=>setCreatingFolder(true)}><Plus/></button></div>
       {folders.map(f=><button key={f.id} className={'nav-item folder-item '+(view===f.id?'active':'')} title={f.name} onClick={()=>setView(f.id)}><Folder/><span>{f.name}</span></button>)}
-    </div><div className="nav-bottom"><button aria-label={theme==='dark'?'라이트 모드':'다크 모드'} className="nav-item" onClick={toggleTheme}>{theme==='dark'?<Sun/>:<Moon/>}<span>{theme==='dark'?'라이트 모드':'다크 모드'}</span></button><button aria-label="휴지통" className={'nav-item '+(view==='trash'?'active':'')} onClick={()=>setView('trash')}><Trash2/><span>휴지통</span></button><button aria-label="로그아웃" className="nav-item" onClick={async()=>{await api('/api/auth/logout',{method:'POST'});window.location.href='/'}}><LogOut/><span>로그아웃</span></button></div>
+    </div><div className="nav-bottom"><button aria-label="사용자 페이지" title={userName} className={'nav-item user-entry '+(view==='me'?'active':'')} onClick={()=>{setSelected(null);setView('me')}}><i className="avatar" aria-hidden="true">{[...userName][0]?.toUpperCase()}</i><span>{userName}</span></button></div>
   </aside><ResizeHandle edge="right" label="사이드바 폭 조절" width={collapsed?65:navWidth} min={200} max={400} onWidth={w=>{setNavWidth(w);setCollapsed(false)}} onCollapse={()=>setCollapsed(true)}/><main className={'library-main'+(view==='graph'?' graph-view':'')}>
-    <div className="library-head"><h1>{currentFolder?.name||({'recent':'나중에 읽을 논문','all':'라이브러리','trash':'휴지통','graph':'그래프'}[view])}</h1>
-    {view!=='graph'&&view!=='trash'&&<AddMenu busy={busy} onUpload={()=>fileInput.current.click()} onArxiv={()=>setImportDialog('arxiv')} onCatalog={()=>setImportDialog('catalog')}/>}</div>
+    <div className="library-head"><h1>{currentFolder?.name||({'recent':'나중에 읽을 논문','all':'라이브러리','trash':'휴지통','graph':'그래프','me':'사용자 페이지'}[view])}</h1>
+    {!['graph','trash','me'].includes(view)&&<AddMenu busy={busy} onUpload={()=>fileInput.current.click()} onArxiv={()=>setImportDialog('arxiv')} onCatalog={()=>setImportDialog('catalog')}/>}</div>
     <input ref={fileInput} type="file" accept="application/pdf,.pdf" hidden onChange={upload}/>
-    {view!=='graph'&&<div className="library-toolbar"><label className="searchbox"><Search size={16}/><input id="search" aria-label="논문 검색" placeholder="제목으로 검색" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label="검색어 지우기" onClick={()=>setQuery('')}><X size={14}/></button>}</label>
+    {!['graph','me'].includes(view)&&<div className="library-toolbar"><label className="searchbox"><Search size={16}/><input id="search" aria-label="논문 검색" placeholder="제목으로 검색" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label="검색어 지우기" onClick={()=>setQuery('')}><X size={14}/></button>}</label>
       <RatingFilter value={ratingFilter} onChange={setRatingFilter}/>
       <TagFilter tags={tags} selected={tagFilter} onChange={setTagFilter}/>
       <Dropdown className="filter" icon={<ArrowUpDown/>} label="정렬" value={sort} onChange={setSort} options={[{value:'opened',label:'마지막 조회 순'},{value:'added',label:'추가한 순'},{value:'title',label:'제목 순'}]}/><span className="result-count">{shown.length}편</span>
     </div>}
     {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')} aria-label="오류 닫기">×</button></div>}
-    {view==='graph'?<LibraryGraph api={api} revision={graphRevision} tags={tags} folders={folders} onSelect={node=>setSelected(node?(node.paper||{...node,external:true}):null)}/>:<div className="table-wrap"><table><thead><tr><th>제목</th><th>레이팅</th><th>노트</th><th>태그</th><th>폴더</th><th>마지막 접근</th><th className="row-actions" aria-label="관리"></th></tr></thead><tbody>
+    {view==='me'?<UserPage api={api} json={json} onOpenTrash={()=>setView('trash')} onProfile={profile=>setMe(current=>({...current,profile}))}/>:view==='graph'?<LibraryGraph api={api} revision={graphRevision} tags={tags} folders={folders} onSelect={node=>setSelected(node?(node.paper||{...node,external:true}):null)}/>:<div className="table-wrap"><table><thead><tr><th>제목</th><th>레이팅</th><th>노트</th><th>태그</th><th>폴더</th><th>마지막 접근</th><th className="row-actions" aria-label="관리"></th></tr></thead><tbody>
       {shown.map(p=><tr key={p.id} className={selected?.id===p.id?'selected':''} onClick={e=>{if(!e.target.closest("a,button"))setSelected(p)}}><td>{p.has_pdf?<><Library size={16}/> <Link className="paper-title-link" to={`/paper/${p.id}`}>{p.webCapture&&<span className="muted">웹 · </span>}{p.title}</Link></>:<button className="reading-item" onClick={()=>setSelected(p)}><Library size={16}/> {p.title} <span className="muted">· PDF 없음</span></button>}</td><td data-label="레이팅"><div className="stars">{[1,2,3,4,5].map(n=><button key={n} aria-label={`${p.title} ${n}점`} onClick={()=>update(p,{rating:p.rating===n?0:n})}><Star size={16} style={{fill:n<=p.rating?'var(--accent)':'none',color:n<=p.rating?'var(--accent)':undefined}}/></button>)}</div></td><td data-label="노트" className="note-cell card-hidden">{p.note||'—'}</td><td data-label="태그">{p.tags.length?<div className="tag-list">{p.tags.map(t=><span key={t} title={t}>{t}</span>)}</div>:'—'}</td><td data-label="폴더" className="card-hidden">{p.folders.length?<div className="tag-list folder-list">{p.folders.map(folderLabel).filter(Boolean).map(name=><span key={name}><Folder size={12}/>{name}</span>)}</div>:'—'}</td><td data-label="마지막 접근" className="card-hidden date-cell">{(p.last_opened_at||p.created_at).slice(0,10)}</td><td className="row-actions"><IconButton title={`${p.title} ${view==='trash'?'복원':'휴지통으로 이동'}`} onClick={()=>trash(p)}>{view==='trash'?<RotateCcw/>:<Trash2/>}</IconButton>{view==='trash'&&<IconButton title={`${p.title} 영구 삭제`} className="danger" onClick={()=>purge(p)}><X/></IconButton>}</td></tr>)}
     </tbody></table>{shown.length===0&&<div className="empty"><BookOpen size={32}/><h2>{view==='trash'?'휴지통이 비어 있습니다':'논문이 없습니다'}</h2><p>{query||tagFilter.length||ratingFilter?'검색 조건을 바꿔 보세요.':'논문 추가에서 PDF를 업로드하거나 arXiv에서 가져오세요.'}</p></div>}</div>}
   </main>{detail&&<><ResizeHandle edge="left" label="논문 정보 폭 조절" width={detailsWidth} min={260} max={640} onWidth={setDetailsWidth} onCollapse={()=>setSelected(null)}/><aside className="library-details" style={{width:detailsWidth}}><PaperDetails key={detail.id} paper={detail} folders={folders} busy={busy} api={api} json={json} onSaved={load} onClose={()=>setSelected(null)} onAddReading={addReading} onToggleReading={toggleReading} onImport={detail.external?addGraphPaper:attachPdf} onError={setError}/></aside></>}
