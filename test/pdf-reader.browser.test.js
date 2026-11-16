@@ -420,6 +420,45 @@ test('folder tree expands, shows the path, and creates, moves, deletes and assig
     ['PATCH','/api/papers/1',{title:'Fixture',note:'',rating:0}],['PUT','/api/papers/1/organization',{folders:[research],tags:[]}]]);
 });
 
+test('reader paper info uses the library details panel and keeps tags and folders on save',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:800}}),folder='11111111-2222-4333-8444-555555555555',writes=[];
+  // 논문 상세 응답에는 태그·폴더가 없으므로 패널이 따로 불러와야 저장할 때 지워지지 않는다.
+  const paper={id:'1',title:'Reader paper',has_pdf:true,rating:0,note:'',text:'',created_at:'2026-01-01'};
+  const info={doi:'10.1000/xyz',arxiv_id:'1512.03385',openalex_id:'https://openalex.org/W1',citation_count:1234,link_status:'linked'};
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
+    if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+    if((method==='PATCH'||method==='PUT')&&!path.startsWith('/api/me'))writes.push([method,path,route.request().postDataJSON()]);
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/me/preferences'?{'reader.panel':'info','reader.open':true}:path==='/api/papers/1'?paper
+      :path==='/api/papers/1/organization'?{folders:[folder],tags:['kept']}:path==='/api/folders'?[{id:folder,name:'Vision',parent_id:null}]:path==='/api/papers/1/metadata'?{metadata:null,info}
+      :path.endsWith('/summary')?{short_summary:'',summary:'',keywords:[]}:path==='/api/config'?{ai:false}:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);
+  const panel=page.locator('.assistant-panel .paper-details');await panel.waitFor();
+  assert.deepEqual(await panel.locator('.tag-input .tag-text').allTextContents(),['kept']);
+  assert.equal(await panel.locator('.folder-select .dropdown-label').textContent(),'Vision');
+  await panel.getByRole('link',{name:'10.1000/xyz'}).waitFor();assert.ok((await panel.locator('.paper-ids').textContent()).includes('1,234'));
+  assert.equal(await panel.getByRole('link',{name:'논문 보기'}).count(),0);assert.equal(await page.getByRole('button',{name:'노트',exact:true}).count(),0);
+  await panel.getByRole('radio',{name:'3점'}).click();await panel.getByRole('button',{name:'저장'}).click();
+  await panel.getByRole('button',{name:'저장'}).waitFor({state:'detached'});
+  assert.deepEqual(writes,[['PATCH','/api/papers/1',{title:'Reader paper',note:'',rating:3}],['PUT','/api/papers/1/organization',{folders:[folder],tags:['kept']}]]);
+});
+
+test('a saved right notes panel from before opens the AI panel instead',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:800}}),saved=[];
+  const paper={id:'1',title:'Reader paper',has_pdf:true,rating:0,note:'',text:'',created_at:'2026-01-01'};
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+    if(path==='/api/me/preferences'&&route.request().method()!=='GET')saved.push(route.request().postDataJSON());
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/me/preferences'?{'reader.panel':'notes','reader.open':true}:path==='/api/papers/1'?paper
+      :path.endsWith('/summary')?{short_summary:'짧은 요약',summary:'',keywords:[]}:path==='/api/config'?{ai:false}:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);
+  await page.getByRole('heading',{name:'3줄 요약'}).waitFor();
+  assert.equal(await page.locator('.assistant-panel textarea.note').count(),0);
+});
+
 test('PDF selection reader pen strokes save, survive reload, and can be erased',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());

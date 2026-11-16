@@ -1,6 +1,6 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {lockCatalog} from './catalog.js';
-import {getLibraryItem} from './paper-routes.js';
+import {getLibraryItem,paperInfo} from './paper-routes.js';
 import {openalexKey,openalexUrl} from '../openalex.js';
 
 // OpenAlex metadata for shared works. Requests go out one at a time, 100 works each.
@@ -160,6 +160,6 @@ export function metadataRoutes(app,pool){
   });
   app.get('/api/papers/:id/metadata',async(req,res)=>{
     const paper=await getLibraryItem(pool,req.userId,req.params.id);if(!paper)return res.sendStatus(404);
-    res.json({metadata:await metadataOf(pool,paper.work_id)});
+    res.json({metadata:await metadataOf(pool,paper.work_id),info:await paperInfo(pool,paper)});
   });
 }

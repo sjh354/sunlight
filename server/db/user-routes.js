@@ -13,7 +13,7 @@ export const PREFERENCES={
   'library.sort':one('opened','added','title'),'library.navCollapsed':bool,'library.navWidth':num(200,400),'library.detailsWidth':num(260,640),
   'library.openFolders':v=>Array.isArray(v)&&v.length<=500&&v.every(id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)),
   'graph.depth':int(0,5),'graph.priorDepth':int(0,5),'graph.minimum':int(500,2147483647),'graph.arrangement':one('free','year'),
-  'reader.panel':one('ai','annotations','highlights','info','notes'),'reader.open':bool,'reader.rightWidth':num(300,800),'reader.leftWidth':num(200,560),
+  'reader.panel':one('ai','annotations','highlights','info'),'reader.open':bool,'reader.rightWidth':num(300,800),'reader.leftWidth':num(200,560),
   'reader.penColor':hex,'reader.penWidth':one(2,3,5,8),'reader.markerColor':hex,'reader.markerWidth':one(12,20,28)
 };
 const profileOf=row=>({displayName:row?.display_name||'',birthYear:row?.birth_year??null,researchField:row?.research_field||'',careerStage:row?.career_stage||null,answerLevel:row?.answer_level||null,bio:row?.bio||'',currentWork:row?.current_work||'',interests:row?.interests||[],systemPrompt:row?.system_prompt||''});

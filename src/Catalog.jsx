@@ -22,7 +22,3 @@ export function CatalogSearch({api,json,navigate,onPlace,onAdded}) {
       {selected?.id===item.id&&<ReferenceList key={item.id} api={api} path={`/api/works/${item.id}/references`}/>}</div>)}
   </section>;
 }
-
-export function CatalogReferences({api,id}) {
-  return <section><h4>공용 인용 관계</h4><ReferenceList api={api} path={`/api/papers/${id}/catalog-references`}/></section>;
-}
