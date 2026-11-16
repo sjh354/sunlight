@@ -126,3 +126,19 @@ const off=document.createElement('canvas');off.width=360;off.height=200;draw(off
   assert.equal(wrong,0);
  }finally{await context?.close();await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true})}
 });
+
+test('narrowing a wide page to its body text keeps the title banner rows unwrapped',async()=>{
+ // crypto.subtle for the content hash needs a secure origin, so the fixture is served from 127.0.0.1.
+ const html=`<!doctype html><style>main{max-width:1400px;margin:auto}.links{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}.links a{flex:none;width:180px;border:1px solid}.grid{display:grid;grid-template-columns:200px 1fr}article{max-width:640px}</style><main><section><h1>Title</h1><div class="links">${['Paper','Code','Dataset','Model'].map(x=>`<a href="#">${x}</a>`).join('')}</div></section><div class="grid"><nav>Contents</nav><article>${'<p>This paragraph is long enough to count as body text for the capture width heuristic and repeats.</p>'.repeat(6)}</article></div></main>`;
+ const server=createServer((req,res)=>{res.writeHead(200,{'content-type':'text/html'});res.end(html)});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:900}});await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.addScriptTag({path:resolve('extension/Readability.js')});await page.addScriptTag({path:resolve('extension/page.js')});
+  const info=await page.evaluate(()=>window.__sunlightPrepare({scope:'main'}));
+  assert.equal(info.scopeUsed,'main');assert.ok(info.targetWidth<1000,`body width ${info.targetWidth}`);
+  await page.setViewportSize({width:Math.ceil(info.targetWidth)+32,height:900});
+  const tops=await page.locator('.links a').evaluateAll(links=>links.map(a=>Math.round(a.getBoundingClientRect().top)));
+  assert.equal(new Set(tops).size,1,`button rows ${tops}`);
+ }finally{await browser.close();await new Promise(r=>server.close(r))}
+});

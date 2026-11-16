@@ -254,6 +254,12 @@
       while (body && body !== target && paragraphs.some(p => !body.contains(p))) body = body.parentElement;
       // 제목 배너와 그리드 본문이 분리된 넓은 페이지는 본문을 한 열로 만든다.
       if (body && body !== target && h1 && !body.contains(h1) && textWidth && originalWidth > textWidth * 1.4) {
+        // 제목 배너 안에서 가로로 놓인 항목(버튼 줄 등)이 몇 번 줄바꿈되는지 줄이기 전에 잰다.
+        let banner = null;
+        for (let el = body; el !== target && !banner; el = el.parentElement) banner = [...el.parentElement.children].find(sibling => sibling !== el && sibling.contains(h1)) || null;
+        const breaks = el => { let n = 0, prev = null; for (const child of el.children) { const r = child.getBoundingClientRect(); if (!r.width || !r.height) continue; if (prev && r.top >= prev.bottom - 1) n++; prev = r; } return n; };
+        const rows = banner ? [banner, ...banner.querySelectorAll('*')].filter(el => el.children.length > 1) : [];
+        const before = rows.map(breaks), fullWidth = originalWidth;
         originalWidth = textWidth;
         setStyle(body, 'display', 'block');
         for (let el = body; el !== target; el = el.parentElement) {
@@ -263,6 +269,15 @@
           }
           if (el.parentElement !== target) setStyle(el.parentElement, 'display', 'block');
         }
+        // 본문 폭에서 배너 항목이 접히면, 접히지 않는 가장 좁은 폭(원래 폭 이하)까지 넓힌다.
+        const saved = [target.style.getPropertyValue('max-width'), target.style.getPropertyPriority('max-width')];
+        const broken = width => { target.style.setProperty('max-width', `${width}px`, 'important'); return rows.some((el, i) => breaks(el) > before[i]); };
+        if (rows.length && broken(textWidth) && !broken(fullWidth)) {
+          let low = textWidth, high = fullWidth;
+          while (high - low > 4) { const mid = Math.round((low + high) / 2); if (broken(mid)) low = mid; else high = mid; }
+          originalWidth = high;
+        }
+        if (saved[0]) target.style.setProperty('max-width', ...saved); else target.style.removeProperty('max-width');
       }
     }
     let hiddenFixed = 0, unstuck = 0, hiddenSiblings = 0;
