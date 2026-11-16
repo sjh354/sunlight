@@ -14,7 +14,7 @@ test('PostgreSQL AI responses are cached per account and chat remains private',{
  for(const key of ['SUNLIGHT_AI','OPENAI_API_KEY','OPENAI_BASE_URL'])before[key]=process.env[key];
  try {
   await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
-  mock=createServer(async(req,res)=>{for await(const chunk of req){}if(req.url.endsWith('/input_tokens')){res.writeHead(200,{'content-type':'application/json'});return res.end(JSON.stringify({object:'response.input_tokens',input_tokens:100}))}calls++;res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'resp_test',object:'response',status:'completed',output:[{id:'message',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'테스트 응답',annotations:[]}]}]}));});await new Promise(r=>mock.listen(0,'127.0.0.1',r));
+  mock=createServer(async(req,res)=>{calls++;for await(const chunk of req){}res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'resp_test',object:'response',status:'completed',output:[{id:'message',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'테스트 응답',annotations:[]}]}]}));});await new Promise(r=>mock.listen(0,'127.0.0.1',r));
   Object.assign(process.env,{SUNLIGHT_AI:'true',OPENAI_API_KEY:'test-key',OPENAI_BASE_URL:`http://127.0.0.1:${mock.address().port}/v1`});
   const [a,b,work,version,pa,pb]=Array.from({length:6},()=>randomUUID());
   await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2),($3,$4)',[a,'a'.repeat(64),b,'b'.repeat(64)]);

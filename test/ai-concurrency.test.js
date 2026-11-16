@@ -3,17 +3,25 @@ import assert from 'node:assert/strict';
 import {openAccess} from '../server/db/ai-access.js';
 import {callLlm} from '../server/llm/client.js';
 
-test('one account cannot start simultaneous server-funded requests and errors release its slot',async()=>{
- const pool={query:async sql=>sql.startsWith('SELECT plan_enabled')?{rows:[]}:{rows:[]}};
- const user={email:'reader@example.com'},id='test-concurrent-user';
- const first=await openAccess(pool,user,id,'ask');
- await assert.rejects(openAccess(pool,user,id,'ask'),{status:429});
+const user={email:'reader@example.com'};
+const pool=({balance=0,used=()=>0}={})=>({query:async sql=>sql.startsWith('SELECT plan_enabled')?{rows:balance?[{plan_enabled:true,openai_key_encrypted:null,openai_key_hint:null,credit_balance:balance}]:[]}:sql.startsWith('SELECT credits')?{rows:[{credits:used()}]}:{rows:[]}});
+
+test('one account waits for its previous server-funded request instead of being refused',async()=>{
+ const db=pool(),first=await openAccess(db,user,'queue-user','ask');
+ let started=false;const second=openAccess(db,user,'queue-user','ask').then(access=>{started=true;return access});
+ await new Promise(resolve=>setTimeout(resolve,20));assert.equal(started,false);
  await assert.rejects(callLlm({preset:'unknown',onSettled:first.release}));
- const next=await openAccess(pool,user,id,'ask');next.release();
+ (await second).release();assert.equal(started,true);
 });
 
-test('reservation rejects a request whose maximum exceeds the remaining free allowance',async()=>{
- const pool={query:async sql=>sql.startsWith('SELECT plan_enabled')?{rows:[]}:{rows:[{credits:49}]}};
- const access=await openAccess(pool,{email:'reader@example.com'},'test-reservation-user','ask');
- try{await assert.rejects(access.reserve({input_tokens:0,output_tokens:1000}),{status:429})}finally{access.release()}
+test('a waiting request checks the free allowance after the previous request is charged',async()=>{
+ let used=0;const db=pool({used:()=>used}),first=await openAccess(db,user,'queued-free-user','ask');
+ const second=openAccess(db,user,'queued-free-user','ask');
+ used=50;first.release();
+ await assert.rejects(second,{status:429});
+});
+
+test('a small positive plan balance still lets a request through',async()=>{
+ const access=await openAccess(pool({balance:5}),user,'small-balance-user','ask');
+ try{assert.equal(access.mode,'plan')}finally{access.release()}
 });

@@ -37,7 +37,7 @@ export function postgresSummaryRoute(app,pool) {
           const latex=p.source_text?flattenLatex({'main.tex':p.source_text}):'';
           const requestInput=latex?prepareLatex(latex):`PDF 텍스트 추출 결과 (구조 및 표 정확성 미확인${reading.length>20000?', 가운데 일부 생략':''}):\n${reading.length>20000?reading.slice(0,14000)+'\n…\n'+reading.slice(-6000):reading}`;
           const access=p.origin==='web'?await openAccess(pool,req.user,req.userId,'web-summary'):null;accessMode=access?.mode;
-          const parsed=await callLlm({preset,apiKey:access?.apiKey,onUsage:access?.charge,onSettled:access?.release,reserve:access?.reserve,maxOutputTokens:1800,input:requestInput});
+          const parsed=await callLlm({preset,apiKey:access?.apiKey,onUsage:access?.charge,onSettled:access?.release,maxOutputTokens:1800,input:requestInput});
           if(typeof parsed.short_summary!=='string'||!parsed.short_summary.trim()||typeof parsed.summary!=='string'||!parsed.summary.trim())throw new Error('invalid summary response');
           result={short_summary:parsed.short_summary.slice(0,10000),summary:parsed.summary.slice(0,30000),keywords:Array.isArray(parsed.keywords)?parsed.keywords.filter(x=>typeof x==='string'&&x.trim()).slice(0,20).map(x=>x.trim().slice(0,100)):[]};
         }

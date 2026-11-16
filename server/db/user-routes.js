@@ -73,7 +73,7 @@ export function userRoutes(app,pool,{verifyKey=defaultVerifyKey,dataRoot,onAccou
   });
   app.delete('/api/me/preferences',async(req,res)=>{await pool.query('DELETE FROM user_preferences WHERE user_id=$1',[req.userId]);res.sendStatus(204)});
   app.put('/api/papers/:id/position',async(req,res)=>{
-    const page=req.body?.page;if(!Number.isInteger(page)||page<1||page>10000||!/^[0-9a-f-]{36}$/i.test(req.params.id))return res.status(400).json({error:'쪽 번호를 확인해 주세요.'});
+    const page=req.body?.page;if(!Number.isInteger(page)||page<1||page>10000||!isId(req.params.id))return res.status(400).json({error:'쪽 번호를 확인해 주세요.'});
     const result=await pool.query('UPDATE library_items SET last_page=$3 WHERE id=$1 AND user_id=$2',[req.params.id,req.userId,page]);
     res.sendStatus(result.rowCount?204:404);
   });

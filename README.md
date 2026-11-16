@@ -20,7 +20,7 @@ npm run server
 npm run dev
 ```
 
-Google Cloud에서 OAuth 동의 화면을 설정하고 웹 애플리케이션 클라이언트를 생성한 뒤 승인된 리디렉션 URI에 `http://127.0.0.1:5173/api/auth/callback`을 등록합니다. 발급받은 값을 `.env`의 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`에 입력합니다. 테스트 상태의 OAuth 앱은 Google Cloud에서 테스트 사용자를 등록해야 합니다. `.env`의 `ALLOWED_EMAILS`에 이메일을 쉼표로 나열하면 Google이 확인한 해당 이메일만 로그인할 수 있습니다. 비워두면 OAuth 앱 설정이 허용하는 모든 Google 계정이 로그인하므로 공개 서비스에서는 설정하세요. 브라우저에서 http://127.0.0.1:5173 을 열고 Google로 로그인합니다. 서버를 재시작하면 다시 로그인해야 합니다.
+Google Cloud에서 OAuth 동의 화면을 설정하고 웹 애플리케이션 클라이언트를 생성한 뒤 승인된 리디렉션 URI에 `http://127.0.0.1:5173/api/auth/callback`을 등록합니다. 발급받은 값을 `.env`의 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`에 입력합니다. 테스트 상태의 OAuth 앱은 Google Cloud에서 테스트 사용자를 등록해야 합니다. `.env`의 `ALLOWED_EMAILS`에 이메일을 쉼표로 나열하면 Google이 확인한 해당 이메일만 로그인할 수 있습니다. 비워두면 OAuth 앱 설정이 허용하는 모든 Google 계정이 로그인하므로 공개 서비스에서는 설정하세요. 브라우저에서 http://127.0.0.1:5173 을 열고 Google로 로그인합니다.
 
 공용 논문·판본·식별자와 공용 분석 결과, 계정별 서재·기록은 PostgreSQL에 보관합니다. PDF 원본은 데이터 디렉터리의 `shared/`에 저장하므로 운영 환경에서는 디렉터리를 영속 볼륨으로 연결해야 합니다.
 

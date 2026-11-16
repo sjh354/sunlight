@@ -14,7 +14,6 @@ export function usageCredits(usage){
   const usd=((input-cached)*p.input+cached*p.cached+output*p.output)/1e6;
   return usd>0?Math.ceil(usd/CREDIT_USD-1e-9):0;
 }
-const maximumCredits=usage=>{const p=prices(),usd=((usage.input_tokens||0)*Math.max(p.input,p.cached)+(usage.output_tokens||0)*p.output)/1e6;return usd>0?Math.ceil(usd/CREDIT_USD-1e-9):0};
 export const isAdmin=email=>Boolean(email)&&String(process.env.ADMIN_EMAILS||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean).includes(String(email).toLowerCase());
 export const emailHash=email=>createHash('sha256').update(String(email).trim().toLowerCase()).digest('hex');
 // 무료 한도는 한국 시간 자정에 초기화한다.
@@ -58,19 +57,27 @@ async function logUsage(db,userId,mode,feature,usage,credits,balanceAfter=null){
     [userId,mode,feature,usage.input_tokens||0,usage.input_tokens_details?.cached_tokens||0,usage.output_tokens||0,credits,balanceAfter]);
 }
 
-const inFlight=new Set();
-// 모델을 부르기 직전에 이용 방식을 정하고 한도를 확인한다. charge는 응답의 토큰 사용량으로 비용과 사용 기록을 남긴다.
+const queues=new Map();
+// 무료·요금제 사용자의 서버 키 요청은 계정마다 하나씩 차례로 보낸다. 앞 요청이 끝나야 다음 요청이 한도를 확인하므로 동시 요청으로 한도를 넘지 않는다.
+async function takeTurn(userId){
+  const previous=queues.get(userId)||Promise.resolve();
+  let done;const turn=new Promise(resolve=>done=resolve),tail=previous.then(()=>turn);
+  queues.set(userId,tail);await previous;
+  return ()=>{done();if(queues.get(userId)===tail)queues.delete(userId)};
+}
+
+// 모델을 부르기 직전에 이용 방식을 정하고 한도를 확인한다. charge는 응답의 토큰 사용량으로 비용과 사용 기록을 남기고, release는 다음 요청에 차례를 넘긴다.
 export async function openAccess(pool,user,userId,feature){
-  const s=await settings(pool,userId),mode=modeOf(user,s);
+  let s=await settings(pool,userId);const mode=modeOf(user,s);
   if(mode==='admin')return {mode,apiKey:undefined,charge:async usage=>{if(usage)await logUsage(pool,userId,mode,feature,usage,usageCredits(usage))}};
   if(mode==='byok'){const apiKey=decryptKey(s.openai_key_encrypted);if(!apiKey)throw new AccessError(400,MESSAGES.key);return {mode,apiKey,charge:async usage=>{if(usage)await logUsage(pool,userId,mode,feature,usage,null)}}}
-  if(inFlight.has(userId))throw new AccessError(429,'다른 AI 요청이 진행 중입니다. 완료 후 다시 시도해 주세요.');
-  inFlight.add(userId);
-  const release=()=>inFlight.delete(userId);
+  const release=await takeTurn(userId);
   try{
+  // 기다리는 동안 앞 요청이 크레딧을 썼을 수 있으므로 차례가 온 뒤 다시 읽는다.
+  s=await settings(pool,userId);
   // 크레딧이 없으면 요금제를 켠 사용자도 무료 한도를 쓴다. 요금제를 켰다고 무료 사용자보다 못 쓰게 되지 않게 하기 위해서다.
   if(mode==='plan'&&Number(s.credit_balance)>0){
-    return {mode,apiKey:undefined,release,reserve:async usage=>{const balance=Number((await settings(pool,userId)).credit_balance);if(maximumCredits(usage)>balance)throw new AccessError(402,MESSAGES.credits)},charge:async usage=>{
+    return {mode,apiKey:undefined,release,charge:async usage=>{
       if(!usage)return;
       const cost=usageCredits(usage);
       await inTransaction(pool,async c=>{
@@ -82,7 +89,7 @@ export async function openAccess(pool,user,userId,feature){
   }
   const day=kstDay(),used=(await pool.query('SELECT credits FROM ai_daily_usage WHERE user_id=$1 AND day=$2',[userId,day])).rows[0]?.credits||0;
   if(used>=freeDailyCredits())throw mode==='plan'?new AccessError(402,MESSAGES.credits):new AccessError(429,MESSAGES.free);
-  return {mode:'free',apiKey:undefined,release,reserve:async usage=>{const current=(await pool.query('SELECT credits FROM ai_daily_usage WHERE user_id=$1 AND day=$2',[userId,day])).rows[0]?.credits||0;if(Number(current)+maximumCredits(usage)>freeDailyCredits())throw mode==='plan'?new AccessError(402,MESSAGES.credits):new AccessError(429,MESSAGES.free)},charge:async usage=>{
+  return {mode:'free',apiKey:undefined,release,charge:async usage=>{
     if(!usage)return;
     const cost=usageCredits(usage);
     if(cost)await pool.query('INSERT INTO ai_daily_usage(user_id,day,credits) VALUES($1,$2,$3) ON CONFLICT(user_id,day) DO UPDATE SET credits=ai_daily_usage.credits+EXCLUDED.credits',[userId,day,cost]);

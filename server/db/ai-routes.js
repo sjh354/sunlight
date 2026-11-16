@@ -31,7 +31,7 @@ export function postgresAiRoutes(app,pool) {
     const rows=action==='ask'?(await pool.query('SELECT role,content FROM messages WHERE library_item_id=$1 ORDER BY sequence DESC LIMIT 8',[p.id])).rows.reverse():[];
     const history=rows.map(item=>`${item.role}: ${item.content.slice(0,800)}`).join('\n');
     // 캐시에 없을 때만 이용 방식을 정하고 비용을 기록한다(요약 자동 생성은 이 경로를 쓰지 않는다).
-    let mode;const generate=async()=>{const access=await openAccess(pool,req.user,req.userId,action);mode=access.mode;return callLlm({apiKey:access.apiKey,onUsage:access.charge,onSettled:access.release,reserve:access.reserve,preset:action,maxOutputTokens:action==='translate'?Math.min(1600,Math.max(350,Math.ceil(selection.length*.7))):1000,input:`논문 제목: ${p.title}\n\n관련 문맥:\n${context}\n\n선택한 텍스트:\n${selection}\n\n최근 대화:\n${history}\n\n질문: ${question}`})};
+    let mode;const generate=async()=>{const access=await openAccess(pool,req.user,req.userId,action);mode=access.mode;return callLlm({apiKey:access.apiKey,onUsage:access.charge,onSettled:access.release,preset:action,maxOutputTokens:action==='translate'?Math.min(1600,Math.max(350,Math.ceil(selection.length*.7))):1000,input:`논문 제목: ${p.title}\n\n관련 문맥:\n${context}\n\n선택한 텍스트:\n${selection}\n\n최근 대화:\n${history}\n\n질문: ${question}`})};
     try{const key=hash({model,version:1,action,selection,context,question,title:p.title,preset:presetFingerprint(action)});const result=action==='ask'?{text:await generate(),cached:false}:await cached(p,key,generate);if(!result.text)throw new Error('empty response');if(action==='ask')await saveMessages(p,question,result.text);res.json({demo:false,...result});}catch(error){console.error('ai request failed:',p.id,describeError(error));const failure=accessFailure(error,mode,'OpenAI API 요청에 실패했습니다. 키, 모델 접근 권한 및 네트워크를 확인해 주세요.');res.status(failure.status).json({error:failure.error});}
   });
   app.get('/api/papers/:id/figure-explanations',async(req,res)=>{
@@ -54,7 +54,7 @@ export function postgresAiRoutes(app,pool) {
       const source=sourceFor(p),page=Number(req.body.page),pageText=source===p.text&&Number.isSafeInteger(page)&&page>0?p.text.split('\f')[page-1]:'';
       const caption=String(req.body.caption||'').slice(0,500),kind={figure:'그림',table:'표',equation:'수식',algorithm:'알고리즘'}[req.body.kind]||'그림';const matched=kind==='수식'?'':figureSourceContext(p.source_text,caption);const context=[`선택한 영역의 종류(자동 감지): ${kind}`,caption&&`PDF에서 감지한 캡션: ${caption}`,matched,pageText?`같은 페이지의 텍스트 (연결 여부 미확인):\n${pageText.slice(0,2500)}`:relevantContext(source,caption||'figure table method results',2500)].filter(Boolean).join('\n\n');
       const key=hash({model,version:1,action:'image',image,context,title:p.title,preset:presetFingerprint('image-explanation')});
-      const result=await cached(p,key,async()=>{const access=await openAccess(pool,req.user,req.userId,'image');mode=access.mode;return callLlm({apiKey:access.apiKey,onUsage:access.charge,onSettled:access.release,reserve:access.reserve,preset:'image-explanation',maxOutputTokens:1000,input:[{role:'user',content:[{type:'input_text',text:`논문: ${p.title}\n본문 맥락: ${context}`},{type:'input_image',image_url:image,detail:'auto'}]}]})});res.json({demo:false,...result});
+      const result=await cached(p,key,async()=>{const access=await openAccess(pool,req.user,req.userId,'image');mode=access.mode;return callLlm({apiKey:access.apiKey,onUsage:access.charge,onSettled:access.release,preset:'image-explanation',maxOutputTokens:1000,input:[{role:'user',content:[{type:'input_text',text:`논문: ${p.title}\n본문 맥락: ${context}`},{type:'input_image',image_url:image,detail:'auto'}]}]})});res.json({demo:false,...result});
     }catch(error){console.error('image explanation failed:',p.id,describeError(error));const failure=accessFailure(error,mode,'이미지 설명을 생성하지 못했습니다.');res.status(failure.status).json({error:failure.error});}
   });
   app.post('/api/papers/:id/layout-translation',async(req,res)=>{
@@ -84,7 +84,7 @@ export function postgresAiRoutes(app,pool) {
           const latex=p.source_text?flattenLatex({'main.tex':p.source_text}):'';
           const requestInput=JSON.stringify({segments:input,latex_context:latex?latexSourceContext(prepareLatex(latex),input):''});
           const access=await openAccess(pool,req.user,req.userId,'layout-translation');accessMode=access.mode;
-          const parsed=await callLlm({apiKey:access.apiKey,onUsage:access.charge,onSettled:access.release,reserve:access.reserve,preset:'layout-translation',maxOutputTokens:4096,input:requestInput});
+          const parsed=await callLlm({apiKey:access.apiKey,onUsage:access.charge,onSettled:access.release,preset:'layout-translation',maxOutputTokens:4096,input:requestInput});
           if(!Array.isArray(parsed.segments))throw new Error('invalid translation');
           const output=new Map();for(const segment of parsed.segments){if(typeof segment?.id!=='string'||typeof segment.text!=='string'||segment.text.length>4000||output.has(segment.id))throw new Error('invalid translation');output.set(segment.id,segment.text);}
           // 빈·누락·보존 항목이 깨진 조각은 원문을 유지한다. 이런 결과는 캐시하지 않아 다음 요청에서 다시 번역한다.

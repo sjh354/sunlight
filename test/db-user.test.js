@@ -30,10 +30,10 @@ test('PostgreSQL user page saves the profile and AI settings and meters AI by pl
  try{
   await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
   // 가짜 OpenAI: 어떤 키로 불렸는지 기록하고 입력 1,000·출력 500 토큰을 썼다고 답한다.
-  mock=createServer(async(req,res)=>{for await(const chunk of req){}if(req.url.endsWith('/input_tokens')){res.writeHead(200,{'content-type':'application/json'});return res.end(JSON.stringify({object:'response.input_tokens',input_tokens:1000}))}seen.push(req.headers.authorization);if(reject){res.writeHead(401,{'content-type':'application/json'});return res.end(JSON.stringify({error:{message:'bad key'}}))}
+  mock=createServer(async(req,res)=>{for await(const chunk of req){}seen.push(req.headers.authorization);if(reject){res.writeHead(401,{'content-type':'application/json'});return res.end(JSON.stringify({error:{message:'bad key'}}))}
    res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'resp',object:'response',status:'completed',usage:{input_tokens:1000,input_tokens_details:{cached_tokens:0},output_tokens:500,total_tokens:1500},output:[{id:'m',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'답변',annotations:[]}]}]}))});
   await new Promise(r=>mock.listen(0,'127.0.0.1',r));
-  Object.assign(process.env,{SUNLIGHT_AI:'true',OPENAI_API_KEY:'sk-server',OPENAI_BASE_URL:`http://127.0.0.1:${mock.address().port}/v1`,OPENAI_PRICE_INPUT:'2',OPENAI_PRICE_CACHED_INPUT:'0.5',OPENAI_PRICE_OUTPUT:'8',SUNLIGHT_FREE_DAILY_CREDITS:'16',SUNLIGHT_SECRET_KEY:'test-secret',ADMIN_EMAILS:'Owner@Example.com'});
+  Object.assign(process.env,{SUNLIGHT_AI:'true',OPENAI_API_KEY:'sk-server',OPENAI_BASE_URL:`http://127.0.0.1:${mock.address().port}/v1`,OPENAI_PRICE_INPUT:'2',OPENAI_PRICE_CACHED_INPUT:'0.5',OPENAI_PRICE_OUTPUT:'8',SUNLIGHT_FREE_DAILY_CREDITS:'10',SUNLIGHT_SECRET_KEY:'test-secret',ADMIN_EMAILS:'Owner@Example.com'});
   const [a,b,work,version,pa,pb]=Array.from({length:6},()=>randomUUID());
   await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2),($3,$4)',[a,'a'.repeat(64),b,'b'.repeat(64)]);
   await pool.query('INSERT INTO works(id,title) VALUES($1,$2)',[work,'paper']);
@@ -47,7 +47,7 @@ test('PostgreSQL user page saves the profile and AI settings and meters AI by pl
   const ask=(user,paper,q,email)=>call(user,'/api/ai','POST',{paperId:paper,action:'ask',question:q},email);
 
   // 프로필: 기본값, 저장, 범위 검사
-  let me=await(await call(a,'/api/me')).json();assert.equal(me.profile.displayName,'');assert.equal(me.ai.mode,'free');assert.equal(me.ai.freeLimit,16);
+  let me=await(await call(a,'/api/me')).json();assert.equal(me.profile.displayName,'');assert.equal(me.ai.mode,'free');assert.equal(me.ai.freeLimit,10);
   const profile={displayName:' 연구자 ',birthYear:1999,bio:'소개',currentWork:'실험',interests:['nlp','nlp',' rl '],systemPrompt:'짧게'};
   assert.deepEqual(await(await call(a,'/api/me/profile','PUT',profile)).json(),{displayName:'연구자',birthYear:1999,researchField:'',careerStage:null,answerLevel:null,bio:'소개',currentWork:'실험',interests:['nlp','rl'],systemPrompt:'짧게'});
   const extra=await(await call(a,'/api/me/profile','PUT',{...profile,researchField:'자연어처리',careerStage:'phd',answerLevel:'expert'})).json();assert.deepEqual([extra.researchField,extra.careerStage,extra.answerLevel],['자연어처리','phd','expert']);
@@ -57,7 +57,7 @@ test('PostgreSQL user page saves the profile and AI settings and meters AI by pl
   assert.equal((await call(a,'/api/me/profile','PUT',{...profile,bio:'x'.repeat(1001)})).status,400);
   assert.equal((await(await call(b,'/api/me')).json()).profile.displayName,'');
 
-  // 무료: 한 번 호출에 (1000×2+500×8)/1e6 = $0.006 → 6 크레딧. 한도 16이므로 최대 비용을 예약해도 두 번째까지 허용, 세 번째는 거부.
+  // 무료: 한 번 호출에 (1000×2+500×8)/1e6 = $0.006 → 6 크레딧. 한도 10이므로 두 번째까지 허용, 세 번째는 거부.
   assert.equal((await ask(a,pa,'q1')).status,200);assert.equal((await ask(a,pa,'q2')).status,200);
   const refused=await ask(a,pa,'q3');assert.equal(refused.status,429);assert.match((await refused.json()).error,/무료 사용량/);
   assert.equal((await pool.query('SELECT credits FROM ai_daily_usage WHERE user_id=$1 AND day=$2',[a,kstDay()])).rows[0].credits,12);
@@ -78,9 +78,6 @@ test('PostgreSQL user page saves the profile and AI settings and meters AI by pl
   assert.equal((await pool.query('SELECT credits FROM ai_daily_usage WHERE user_id=$1',[a])).rows[0].credits,6);
   assert.equal((await ask(a,pa,'q6b')).status,200);
   const empty=await ask(a,pa,'q6c');assert.equal(empty.status,402);assert.match((await empty.json()).error,/크레딧과 오늘 무료 사용량/);
-  await pool.query("UPDATE user_ai_settings SET credit_balance=5 WHERE user_id=$1",[a]);
-  const beforeReservation=seen.length;assert.equal((await ask(a,pa,'maximum-cost')).status,402);assert.equal(seen.length,beforeReservation);
-  assert.equal(Number((await pool.query('SELECT credit_balance FROM user_ai_settings WHERE user_id=$1',[a])).rows[0].credit_balance),5);
   await pool.query("UPDATE user_ai_settings SET credit_balance=100 WHERE user_id=$1",[a]);
   assert.equal((await ask(a,pa,'q7')).status,200);assert.equal(seen.at(-1),'Bearer sk-server');
   me=await(await call(a,'/api/me')).json();assert.equal(me.ai.credits,94);assert.equal(me.ai.monthCredits,6);assert.equal(me.ai.keyHint,'1234');
@@ -91,7 +88,7 @@ test('PostgreSQL user page saves the profile and AI settings and meters AI by pl
   const byok=history.entries.find(e=>e.mode==='byok');assert.equal(byok.credits,null);assert.equal(byok.feature,'ask');assert.deepEqual(byok.tokens,{input:1000,cachedInput:0,output:500});
   assert.deepEqual(history.entries.filter(e=>e.mode==='plan'&&e.kind==='usage').map(e=>[e.credits,e.balanceAfter]),[[-6,94]]);
   assert.equal(history.entries.filter(e=>e.mode==='free').length,4);assert.ok(history.entries.some(e=>e.kind==='grant'&&e.credits===100));
-  assert.equal(history.freeDays[0].credits,12);assert.equal(history.freeLimit,16);
+  assert.equal(history.freeDays[0].credits,12);assert.equal(history.freeLimit,10);
   assert.equal((await(await call(a,'/api/me/ai','PUT',{planEnabled:false})).json()).mode,'byok');
   assert.equal((await(await call(a,'/api/me/ai/key','DELETE')).json()).mode,'free');
 
