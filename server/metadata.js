@@ -3,6 +3,7 @@ import tar from 'tar-stream';
 import {spawnSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import { flattenLatex } from './latex.js';
+import {arxivFetch} from './arxiv.js';
 
 export function legacyTarLatex(buffer){
  const env={...process.env};delete env.TAR_OPTIONS;
@@ -79,7 +80,7 @@ export function retryAfterMs(value,now=Date.now()){
  const date=Date.parse(value);return Number.isFinite(date)?Math.max(0,date-now):null;
 }
 export async function latexSource(id,{bulk=false}={}){
- const response=await fetch(`https://${bulk?'export.arxiv.org':'arxiv.org'}/src/${id}`,{signal:AbortSignal.timeout(15000),redirect:'error'});if(response.status===429||response.status>=500)throw Object.assign(Error('arXiv temporarily unavailable'),{code:`HTTP_${response.status}`,retryAfterMs:retryAfterMs(response.headers.get('retry-after'))});if(!response.ok)return '';
+ const response=await arxivFetch(`https://${bulk?'export.arxiv.org':'arxiv.org'}/src/${id}`,{signal:AbortSignal.timeout(15000),redirect:'error'});if(response.status===429||response.status>=500)throw Object.assign(Error('arXiv temporarily unavailable'),{code:`HTTP_${response.status}`,retryAfterMs:retryAfterMs(response.headers.get('retry-after'))});if(!response.ok)return '';
  const length=Number(response.headers.get('content-length'));if(length>15*1024*1024)return '';
  const raw=Buffer.from(await response.arrayBuffer());if(raw.length>15*1024*1024)return '';
  const unpacked=raw[0]===0x1f&&raw[1]===0x8b?gunzipSync(raw,{maxOutputLength:20*1024*1024}):raw;
@@ -90,7 +91,7 @@ export async function latexSource(id,{bulk=false}={}){
 export const normalizeTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
 export const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abstract|introduction|references|bibliography)\b/i)[0];
 // 429·5xx는 Retry-After(최대 10초, 없으면 3초)만큼 기다려 한 번 재시도하고, 계속되면 오류로 알린다.
-export async function arxivMetadata(id,{fetcher=fetch}={}){
+export async function arxivMetadata(id,{fetcher=arxivFetch}={}){
  let response;
  for(let attempt=0;;attempt++){
   response=await fetcher(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`,{signal:AbortSignal.timeout(10000),redirect:'error'});

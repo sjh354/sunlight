@@ -60,7 +60,8 @@ async function searchTitle(fetcher,title,text) {
 // Confirms the arXiv ID printed in an upload, or else searches its PDF title in OpenAlex.
 // Network calls run outside any transaction. A title not found yet is retried for a few days
 // because new papers reach OpenAlex late.
-export async function runIdentityOnce(pool,{fetcher=fetch}={}) {
+// fetcher를 넘기지 않으면 arXiv 확인은 arxivFetch로 간격을 지키고, OpenAlex 검색은 fetch로 보낸다.
+export async function runIdentityOnce(pool,{fetcher}={}) {
   const job=(await pool.query(`UPDATE identity_jobs SET status='running',attempts=attempts+1,updated_at=now()
     WHERE work_id=(SELECT work_id FROM identity_jobs WHERE (status='pending' AND next_run_at<=now()) OR (status='running' AND updated_at<now()-interval '10 minutes')
       ORDER BY next_run_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING work_id,title,attempts`)).rows[0];
@@ -70,7 +71,7 @@ export async function runIdentityOnce(pool,{fetcher=fetch}={}) {
   let arxiv=null,work=null,failure=null;
   try {
     if(candidate)arxiv=await verifyArxiv(candidate,text,{fetcher});
-    if(!arxiv&&job.title.length>=20)work=await searchTitle(fetcher,job.title,text);
+    if(!arxiv&&job.title.length>=20)work=await searchTitle(fetcher||fetch,job.title,text);
   } catch(error) {failure=error;console.error('identity check failed:',job.work_id,error.code||error.message);}
   await inTransaction(pool,async client=>{
     await lockCatalog(client);
@@ -93,7 +94,7 @@ export async function runIdentityOnce(pool,{fetcher=fetch}={}) {
 }
 
 // arXiv asks for at least three seconds between requests, so checks run one at a time.
-export function startIdentityChecks(pool,{fetcher=fetch,pause=delay}={}) {
+export function startIdentityChecks(pool,{fetcher,pause=delay}={}) {
   let stopped=false;
   (async()=>{
     while(!stopped) {
