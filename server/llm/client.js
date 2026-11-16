@@ -19,6 +19,13 @@ export async function callLlm({preset,input,maxOutputTokens}){
   const response=await client.responses.create({model:process.env.OPENAI_MODEL||'gpt-6-luna',store:false,max_output_tokens:maxOutputTokens,reasoning:{effort:'none'},instructions:config.system_prompt,input:wellFormed(input),...(config.response_format?{text:{format:config.response_format}}:{})});
   if(response.status!=='completed')throw new Error(`LLM response incomplete: ${response.incomplete_details?.reason||response.status}`);
   if(response.output?.some(item=>item.type==='message'&&item.content?.some(part=>part.type==='refusal')))throw new Error('LLM response refused');
-  const result=response.output_text?.trim();if(!result)throw new Error('LLM response empty');
-  return config.response_format?JSON.parse(result):result;
+  // output_text는 중간 설명(commentary)까지 모든 message를 이어 붙이므로 최종 답 message 하나만 읽는다.
+  const messages=(response.output||[]).filter(item=>item.type==='message');
+  const final=messages.findLast(item=>item.phase==='final_answer')||messages.at(-1);
+  const result=final?.content?.filter(part=>part.type==='output_text').map(part=>part.text).join('').trim();
+  // 실패 진단용 응답 구조(항목 종류:phase:글자 수). 본문 내용은 남기지 않는다.
+  const shape=()=>`output=[${(response.output||[]).map(item=>[item.type,item.phase,...(item.type==='message'?[item.content?.map(part=>part.type==='output_text'?part.text.length:part.type).join('+')]:[])].filter(Boolean).join(':')).join(', ')}]`;
+  if(!result)throw new Error(`LLM response empty; ${shape()}`);
+  if(!config.response_format)return result;
+  try{return JSON.parse(result)}catch(error){throw new Error(`LLM response not JSON: ${error.message}; ${shape()}`)}
 }
