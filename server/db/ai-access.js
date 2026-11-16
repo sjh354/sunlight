@@ -50,27 +50,48 @@ export async function aiStatus(pool,user,userId){
   return {mode,planEnabled:s.plan_enabled,keyHint:s.openai_key_hint,credits:Number(s.credit_balance),monthCredits:Number(spent),freeUsed:used,freeLimit:freeDailyCredits(),canStoreKeys:canStoreKeys()};
 }
 
-// 모델을 부르기 직전에 이용 방식을 정하고 한도를 확인한다. charge는 응답의 토큰 사용량으로 비용을 기록한다.
+// 모델 호출 한 건의 기록. 사용 내역 화면에 쓰며, 사용자 키는 서버가 비용을 알 수 없어 credits를 비운다.
+async function logUsage(db,userId,mode,feature,usage,credits,balanceAfter=null){
+  await db.query('INSERT INTO ai_usage_log(user_id,mode,feature,input_tokens,cached_input_tokens,output_tokens,credits,balance_after) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+    [userId,mode,feature,usage.input_tokens||0,usage.input_tokens_details?.cached_tokens||0,usage.output_tokens||0,credits,balanceAfter]);
+}
+
+// 모델을 부르기 직전에 이용 방식을 정하고 한도를 확인한다. charge는 응답의 토큰 사용량으로 비용과 사용 기록을 남긴다.
 export async function openAccess(pool,user,userId,feature){
   const s=await settings(pool,userId),mode=modeOf(user,s);
-  if(mode==='admin')return {mode,apiKey:undefined,charge:async()=>{}};
-  if(mode==='byok'){const apiKey=decryptKey(s.openai_key_encrypted);if(!apiKey)throw new AccessError(400,MESSAGES.key);return {mode,apiKey,charge:async()=>{}}}
+  if(mode==='admin')return {mode,apiKey:undefined,charge:async usage=>{if(usage)await logUsage(pool,userId,mode,feature,usage,usageCredits(usage))}};
+  if(mode==='byok'){const apiKey=decryptKey(s.openai_key_encrypted);if(!apiKey)throw new AccessError(400,MESSAGES.key);return {mode,apiKey,charge:async usage=>{if(usage)await logUsage(pool,userId,mode,feature,usage,null)}}}
   // 크레딧이 없으면 요금제를 켠 사용자도 무료 한도를 쓴다. 요금제를 켰다고 무료 사용자보다 못 쓰게 되지 않게 하기 위해서다.
   if(mode==='plan'&&Number(s.credit_balance)>0){
     return {mode,apiKey:undefined,charge:async usage=>{
-      const cost=usageCredits(usage);if(!cost)return;
-      const c=await pool.connect();
-      try{await c.query('BEGIN');await c.query('UPDATE user_ai_settings SET credit_balance=credit_balance-$2,updated_at=now() WHERE user_id=$1',[userId,cost]);
-        await c.query("INSERT INTO credit_ledger(user_id,delta,kind,feature,input_tokens,cached_input_tokens,output_tokens) VALUES($1,$2,'usage',$3,$4,$5,$6)",[userId,-cost,feature,usage.input_tokens||0,usage.input_tokens_details?.cached_tokens||0,usage.output_tokens||0]);await c.query('COMMIT')}
+      if(!usage)return;
+      const cost=usageCredits(usage),c=await pool.connect();
+      try{await c.query('BEGIN');
+        const balance=(await c.query('UPDATE user_ai_settings SET credit_balance=credit_balance-$2,updated_at=now() WHERE user_id=$1 RETURNING credit_balance',[userId,cost])).rows[0].credit_balance;
+        if(cost)await c.query("INSERT INTO credit_ledger(user_id,delta,kind,feature,input_tokens,cached_input_tokens,output_tokens,balance_after) VALUES($1,$2,'usage',$3,$4,$5,$6,$7)",[userId,-cost,feature,usage.input_tokens||0,usage.input_tokens_details?.cached_tokens||0,usage.output_tokens||0,balance]);
+        await logUsage(c,userId,'plan',feature,usage,cost,balance);await c.query('COMMIT')}
       catch(error){await c.query('ROLLBACK');throw error}finally{c.release()}
     }};
   }
   const day=kstDay(),used=(await pool.query('SELECT credits FROM ai_daily_usage WHERE user_id=$1 AND day=$2',[userId,day])).rows[0]?.credits||0;
   if(used>=freeDailyCredits())throw mode==='plan'?new AccessError(402,MESSAGES.credits):new AccessError(429,MESSAGES.free);
   return {mode:'free',apiKey:undefined,charge:async usage=>{
-    const cost=usageCredits(usage);if(!cost)return;
-    await pool.query('INSERT INTO ai_daily_usage(user_id,day,credits) VALUES($1,$2,$3) ON CONFLICT(user_id,day) DO UPDATE SET credits=ai_daily_usage.credits+EXCLUDED.credits',[userId,day,cost]);
+    if(!usage)return;
+    const cost=usageCredits(usage);
+    if(cost)await pool.query('INSERT INTO ai_daily_usage(user_id,day,credits) VALUES($1,$2,$3) ON CONFLICT(user_id,day) DO UPDATE SET credits=ai_daily_usage.credits+EXCLUDED.credits',[userId,day,cost]);
+    await logUsage(pool,userId,'free',feature,usage,cost);
   }};
+}
+
+// 사용 내역: 모델 호출 기록과 운영자 지급·조정을 시간순으로 합친 최근 100건, 무료 사용 최근 30일.
+export async function usageHistory(pool,userId){
+  const calls=(await pool.query('SELECT created_at,mode,feature,credits,balance_after,input_tokens,cached_input_tokens,output_tokens FROM ai_usage_log WHERE user_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100',[userId])).rows
+    .map(r=>({at:r.created_at,kind:'usage',mode:r.mode,feature:r.feature,credits:r.credits===null?null:-r.credits,balanceAfter:r.balance_after===null?null:Number(r.balance_after),tokens:{input:r.input_tokens,cachedInput:r.cached_input_tokens,output:r.output_tokens}}));
+  const grants=(await pool.query("SELECT created_at,kind,delta,balance_after FROM credit_ledger WHERE user_id=$1 AND kind<>'usage' ORDER BY created_at DESC,id DESC LIMIT 100",[userId])).rows
+    .map(r=>({at:r.created_at,kind:r.kind,mode:'plan',feature:null,credits:Number(r.delta),balanceAfter:r.balance_after===null?null:Number(r.balance_after),tokens:null}));
+  const entries=[...calls,...grants].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,100);
+  const days=(await pool.query("SELECT day::text AS day,credits FROM ai_daily_usage WHERE user_id=$1 AND day > $2::date - 30 ORDER BY day DESC",[userId,kstDay()])).rows;
+  return {entries,freeDays:days,freeLimit:freeDailyCredits()};
 }
 
 // 한도·키 문제는 사용자에게 그 이유를, 나머지는 각 기능의 기본 실패 문구를 보여준다.

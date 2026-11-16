@@ -23,7 +23,7 @@ const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // Reading-list items have a work but no PDF version yet.
 export async function getLibraryItem(pool,userId,id) {
   if(!isId(id))return null;
-  return (await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.updated_at,i.last_opened_at,i.deleted_at,i.in_reading_list,i.version_id IS NOT NULL AS has_pdf,
+  return (await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.updated_at,i.last_opened_at,i.last_page,i.deleted_at,i.in_reading_list,i.version_id IS NOT NULL AS has_pdf,
     v.id AS shared_version_id,v.origin,COALESCE(v.work_id,i.work_id) AS work_id,v.filename,v.extracted_text AS text,
     (SELECT json_build_object('url',wc.url,'siteName',wc.site_name,'capturedAt',wc.captured_at) FROM web_captures wc WHERE wc.library_item_id=i.id) AS "webCapture",
     -- 업로드한 PDF는 원문이 없으므로, 같은 논문의 arXiv 원문을 받아 두었으면 그것을 쓴다.

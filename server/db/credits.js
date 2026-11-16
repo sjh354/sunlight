@@ -17,8 +17,8 @@ try{
   const userId=users[0].id;
   if(command==='grant'){
     await db.query('BEGIN');
-    await db.query('INSERT INTO user_ai_settings(user_id,credit_balance) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET credit_balance=user_ai_settings.credit_balance+EXCLUDED.credit_balance,updated_at=now()',[userId,Number(amount)]);
-    await db.query("INSERT INTO credit_ledger(user_id,delta,kind) VALUES($1,$2,$3)",[userId,Number(amount),Number(amount)>=0?'grant':'adjust']);
+    const balance=(await db.query('INSERT INTO user_ai_settings(user_id,credit_balance) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET credit_balance=user_ai_settings.credit_balance+EXCLUDED.credit_balance,updated_at=now() RETURNING credit_balance',[userId,Number(amount)])).rows[0].credit_balance;
+    await db.query("INSERT INTO credit_ledger(user_id,delta,kind,balance_after) VALUES($1,$2,$3,$4)",[userId,Number(amount),Number(amount)>=0?'grant':'adjust',balance]);
     await db.query('COMMIT');
   }
   const balance=(await db.query('SELECT credit_balance FROM user_ai_settings WHERE user_id=$1',[userId])).rows[0]?.credit_balance??0;

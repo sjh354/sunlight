@@ -49,7 +49,9 @@ test('PostgreSQL user page saves the profile and AI settings and meters AI by pl
   // 프로필: 기본값, 저장, 범위 검사
   let me=await(await call(a,'/api/me')).json();assert.equal(me.profile.displayName,'');assert.equal(me.ai.mode,'free');assert.equal(me.ai.freeLimit,10);
   const profile={displayName:' 연구자 ',birthYear:1999,bio:'소개',currentWork:'실험',interests:['nlp','nlp',' rl '],systemPrompt:'짧게'};
-  assert.deepEqual(await(await call(a,'/api/me/profile','PUT',profile)).json(),{displayName:'연구자',birthYear:1999,bio:'소개',currentWork:'실험',interests:['nlp','rl'],systemPrompt:'짧게'});
+  assert.deepEqual(await(await call(a,'/api/me/profile','PUT',profile)).json(),{displayName:'연구자',birthYear:1999,researchField:'',careerStage:null,answerLevel:null,bio:'소개',currentWork:'실험',interests:['nlp','rl'],systemPrompt:'짧게'});
+  const extra=await(await call(a,'/api/me/profile','PUT',{...profile,researchField:'자연어처리',careerStage:'phd',answerLevel:'expert'})).json();assert.deepEqual([extra.researchField,extra.careerStage,extra.answerLevel],['자연어처리','phd','expert']);
+  for(const bad of [{careerStage:'king'},{answerLevel:'easy'},{researchField:'x'.repeat(101)}])assert.equal((await call(a,'/api/me/profile','PUT',{...profile,...bad})).status,400);
   assert.equal((await call(a,'/api/me/profile','PUT',{...profile,birthYear:1899})).status,400);
   assert.equal((await call(a,'/api/me/profile','PUT',{...profile,birthYear:Number(kstDay().slice(0,4))+1})).status,400);
   assert.equal((await call(a,'/api/me/profile','PUT',{...profile,bio:'x'.repeat(1001)})).status,400);
@@ -80,9 +82,25 @@ test('PostgreSQL user page saves the profile and AI settings and meters AI by pl
   assert.equal((await ask(a,pa,'q7')).status,200);assert.equal(seen.at(-1),'Bearer sk-server');
   me=await(await call(a,'/api/me')).json();assert.equal(me.ai.credits,94);assert.equal(me.ai.monthCredits,6);assert.equal(me.ai.keyHint,'1234');
   assert.deepEqual((await pool.query("SELECT delta,kind,feature,input_tokens,output_tokens FROM credit_ledger WHERE user_id=$1",[a])).rows,[{delta:'-6',kind:'usage',feature:'ask',input_tokens:1000,output_tokens:500}]);
+  // 사용 내역: 사용자 키로 쓴 요청도 보이되 크레딧은 비고, 요금제 사용은 잔액을, 운영자 지급은 +로 보인다.
+  await pool.query("INSERT INTO credit_ledger(user_id,delta,kind,balance_after) VALUES($1,100,'grant',100)",[a]);
+  const history=await(await call(a,'/api/me/usage')).json();
+  const byok=history.entries.find(e=>e.mode==='byok');assert.equal(byok.credits,null);assert.equal(byok.feature,'ask');assert.deepEqual(byok.tokens,{input:1000,cachedInput:0,output:500});
+  assert.deepEqual(history.entries.filter(e=>e.mode==='plan'&&e.kind==='usage').map(e=>[e.credits,e.balanceAfter]),[[-6,94]]);
+  assert.equal(history.entries.filter(e=>e.mode==='free').length,4);assert.ok(history.entries.some(e=>e.kind==='grant'&&e.credits===100));
+  assert.equal(history.freeDays[0].credits,12);assert.equal(history.freeLimit,10);
   assert.equal((await(await call(a,'/api/me/ai','PUT',{planEnabled:false})).json()).mode,'byok');
   assert.equal((await(await call(a,'/api/me/ai/key','DELETE')).json()).mode,'free');
 
+  // 마지막 화면 선택: 허용한 키와 값만 받고 기존 값에 합친다. 지우면 빈 값이 된다.
+  assert.deepEqual(await(await call(a,'/api/me/preferences')).json(),{});
+  assert.deepEqual(await(await call(a,'/api/me/preferences','PUT',{'library.sort':'title','reader.penWidth':5})).json(),{'library.sort':'title','reader.penWidth':5});
+  assert.deepEqual(await(await call(a,'/api/me/preferences','PUT',{'library.navWidth':300})).json(),{'library.sort':'title','reader.penWidth':5,'library.navWidth':300});
+  for(const bad of [{'library.sort':'random'},{'reader.penWidth':4},{'unknown.key':1},{}])assert.equal((await call(a,'/api/me/preferences','PUT',bad)).status,400);
+  assert.equal((await call(a,'/api/me/preferences','DELETE')).status,204);assert.deepEqual(await(await call(a,'/api/me/preferences')).json(),{});
+  // 마지막으로 읽은 쪽: 본인 항목만 저장한다.
+  assert.equal((await call(a,`/api/papers/${pa}/position`,'PUT',{page:12})).status,204);assert.equal((await pool.query('SELECT last_page FROM library_items WHERE id=$1',[pa])).rows[0].last_page,12);
+  assert.equal((await call(b,`/api/papers/${pa}/position`,'PUT',{page:3})).status,404);assert.equal((await call(a,`/api/papers/${pa}/position`,'PUT',{page:0})).status,400);
   // 운영자: 이메일은 대소문자를 가리지 않고, 차감·한도 없이 서버 키로 호출한다.
   for(let i=0;i<3;i++)assert.equal((await ask(b,pb,`owner ${i}`,'owner@example.com')).status,200);
   assert.equal((await(await call(b,'/api/me','GET',null,'owner@example.com')).json()).ai.mode,'admin');

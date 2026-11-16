@@ -4,6 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {resolve} from 'node:path';
 import {authRoutes} from '../auth.js';
 import {userRoutes} from './user-routes.js';
+import {pgSessions} from './sessions.js';
 import {emailHash} from './ai-access.js';
 import {postgresLibraryRoutes} from './library-routes.js';
 import {postgresPaperRoutes} from './paper-routes.js';
@@ -21,7 +22,7 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   if(process.env.PUBLIC_ORIGIN)app.set('trust proxy',1);
   app.get('/api/health',async(_req,res)=>{try{await pool.query('SELECT 1');res.json({ok:true});}catch{res.sendStatus(503);}});
   publicMetadataRoutes(app,pool);
-  const requireUser=authRoutes(app,authOptions);
+  const requireUser=authRoutes(app,{sessions:pgSessions(pool),...authOptions});
   app.use('/api',requireUser);
   app.use(express.static(resolve('dist')));
   app.get('/{*path}',(req,res,next)=>{if(req.path.startsWith('/api/'))return next();res.sendFile(resolve('dist/index.html'));});
@@ -39,10 +40,11 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   catalogRoutes(app,pool);
   libraryGraphRoutes(app,pool);
   metadataRoutes(app,pool);
-  postgresLibraryRoutes(app,pool);
+  postgresLibraryRoutes(app,pool,dataRoot);
   postgresSummaryRoute(app,pool);
   postgresAiRoutes(app,pool);
-  userRoutes(app,pool);
+  userRoutes(app,pool,{dataRoot,onAccountDeleted:subHash=>userIds.delete(subHash)});
   app.use((err,req,res,next)=>{console.error('request failed:',err.code||err.name);res.status(err.code==='LIMIT_FILE_SIZE'?413:400).json({error:err.code==='LIMIT_FILE_SIZE'?'파일 크기는 100MB 이하여야 합니다.':'요청을 처리하지 못했습니다.'});});
-  return {app,pool};
+  // 계정을 지우면 이 프로세스의 계정 ID 캐시에서도 뺀다. 같은 Google 계정으로 다시 로그인하면 새 계정을 만든다.
+  return {app,pool,forgetUser:subHash=>userIds.delete(subHash)};
 }

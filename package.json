@@ -8,7 +8,8 @@
     "server": "node server/index.js",
     "build": "vite build",
     "test": "node --test",
-    "credits": "node server/db/credits.js"
+    "credits": "node server/db/credits.js",
+    "account": "node server/db/accounts.js"
   },
   "keywords": [],
   "author": "",

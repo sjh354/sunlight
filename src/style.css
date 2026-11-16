@@ -222,5 +222,27 @@ textarea.me-input{height:auto;min-height:76px;padding:8px 10px;resize:vertical;l
 .admin-note svg{width:18px;height:18px;flex:none}
 .me-page .segmented button{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .me-page .segmented svg{width:14px;height:14px}
+.me-grid .wide.me-pair{display:grid;grid-template-columns:1fr 200px;gap:16px}
+.me-page select.me-input{padding-right:6px}
+.me-page .answer-level{align-self:flex-start}
+.me-page a.outline{text-decoration:none}
+.usage{margin-top:12px;border:1px solid var(--border);border-radius:8px;overflow-x:auto}
+.usage table{width:100%;min-width:0;border-collapse:collapse;font-size:12.5px}
+.usage th,.usage td,.usage td:first-child{padding:7px 10px;border:0;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap;font-weight:400;width:auto}
+.usage th{font-size:11.5px;color:var(--text-3)}
+.usage .num{text-align:right;font-variant-numeric:tabular-nums}
+.usage .plus{color:var(--link);font-weight:600}
+.usage h3{font-size:12px;margin:10px 10px 4px;color:var(--text-3)}
+.usage-empty{margin:6px 10px 10px}
+.export-list{display:flex;flex-direction:column;gap:12px}
+.delete-dialog h2{color:var(--danger)}
+.delete-dialog ul{margin:4px 0 12px;padding-left:18px;line-height:1.6;font-size:13px;color:var(--text-2)}
+.delete-heading{font-size:13px}
+.delete-dialog .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.danger-fill{background:var(--danger);color:#fff;border-radius:7px;padding:9px 14px}
+.danger-fill:disabled{opacity:.45;cursor:default}
+.resume-toast{position:fixed;z-index:12;left:50%;top:64px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;border-radius:8px;background:var(--surface);border:1px solid var(--border);box-shadow:0 8px 25px #0002;font-size:13px;white-space:nowrap}
+.resume-toast button{border:1px solid var(--border-strong);border-radius:6px;padding:4px 10px}
+.resume-toast button:hover{background:var(--surface-2)}
 @media(prefers-reduced-motion:reduce){.switch,.switch::after{transition:none}}
-@media(max-width:800px){.me-grid{grid-template-columns:1fr 90px}.me-section{padding:16px}.me-row.stack{flex-direction:column;align-items:stretch}.me-row.stack .segmented button{flex:1;justify-content:center}}
+@media(max-width:800px){.me-grid .wide.me-pair{grid-template-columns:1fr}.me-grid{grid-template-columns:1fr 90px}.me-section{padding:16px}.me-row.stack{flex-direction:column;align-items:stretch}.me-row.stack .segmented button{flex:1;justify-content:center}}
