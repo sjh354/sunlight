@@ -342,6 +342,28 @@ test('graph keeps the node shown in the details panel highlighted after clicking
   await node('Paper B').click();assert.deepEqual(await selected(),['Paper B']);
 });
 
+test('details panel keywords toggle tags and tag chips can be renamed in place',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:900}}),saved=[];
+  const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:['Multimodal Large Language Model'],folders:[],note:'',created_at:'2026-01-01'};
+  const metadata={authors:[],author_count:0,keywords:['multimodal large language model','vision transformer'],counts_by_year:[]};
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
+    if(path==='/api/papers/1/organization'&&method==='PUT'){saved.push(route.request().postDataJSON().tags);return route.fulfill({json:{}})}
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers'?[paper]:path==='/api/papers/1/metadata'?{metadata}:path==='/api/papers/1'?paper:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.locator('tbody tr td.date-cell').first().click();
+  const panel=page.locator('.library-details'),keyword=name=>panel.locator('.keyword-toggle').filter({hasText:name}),chips=()=>panel.locator('.tag-input .tag-text').allTextContents();
+  // 대소문자가 달라도 이미 태그에 있는 키워드는 −로 보인다.
+  await keyword('multimodal').waitFor();assert.equal(await keyword('multimodal').getAttribute('aria-pressed'),'true');assert.equal(await keyword('multimodal').locator('b').textContent(),'−');assert.equal(await keyword('vision').locator('b').textContent(),'+');
+  await keyword('vision').click();assert.deepEqual(await chips(),['Multimodal Large Language Model','vision transformer']);assert.equal(await keyword('vision').locator('b').textContent(),'−');
+  await keyword('multimodal').click();assert.deepEqual(await chips(),['vision transformer']);assert.equal(await keyword('multimodal').locator('b').textContent(),'+');
+  // 칩 글자를 눌러 고치고 Enter로 확정한다. Esc는 취소한다.
+  await panel.getByRole('button',{name:'vision transformer 태그 고치기'}).click();await panel.locator('.tag-edit').fill('ViT');await page.keyboard.press('Enter');
+  assert.deepEqual(await chips(),['ViT']);assert.equal(await keyword('vision').locator('b').textContent(),'+');
+  await panel.getByRole('button',{name:'ViT 태그 고치기'}).click();await panel.locator('.tag-edit').fill('Other');await page.keyboard.press('Escape');assert.deepEqual(await chips(),['ViT']);
+  await panel.getByRole('button',{name:'저장'}).click();await page.waitForTimeout(200);assert.deepEqual(saved,[['ViT']]);
+});
+
 test('PDF selection reader pen strokes save, survive reload, and can be erased',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());

@@ -12,7 +12,8 @@ function CitationBars({counts}){
 }
 
 // OpenAlex에서 모은 서지 정보(읽기 전용). 아직 모으지 않았으면 아무것도 보이지 않는다.
-export default function WorkMetadata({api,url}){
+// tags·onTags를 주면 키워드를 눌러 태그에 넣고 뺀다(대소문자 무시).
+export default function WorkMetadata({api,url,tags,onTags}){
   const [m,setM]=useState(null),[allAuthors,setAllAuthors]=useState(false),[fullAbstract,setFullAbstract]=useState(false);
   useEffect(()=>{let live=true;setM(null);api(url).then(r=>{if(live)setM(r.metadata)}).catch(()=>{});return()=>{live=false}},[url]);
   if(!m)return null;
@@ -26,7 +27,8 @@ export default function WorkMetadata({api,url}){
     {m.authors.length>0&&<div className="meta-row"><span className="field-label">저자</span><ul className="meta-authors">{authors.map((a,i)=><li key={i}>{a.name}{a.institutions.length>0&&<small> · {a.institutions.map(x=>x.name).join(', ')}</small>}</li>)}</ul>
       {more>0&&<small className="muted">외 {more}명 </small>}{m.authors.length>5&&<button type="button" className="text-button" onClick={()=>setAllAuthors(!allAuthors)}>{allAuthors?'접기':'더 보기'}</button>}</div>}
     {m.topic&&<div className="meta-row"><span className="field-label">분야</span><p>{[m.topic.field,m.topic.subfield,m.topic.name].filter(Boolean).join(' › ')}</p></div>}
-    {m.keywords.length>0&&<div className="meta-row"><span className="field-label">키워드</span><div className="tag-list">{m.keywords.map(k=><span key={k}>{k}</span>)}</div></div>}
+    {m.keywords.length>0&&<div className="meta-row"><span className="field-label">키워드</span><div className="tag-list">{m.keywords.map(k=>{if(!onTags)return <span key={k}>{k}</span>;const same=t=>t.toLowerCase()===k.toLowerCase(),on=tags.some(same);
+      return <button type="button" key={k} className={'keyword-toggle'+(on?' on':'')} aria-pressed={on} aria-label={`${k} 태그${on?'에서 빼기':'에 추가'}`} onClick={()=>onTags(on?tags.filter(t=>!same(t)):[...tags,k])}><span>{k}</span><b aria-hidden="true">{on?'−':'+'}</b></button>})}</div></div>}
     {(percentile||m.fwci!=null)&&<div className="meta-row"><span className="field-label">영향력</span><p>{percentile&&<>같은 해·분야 피인용 상위 {percentile}%</>}{percentile&&m.fwci!=null&&' · '}{m.fwci!=null&&<>FWCI {m.fwci.toFixed(2)}</>}</p></div>}
     {m.counts_by_year.length>1&&<div className="meta-row"><span className="field-label">연도별 피인용</span><CitationBars counts={m.counts_by_year}/></div>}
     {m.abstract&&<div className="meta-row"><span className="field-label">초록</span><p className={'meta-abstract'+(fullAbstract?'':' clamped')}>{m.abstract}</p>{m.abstract.length>280&&<button type="button" className="text-button" onClick={()=>setFullAbstract(!fullAbstract)}>{fullAbstract?'접기':'더 보기'}</button>}</div>}

@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useRef,useState} from 'react';
 import {Check,ChevronDown,Folder,Star,Tag,X} from 'lucide-react';
 
 // 같은 별을 다시 누르면 0점으로 되돌린다.
@@ -10,11 +10,15 @@ export function StarRating({value=0,onChange,label='별점'}){
 }
 
 // Enter·쉼표로 태그를 추가하고, 빈 입력에서 Backspace는 마지막 태그를 지운다.
+// 칩 글자를 누르면 그 자리에서 고친다: Enter·바깥 클릭으로 확정, Esc로 취소, 비우면 삭제, 이미 있는 이름이면 합친다.
 export function TagInput({tags,onChange,placeholder='태그 입력 후 Enter'}){
-  const [draft,setDraft]=useState('');
+  const [draft,setDraft]=useState(''),[editing,setEditing]=useState(null),cancel=useRef(false);
   function add(){const t=draft.trim().replace(/,$/,'').trim();setDraft('');if(t&&!tags.includes(t))onChange([...tags,t])}
-  return <div className="tag-input" onClick={e=>e.currentTarget.querySelector('input').focus()}>
-    {tags.map(t=><span className="tag-chip" key={t}>{t}<button type="button" aria-label={`${t} 태그 삭제`} onClick={()=>onChange(tags.filter(x=>x!==t))}><X/></button></span>)}
+  function rename(e,old){setEditing(null);if(cancel.current){cancel.current=false;return}const t=e.target.value.trim();if(t===old)return;onChange(t&&!tags.includes(t)?tags.map(x=>x===old?t:x):tags.filter(x=>x!==old))}
+  return <div className="tag-input" onClick={e=>e.currentTarget.querySelector('input[aria-label="태그 추가"]').focus()}>
+    {tags.map(t=>editing===t?<input key={t} className="tag-edit" aria-label={`${t} 태그 고치기`} defaultValue={t} size={Math.max(4,t.length)} autoFocus onClick={e=>e.stopPropagation()} onBlur={e=>rename(e,t)}
+      onKeyDown={e=>{if(e.nativeEvent.isComposing)return;if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}else if(e.key==='Escape'){cancel.current=true;e.currentTarget.blur()}}}/>
+      :<span className="tag-chip" key={t}><button type="button" className="tag-text" aria-label={`${t} 태그 고치기`} onClick={e=>{e.stopPropagation();setEditing(t)}}>{t}</button><button type="button" aria-label={`${t} 태그 삭제`} onClick={()=>onChange(tags.filter(x=>x!==t))}><X/></button></span>)}
     <input aria-label="태그 추가" value={draft} placeholder={tags.length?'':placeholder} onChange={e=>setDraft(e.target.value)} onBlur={add}
       onKeyDown={e=>{if(e.nativeEvent.isComposing)return;if(e.key==='Enter'||e.key===','){e.preventDefault();add()}else if(e.key==='Backspace'&&!draft&&tags.length)onChange(tags.slice(0,-1))}}/>
   </div>;
