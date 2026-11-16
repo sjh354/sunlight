@@ -326,6 +326,22 @@ test('graph pinch with two fingers zooms around the fingers',async t=>{
   const after=await scale();assert.ok(after>before*3.5&&after<=4,`scale ${before} -> ${after}`);
 });
 
+test('graph keeps the node shown in the details panel highlighted after clicking elsewhere',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1200,height:900}});
+  const graph={nodes:[{id:'a',title:'Paper A',citation_count:800,year:2020},{id:'b',title:'Paper B',citation_count:900,year:2021}],edges:[{source:'a',target:'b'}],unmatched:[],truncated:false};
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/library/graph'?graph:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.getByRole('button',{name:'그래프'}).click();
+  const canvas=page.locator('.graph-canvas'),node=name=>canvas.getByRole('button',{name,exact:true}),selected=()=>canvas.locator('g.selected').evaluateAll(els=>els.map(el=>el.getAttribute('aria-label')));
+  await node('Paper A').waitFor();await page.waitForTimeout(300);
+  await node('Paper A').click();await page.locator('.library-details').waitFor();
+  // 배경을 눌러 포커스가 노드를 떠나도 패널에 보이는 논문의 노드는 하이라이트가 남는다.
+  const b=await canvas.boundingBox();await page.mouse.click(b.x+8,b.y+8);
+  assert.deepEqual(await selected(),['Paper A']);assert.ok(await page.locator('.library-details').isVisible());
+  await node('Paper B').click();assert.deepEqual(await selected(),['Paper B']);
+});
+
 test('PDF selection reader pen strokes save, survive reload, and can be erased',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());

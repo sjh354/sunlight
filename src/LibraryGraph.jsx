@@ -17,7 +17,7 @@ export function yearColumns(years){
 }
 export const unmatchedStatus={linked:'인용 그래프에 연결됨',identifying:'식별자 확인 중',pending:'OpenAlex 연결 대기',not_found:'OpenAlex에서 찾지 못함',no_identifier:'DOI·arXiv 식별자 없음',failed:'연결 실패'};
 
-export default function LibraryGraph({api,onSelect,revision,tags=[],folders=[]}){
+export default function LibraryGraph({api,onSelect,selected,revision,tags=[],folders=[]}){
  // 태그·폴더 필터는 고르는 즉시 그 논문들만 시작점으로 다시 불러온다.
  const [tagFilter,setTagFilter]=useState([]),[folderFilter,setFolderFilter]=useState([]),scope=[...tagFilter.map(t=>'&tag='+encodeURIComponent(t)),...folderFilter.map(f=>'&folder='+f)].join('');
  // 마지막으로 적용한 탐색 설정과 배치 방식은 계정에 기억한다.
@@ -47,7 +47,9 @@ export default function LibraryGraph({api,onSelect,revision,tags=[],folders=[]})
  function tick(){for(const n of graph.current.nodes){const c=columnOf.current.get(n.year);if(c)n.x=Math.max(c.left+14,Math.min(c.right-14,n.x))}draw()}
  // 시뮬레이션 틱마다 React로 노드 수백 개를 다시 그리면 이동·확대가 끊기므로 좌표만 DOM에 직접 반영한다.
  function draw(){const {nodes,edges}=graph.current;edges.forEach((e,i)=>{const l=lineEls.current[i];if(l){l.setAttribute('x1',e.source.x);l.setAttribute('y1',e.source.y);l.setAttribute('x2',e.target.x);l.setAttribute('y2',e.target.y)}});nodes.forEach((n,i)=>nodeEls.current[i]?.setAttribute('transform',`translate(${n.x} ${n.y})`))}
- const content=useMemo(()=>shape&&<>{shape.edges.map((e,i)=><line key={i} ref={el=>{lineEls.current[i]=el}} x1={e.source.x} y1={e.source.y} x2={e.target.x} y2={e.target.y} style={{stroke:'var(--border-strong)'}} strokeWidth="1" markerEnd="url(#graph-arrow)"/>)}{shape.nodes.map((n,i)=><g key={n.id} ref={el=>{nodeEls.current[i]=el}} transform={`translate(${n.x||0} ${n.y||0})`} onPointerDown={e=>down(e,n)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select.current(n)}}} tabIndex="0" role="button" aria-label={n.title}><title>{n.title} · 피인용 {n.citation_count}{n.percentile!=null&&` · 상위 ${Math.max(1,Math.round((1-n.percentile)*100))}%`}</title>{n.paper?<rect x={-radius(n)-1} y={-radius(n)-1} width={radius(n)*2+2} height={radius(n)*2+2} rx="4" style={n.paper.in_reading_list?{fill:'var(--reading-node)',stroke:'var(--primary)',strokeWidth:2,strokeDasharray:'3 2'}:{fill:'var(--primary)'}}/>:<circle r={radius(n)} style={{fill:'var(--accent)'}}/>}</g>)}</>,[shape]);
+ // 논문 정보 패널에 보이는 논문의 노드는 포커스가 다른 곳으로 옮겨 가도 하이라이트를 유지한다.
+ const isSelected=n=>Boolean(selected&&(n.paper?!selected.external&&selected.id===n.paper.id:selected.external&&selected.id===n.id));
+ const content=useMemo(()=>shape&&<>{shape.edges.map((e,i)=><line key={i} ref={el=>{lineEls.current[i]=el}} x1={e.source.x} y1={e.source.y} x2={e.target.x} y2={e.target.y} style={{stroke:'var(--border-strong)'}} strokeWidth="1" markerEnd="url(#graph-arrow)"/>)}{shape.nodes.map((n,i)=><g key={n.id} ref={el=>{nodeEls.current[i]=el}} transform={`translate(${n.x||0} ${n.y||0})`} className={isSelected(n)?'selected':undefined} onPointerDown={e=>down(e,n)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select.current(n)}}} tabIndex="0" role="button" aria-label={n.title}><title>{n.title} · 피인용 {n.citation_count}{n.percentile!=null&&` · 상위 ${Math.max(1,Math.round((1-n.percentile)*100))}%`}</title>{n.paper?<rect x={-radius(n)-1} y={-radius(n)-1} width={radius(n)*2+2} height={radius(n)*2+2} rx="4" style={n.paper.in_reading_list?{fill:'var(--reading-node)',stroke:'var(--primary)',strokeWidth:2,strokeDasharray:'3 2'}:{fill:'var(--primary)'}}/>:<circle r={radius(n)} style={{fill:'var(--accent)'}}/>}</g>)}</>,[shape,selected]);
  // The SVG uses pixel units; the graph origin sits at the canvas center plus the pan offset.
  useEffect(()=>{const node=svg.current;if(!node)return;
   const observer=new ResizeObserver(()=>setSize({width:node.clientWidth,height:node.clientHeight}));observer.observe(node);
