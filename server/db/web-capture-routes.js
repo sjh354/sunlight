@@ -1,14 +1,12 @@
-import {inTransaction} from './transaction.js';
+import {withPdfStore} from './pdf-store.js';
 import {isId} from './id.js';
 import multer from 'multer';
 import {randomUUID} from 'node:crypto';
-import {closeSync,copyFileSync,existsSync,mkdirSync,openSync,readSync,renameSync,rmSync} from 'node:fs';
+import {closeSync,mkdirSync,openSync,readSync,rmSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {fileHash,lockCatalog} from './catalog.js';
 import {MAX_PDF_BYTES} from './paper-routes.js';
-import {dropUnusedVersions,removeFiles} from './account-data.js';
 
 const run=promisify(execFile);
 const KINDS=new Set(['figure','table','equation','code']);
@@ -44,10 +42,8 @@ export function webCaptureRoutes(app,pool,root){
    if(!temp||typeof url!=='string'||!parsed||!['http:','https:'].includes(parsed.protocol)||parsed.username||parsed.password||url.length>2000||typeof title!=='string'||!title.trim()||title.length>500||typeof siteName!=='string'||siteName.length>255||typeof contentHash!=='string'||!/^[0-9a-f]{64}$/.test(contentHash)||typeof capturedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(capturedAt)||!Number.isFinite(Date.parse(capturedAt)))return res.status(400).json({error:'캡처 정보를 확인해 주세요.'});
    const fd=openSync(temp,'r');let valid;try{const head=Buffer.alloc(5);readSync(fd,head,0,5,0);valid=head.equals(Buffer.from('%PDF-'))}finally{closeSync(fd)}
    if(!valid)return res.status(400).json({error:'유효한 PDF 파일이 필요합니다.'});
-   const hash=await fileHash(temp);
    const text=await run('pdftotext',[temp,'-'],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:30000}).then(r=>r.stdout.slice(0,1000000),()=> '');
-   let createdFile=null;let result;try{
-    result=await inTransaction(pool,async c=>{
+   const result=await withPdfStore(pool,root,async(c,store)=>{
     // 같은 주소는 서재 항목 하나로 유지한다(planning/web-capture.md). 같은 사용자·주소의 동시 업로드는 이 잠금으로 줄을 세운다.
     await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([req.userId,url])]);
     const structureJson=structure?JSON.stringify(structure):null;
@@ -61,10 +57,7 @@ export function webCaptureRoutes(app,pool,root){
         (SELECT count(*) FROM ink_strokes WHERE library_item_id=$1)::int AS ink,(SELECT count(*) FROM figure_explanations WHERE library_item_id=$1)::int AS figures`,[existing.id])).rows[0];
       if(Object.values(marks).some(Boolean))return {status:'confirm',itemId:existing.id,marks};
     }
-    await lockCatalog(c);
-    const work=randomUUID(),version=randomUUID(),item=existing?.id||randomUUID(),filename=`${hash}.pdf`,path=resolve(dir,filename);
-    if(existsSync(path)){if(await fileHash(path)!==hash)throw Error('Stored PDF hash mismatch')}
-    else{const staging=resolve(dir,`.${randomUUID()}.tmp`);try{copyFileSync(temp,staging);renameSync(staging,path);createdFile=path}finally{rmSync(staging,{force:true})}}
+    const {hash,filename}=await store.save(temp),work=randomUUID(),version=randomUUID(),item=existing?.id||randomUUID();
     await c.query("INSERT INTO works(id,title) VALUES($1,'')",[work]);
     await c.query("INSERT INTO versions(id,work_id,pdf_hash,filename,extracted_text,origin) VALUES($1,$2,$3,$4,$5,'web')",[version,work,hash,filename,text]);
     await c.query("SELECT set_config('sunlight.web_capture_insert','1',true)");
@@ -74,24 +67,13 @@ export function webCaptureRoutes(app,pool,root){
       await c.query('UPDATE web_captures SET site_name=$2,content_hash=$3,captured_at=$4,structure=$5 WHERE library_item_id=$1',[item,siteName,contentHash,capturedAt,structureJson]);
       for(const table of ['highlights','annotations','ink_strokes','figure_explanations','private_translations'])await c.query(`DELETE FROM ${table} WHERE library_item_id=$1`,[item]);
       if(existing.content_hash!==contentHash)await c.query('DELETE FROM private_summaries WHERE library_item_id=$1',[item]);
-      const files=await dropUnusedVersions(c,[existing]);
-      return {status:'updated',itemId:item,files:files.filter(f=>f!==filename)};
+      await store.dropUnused([existing]);
+      return {status:'updated',itemId:item};
     }
     await c.query('INSERT INTO library_items(id,user_id,version_id,title) VALUES($1,$2,$3,$4)',[item,req.userId,version,title.trim()]);
     await c.query('INSERT INTO web_captures(library_item_id,url,site_name,content_hash,captured_at,structure) VALUES($1,$2,$3,$4,$5,$6)',[item,url,siteName,contentHash,capturedAt,structureJson]);
     return {status:'created',itemId:item};
-    });
-    createdFile=null;
-   }catch(error){
-    if(createdFile)try{
-      await inTransaction(pool,async c=>{await lockCatalog(c);
-      const references=await c.query('SELECT 1 FROM versions WHERE filename=$1 LIMIT 1',[`${hash}.pdf`]);
-      if(!references.rowCount&&existsSync(createdFile)&&await fileHash(createdFile)===hash)rmSync(createdFile);
-      });
-    }catch(cleanupError){console.error('web capture cleanup failed:',cleanupError.code||cleanupError.name)}
-    throw error
-   }
-   if(result.files){await removeFiles(pool,root,result.files);delete result.files}
+   });
    return res.status(result.status==='created'?201:result.status==='confirm'?409:200).json(result);
   }catch(error){console.error('web capture import failed:',error.code||error.name);return res.status(500).json({error:'웹 문서를 저장하지 못했습니다.'})}
   finally{if(temp)rmSync(temp,{force:true})}
