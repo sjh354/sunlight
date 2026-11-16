@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../server/env.js';
 import pg from 'pg';
 import {createReadStream} from 'node:fs';
 import {createInterface} from 'node:readline';

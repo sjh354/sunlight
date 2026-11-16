@@ -1,7 +1,7 @@
 // 운영자용 계정 명령. 허용 목록에서 뺀 계정을 90일 보관 기한 전에 바로 지울 때 쓴다.
 //   node server/db/accounts.js delete <이메일>
-// 이메일은 해시로만 찾는다. 서버의 계정 캐시는 다시 시작할 때 비워지며, 그 전에 같은 계정으로 요청이 와도 세션이 지워져 로그인이 필요하다.
-import 'dotenv/config';
+// 이메일은 해시로만 찾는다. 계정 삭제로 세션을 지우며, 이후 로그인할 때 서버의 계정 캐시도 비운다.
+import '../env.js';
 import {resolve} from 'node:path';
 import pg from 'pg';
 import {emailHash} from './ai-access.js';

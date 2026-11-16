@@ -15,11 +15,12 @@ export function authRoutes(app, { client=new OAuth2Client(process.env.GOOGLE_CLI
  const allowed=String(allowedEmails||'').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean);
  const cookieOptions={secure:Boolean(process.env.PUBLIC_ORIGIN?.startsWith('https://')),httpOnly:true,sameSite:'lax',path:'/',maxAge:7*24*60*60*1000};
  const configured=Boolean(clientId&&clientSecret);
- const user=req=>{const id=cookies(req).sunlight_session;return id?sessions.get(id):null};
+ const user=async req=>{const id=cookies(req).sunlight_session,profile=id?await sessions.get(id):null;return profile&&(!allowed.length||allowed.includes(String(profile.email||'').toLowerCase()))?profile:null};
  app.get('/api/auth/session',async(req,res,next)=>{try{res.json({user:await user(req),configured})}catch(error){next(error)}});
  app.get('/api/auth/google',(req,res)=>{
   if(!configured)return res.status(503).send('Google OAuth 설정이 필요합니다.');
   for(const [key,value] of pending)if(value.expires<Date.now())pending.delete(key);
+  if(pending.size>=10000)return res.status(503).send('로그인 요청이 많습니다. 잠시 후 다시 시도해 주세요.');
   const state=token(),nonce=token();pending.set(state,{nonce,expires:Date.now()+10*60*1000});
   res.cookie('sunlight_oauth',state,{...cookieOptions,maxAge:10*60*1000});
   res.redirect(client.generateAuthUrl({scope:['openid','email','profile'],state,nonce}));

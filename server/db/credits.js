@@ -2,7 +2,7 @@
 //   node server/db/credits.js show <이메일>
 //   node server/db/credits.js grant <이메일> <크레딧>   (1 크레딧 = 모델 API 비용 $0.001, 음수면 회수)
 // 이메일은 해시로만 찾는다. 해당 계정이 이 기능 배포 뒤 한 번 이상 로그인해야 찾을 수 있다.
-import 'dotenv/config';
+import '../env.js';
 import pg from 'pg';
 import {emailHash} from './ai-access.js';
 

@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../env.js';
 import pg from 'pg';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';

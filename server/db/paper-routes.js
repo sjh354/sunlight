@@ -1,3 +1,5 @@
+import {inTransaction} from './transaction.js';
+import {isId} from './id.js';
 import multer from 'multer';
 import {randomUUID} from 'node:crypto';
 import {closeSync,createWriteStream,mkdirSync,openSync,readSync,rmSync} from 'node:fs';
@@ -20,7 +22,6 @@ const tooLarge='파일 크기는 100MB 이하여야 합니다.';
 const isPdf=path=>{const fd=openSync(path,'r');try{const head=Buffer.alloc(5);readSync(fd,head,0,5,0);return head.equals(Buffer.from('%PDF-'))}finally{closeSync(fd)}};
 // LaTeX source is only needed by server-side AI routes; the reader gets just its caption and display-equation lists (GET /api/papers/:id).
 const withoutSource=({source_text,...paper})=>paper;
-const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 // 논문 정보 패널의 식별자 링크·피인용·인용 그래프 연결 상태.
 export async function paperInfo(pool,paper){
   const work=paper.work_id&&(await pool.query(`SELECT w.citation_count,${identifierOf('doi','w')} AS doi,${identifierOf('arxiv','w')} AS arxiv_id,${identifierOf('openalex','w')} AS openalex_id,j.status,ij.status AS identity_status
@@ -71,9 +72,7 @@ export function postgresPaperRoutes(app,pool,root) {
       const info=await run('pdfinfo',[temp],{encoding:'utf8',maxBuffer:1024*1024,timeout:10000}).catch(error=>error);
       const identity=arxivId?{arxivId,...knownMetadata}:await identifyArxiv(content);
       const meta=identity.doi?identity:await verifiedDoi(content)||await lookupDoi(info.stdout||'',content);
-      const c=await pool.connect();
-      try {
-        await c.query('BEGIN');
+      const itemId=await inTransaction(pool,async c=>{
         const verifiedTitle=meta?.title||identity.title||'';
         const v=await addVersion(c,sharedRoot,{path:temp,hash},{title:verifiedTitle,text:content,sourceText,arxivId:identity.arxivId,doi:meta?.doi,origin:arxivId?'arxiv':'upload'});
         // 공용 레지스트리 제목은 외부에서 확인한 값만 쓰고, PDF 자체 제목은 개인 서재 표시에만 쓴다.
@@ -81,8 +80,9 @@ export function postgresPaperRoutes(app,pool,root) {
         const id=await addToLibrary(c,userId,v,{arxivId:identity.arxivId,metaTitle:verifiedTitle||documentTitle,title});
         // 확인하지 못한 arXiv ID나 PDF 제목이 있으면 식별 확인 큐가 나중에 다시 확인한다.
         if(arxivCandidate(content)||documentTitle)await enqueueIdentity(c,v.work_id,documentTitle);
-        await c.query('COMMIT');return withoutSource(await getPaper(pool,userId,id));
-      }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}
+        return id;
+      });
+      return withoutSource(await getPaper(pool,userId,itemId));
     } finally {rmSync(temp,{force:true});}
   }
   app.get('/api/config',(_,res)=>res.json({ai:process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY),model:process.env.OPENAI_MODEL||'gpt-6-luna'}));
@@ -103,15 +103,13 @@ export function postgresPaperRoutes(app,pool,root) {
       if(!/^(\d{4}\.\d{4,5}(v\d+)?|[a-z-]+(\.[A-Z]{2})?\/\d{7}(v\d+)?)$/.test(id))throw new Error('올바른 arXiv ID 또는 주소를 입력해 주세요.');
       // A PDF fetched from arXiv before is shared; uploaded PDFs never are.
       if(!/v\d+$/.test(id)){
-        const c=await pool.connect();
-        try {
-          await c.query('BEGIN');await lockCatalog(c);
+        const itemId=await inTransaction(pool,async c=>{
+          await lockCatalog(c);
           const v=(await c.query(`SELECT v.id,v.work_id,w.title FROM versions v JOIN works w ON w.id=v.work_id JOIN work_identifiers wi ON wi.work_id=v.work_id
             WHERE wi.kind='arxiv' AND wi.value=$1 AND v.origin='arxiv' ORDER BY v.id LIMIT 1`,[id.toLowerCase()])).rows[0];
-          const itemId=v&&await addToLibrary(c,req.userId,v,{arxivId:id,metaTitle:v.title,title:`arXiv ${id}`});
-          await c.query('COMMIT');
-          if(itemId)return res.status(201).json(withoutSource(await getPaper(pool,req.userId,itemId)));
-        } catch(error) {await c.query('ROLLBACK');throw error;} finally {c.release();}
+          return v&&await addToLibrary(c,req.userId,v,{arxivId:id,metaTitle:v.title,title:`arXiv ${id}`});
+        });
+        if(itemId)return res.status(201).json(withoutSource(await getPaper(pool,req.userId,itemId)));
       }
       const response=await fetch(`https://arxiv.org/pdf/${id}`,{signal:AbortSignal.timeout(120000),redirect:'error'});
       if(!response.ok)throw new Error('arXiv에서 논문을 가져오지 못했습니다.');

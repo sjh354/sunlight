@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../env.js';
 import {readFileSync} from 'node:fs';
 import pg from 'pg';
 import {headerTitle} from '../metadata.js';

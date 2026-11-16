@@ -1,6 +1,6 @@
+import {isId} from './id.js';
 import { getLibraryItem } from './paper-routes.js';
 
-const isId=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 export const identifierOf=(kind,alias)=>`(SELECT value FROM work_identifiers WHERE work_id=${alias}.id AND kind='${kind}' ORDER BY value LIMIT 1)`;
 
 export function catalogRoutes(app,pool) {
