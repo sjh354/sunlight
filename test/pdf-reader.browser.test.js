@@ -364,6 +364,26 @@ test('details panel keywords toggle tags and tag chips can be renamed in place',
   await panel.getByRole('button',{name:'저장'}).click();await page.waitForTimeout(200);assert.deepEqual(saved,[['ViT']]);
 });
 
+test('papers added while a folder is open go into that folder and keep their tags',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:900}}),folder='11111111-2222-4333-8444-555555555555',puts=[];
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
+    if(method==='PUT'&&path.endsWith('/organization')){puts.push([path.split('/')[3],route.request().postDataJSON()]);return route.fulfill({json:{}})}
+    if(path.endsWith('/organization'))return route.fulfill({json:{folders:[],tags:['kept']}});
+    const json=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'?[{id:folder,name:'Vision'}]:path==='/api/import/arxiv'?{id:'2'}:path==='/api/reading-list'?{id:'3'}
+      :path==='/api/catalog'?[{id:'W1',title:'Catalog paper',citation_count:1,openalex_id:'https://openalex.org/W1'}]:path==='/api/papers/2'?{id:'2',title:'Imported',has_pdf:false,tags:[],folders:[folder]}:[];
+    return route.fulfill({json})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.getByRole('button',{name:'Vision'}).click();
+  await page.getByRole('button',{name:'논문 추가'}).click();await page.getByRole('menuitem',{name:/공용 논문 검색/}).click();
+  await page.locator('#catalog-search').fill('vision');await page.getByRole('button',{name:'검색',exact:true}).click();await page.getByRole('button',{name:'읽을 목록에 추가'}).click();
+  await page.getByRole('status').waitFor();assert.deepEqual(puts,[['3',{folders:[folder],tags:['kept']}]]);
+  await page.getByRole('dialog').getByRole('button',{name:'닫기'}).click();
+  await page.getByRole('button',{name:'논문 추가'}).click();await page.getByRole('menuitem',{name:/arXiv에서 가져오기/}).click();
+  await page.locator('#arxiv').fill('1706.03762');await page.getByRole('button',{name:'가져오기',exact:true}).click();
+  await page.waitForURL(/\/paper\/2$/);assert.deepEqual(puts.at(-1),['2',{folders:[folder],tags:['kept']}]);
+});
+
 test('PDF selection reader pen strokes save, survive reload, and can be erased',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
