@@ -82,3 +82,47 @@ test('web captures isolate duplicate PDFs and personal data',{skip:!url},async()
   assert.equal((await fetch(`${base}/api/papers/${b.itemId}`,{headers:{'test-user':'1'}})).status,200);assert.equal((await fetch(`${base}/api/papers/${c.itemId}`)).status,200);
  }finally{if(old===undefined)delete process.env.SUNLIGHT_AI;else process.env.SUNLIGHT_AI=old;if(server)await new Promise(r=>server.close(r));await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});rmSync(dir,{recursive:true,force:true})}
 });
+
+test('saving the same address again replaces the capture, keeps notes and asks before dropping page marks',{skip:!url},async()=>{
+ const name=`sunlight_web_replace_${process.pid}`,admin=new pg.Client({connectionString:url}),target=new URL(url),dir=mkdtempSync(join(tmpdir(),'sunlight-web-replace-'));target.pathname=`/${name}`;
+ let pool,server;
+ try{
+  await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
+  const user=randomUUID();await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2)',[user,'e'.repeat(64)]);
+  const app=express();app.use(express.json());app.use((req,_res,next)=>{req.userId=user;next()});webCaptureRoutes(app,pool,dir);
+  server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base=`http://127.0.0.1:${server.address().port}`;
+  const post=async({hash='a'.repeat(64),pdf='%PDF-1.4\nfirst\n%%EOF',shape=structure,mode}={})=>{
+   const body=new FormData();body.append('file',new Blob([pdf],{type:'application/pdf'}),'capture.pdf');
+   for(const [k,v] of Object.entries({url:'https://example.com/axion',title:'Axion',siteName:'Example',contentHash:hash,capturedAt:'2026-11-16T12:00:00Z',structure:JSON.stringify(shape),...(mode?{mode}:{})}))body.append(k,v);
+   const response=await fetch(`${base}/api/import/web`,{method:'POST',body});return {code:response.status,...await response.json()};
+  };
+  const file=pdf=>join(dir,'shared',createHash('sha256').update(pdf).digest('hex')+'.pdf'),one=async(sql,params)=>(await pool.query(sql,params)).rows[0];
+  const first=await post();assert.equal(first.code,201);const item=first.itemId;
+  await pool.query("UPDATE library_items SET note='내 노트',rating=4 WHERE id=$1",[item]);await pool.query("INSERT INTO paper_tags(library_item_id,tag) VALUES($1,'agent')",[item]);
+  await pool.query("INSERT INTO private_summaries(library_item_id,mode,short_summary,summary) VALUES($1,'m','짧은','요약')",[item]);
+  // 본문과 구조가 같으면 바꾸지 않는다.
+  assert.deepEqual(await post(),{code:200,status:'unchanged',itemId:item});
+  // 레이아웃만 바뀌면(구조 정보가 다름) 같은 항목을 새 PDF로 바꾸고, 노트·태그·별점과 요약은 남기며 예전 판본과 파일을 지운다.
+  const oldVersion=(await one('SELECT version_id FROM library_items WHERE id=$1',[item])).version_id,second='%PDF-1.4\nsecond\n%%EOF';
+  assert.deepEqual(await post({pdf:second,shape:{...structure,width:900}}),{code:200,status:'updated',itemId:item});
+  const after=await one("SELECT i.version_id,i.note,i.rating,v.pdf_hash,w.structure->>'width' AS width FROM library_items i JOIN versions v ON v.id=i.version_id JOIN web_captures w ON w.library_item_id=i.id WHERE i.id=$1",[item]);
+  assert.notEqual(after.version_id,oldVersion);assert.deepEqual([after.note,after.rating,after.width],['내 노트',4,'900']);assert.equal(after.pdf_hash,createHash('sha256').update(second).digest('hex'));
+  assert.equal((await one('SELECT count(*)::int n FROM versions WHERE id=$1',[oldVersion])).n,0);assert.equal(existsSync(file('%PDF-1.4\nfirst\n%%EOF')),false);assert.equal(existsSync(file(second)),true);
+  assert.equal((await one('SELECT count(*)::int n FROM paper_tags WHERE library_item_id=$1',[item])).n,1);assert.equal((await one('SELECT count(*)::int n FROM private_summaries WHERE library_item_id=$1',[item])).n,1);
+  // 하이라이트가 있으면 본문이 바뀌어도 먼저 묻는다. 묻는 동안에는 아무것도 바꾸지 않는다.
+  await pool.query("INSERT INTO highlights(id,library_item_id,page,selected_text,rects,color) VALUES($1,$2,1,'key','[]','yellow')",[randomUUID(),item]);
+  const ask=await post({hash:'b'.repeat(64),pdf:'%PDF-1.4\nthird\n%%EOF'});
+  assert.deepEqual(ask,{code:409,status:'confirm',itemId:item,marks:{highlights:1,annotations:0,ink:0,figures:0}});
+  assert.equal((await one('SELECT version_id FROM library_items WHERE id=$1',[item])).version_id,after.version_id);
+  // 바꾸기: 하이라이트와 (본문이 바뀌었으므로) 요약을 지우고, 노트는 남긴다.
+  assert.deepEqual(await post({hash:'b'.repeat(64),pdf:'%PDF-1.4\nthird\n%%EOF',mode:'replace'}),{code:200,status:'updated',itemId:item});
+  assert.equal((await one('SELECT count(*)::int n FROM highlights WHERE library_item_id=$1',[item])).n,0);assert.equal((await one('SELECT count(*)::int n FROM private_summaries WHERE library_item_id=$1',[item])).n,0);
+  assert.equal((await one('SELECT note FROM library_items WHERE id=$1',[item])).note,'내 노트');assert.equal((await one('SELECT content_hash FROM web_captures WHERE library_item_id=$1',[item])).content_hash,'b'.repeat(64));
+  // 따로 저장: 새 항목을 만들고, 다음 비교는 가장 최근 항목을 기준으로 한다. 잘못된 방식은 거부한다.
+  const separate=await post({hash:'c'.repeat(64),pdf:'%PDF-1.4\nfourth\n%%EOF',mode:'new'});assert.equal(separate.code,201);assert.notEqual(separate.itemId,item);
+  assert.deepEqual(await post({hash:'c'.repeat(64),pdf:'%PDF-1.4\nfifth\n%%EOF'}),{code:200,status:'unchanged',itemId:separate.itemId});
+  assert.equal((await post({mode:'merge'})).code,400);
+ }finally{
+  if(server)await new Promise(r=>server.close(r));await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});rmSync(dir,{recursive:true,force:true});
+ }
+});
