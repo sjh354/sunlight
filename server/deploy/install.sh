@@ -18,6 +18,7 @@ if [[ -f "$marker" ]]; then
   [[ -f "$release/ink-style-v1" ]] || pending+=(ink-style-v1:migrate-ink-style.js)
   [[ -f "$release/reading-list-v1" ]] || pending+=(reading-list-v1:migrate-reading-list.js)
   [[ -f "$release/user-settings-v1" ]] || pending+=(user-settings-v1:migrate-user-settings.js)
+  [[ -f "$release/folder-tree-v1" ]] || pending+=(folder-tree-v1:migrate-folder-tree.js)
   ((${#pending[@]})) || exit 0
   image="$(sed -n 's/^IMAGE_APP=//p' "$release/current.env")"
   [[ "$image" == ghcr.io/sjh354/sunlight@sha256:* ]] || { echo 'Invalid candidate image.' >&2; exit 1; }
