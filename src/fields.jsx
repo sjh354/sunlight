@@ -1,5 +1,6 @@
 import React,{useRef,useState} from 'react';
 import {Check,ChevronDown,Folder,Star,Tag,X} from 'lucide-react';
+import {folderTree} from './folders.js';
 
 // 같은 별을 다시 누르면 0점으로 되돌린다.
 export function StarRating({value=0,onChange,label='별점'}){
@@ -36,7 +37,7 @@ function Menu({className,trigger,label,children}){
 // 네이티브 select 대신 쓰는 단일 선택 메뉴. options: [{value,label}], icon은 고른 값 앞에 붙는다.
 export function Dropdown({label,value,options,onChange,className='',icon=null}){
   const current=options.find(o=>o.value===value);
-  return <Menu className={className} label={`${label}: ${current?.text||current?.label}`} trigger={<>{icon}{current?.label}</>}>{close=>options.map(o=><button type="button" key={o.value} role="menuitemradio" aria-checked={o.value===value} onClick={()=>{close();if(o.value!==value)onChange(o.value)}}>{o.label}</button>)}</Menu>;
+  return <Menu className={className} label={`${label}: ${current?.text||current?.label}`} trigger={<>{icon}<span className="dropdown-label">{current?.label}</span></>}>{close=>options.map(o=><button type="button" key={o.value} role="menuitemradio" aria-checked={o.value===value} onClick={()=>{close();if(o.value!==value)onChange(o.value)}}>{o.label}</button>)}</Menu>;
 }
 
 const starsAtLeast=n=><span className="stars-at-least">≥ <Star/> × {n}</span>;
@@ -59,5 +60,5 @@ export function TagFilter({tags,selected,onChange}){
 }
 
 export function FolderFilter({folders,selected,onChange}){
-  return <ChipFilter icon={<Folder/>} name="폴더" options={folders.map(f=>({value:f.id,label:f.name}))} selected={selected} onChange={onChange}/>;
+  return <ChipFilter icon={<Folder/>} name="폴더" options={folderTree(folders).map(f=>({value:f.id,label:f.path}))} selected={selected} onChange={onChange}/>;
 }

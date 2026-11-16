@@ -36,6 +36,8 @@ npm run credits -- grant user@example.com 1000
 
 기존 DB에는 백업 후 `node server/db/migrate-user-settings.js`로 사용자 페이지·세션 테이블을 추가합니다. 자동 배포는 백업 후 이관을 실행합니다(표식 `user-settings-v1`).
 
+폴더 안에 폴더를 두고 논문을 폴더 하나에만 넣으려면 기존 DB에 백업 후 `node server/db/migrate-folder-tree.js`를 실행합니다(다시 실행해도 안전). 한 논문이 두 폴더 이상에 들어 있으면 이관이 실패하고 아무것도 바뀌지 않습니다. 자동 배포는 백업 후 이관을 실행합니다(표식 `folder-tree-v1`).
+
 AI 기능을 사용하면 선택된 본문과 논문 텍스트 일부가 OpenAI API로 전송되며 사용량이 과금될 수 있습니다. 키는 서버에서만 읽고 `.env`는 Git에서 제외됩니다. 문서 데이터는 `.data/`에 저장됩니다.
 
 ## 웹 문서 캡처

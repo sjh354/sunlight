@@ -1,7 +1,8 @@
 import React,{useState} from 'react';
 import {Link} from 'react-router-dom';
 import {BookOpen,ExternalLink,X,ChevronDown} from 'lucide-react';
-import {StarRating,TagInput} from './fields.jsx';
+import {Dropdown,StarRating,TagInput} from './fields.jsx';
+import {folderTree} from './folders.js';
 import WorkMetadata from './WorkMetadata.jsx';
 
 const pick=p=>({title:p.title,rating:p.rating||0,note:p.note||'',tags:p.tags||[],folders:p.folders||[]});
@@ -24,7 +25,7 @@ export default function PaperDetails({paper,folders,busy,api,json,onSaved,onClos
       :<div className="details-missing"><p className="muted">PDF가 아직 없습니다.</p>{paper.arxiv_id?<button className="primary" disabled={busy} onClick={()=>onImport(paper)}>{busy&&<span className="spinner"/>}arXiv에서 PDF 가져오기</button>:<p className="muted">같은 논문으로 확인되는 PDF를 업로드하면 이 항목에 연결됩니다.</p>}</div>}
     <button className="secondary" disabled={busy} onClick={()=>onToggleReading(paper)}>{paper.in_reading_list?'읽기 목록에서 제거':'읽을 목록에 추가'}</button><div className="field"><span className="field-label">별점</span><StarRating value={draft.rating} onChange={rating=>set({rating})}/></div>
     <div className="field"><span className="field-label">태그</span><TagInput tags={draft.tags} onChange={tags=>set({tags})}/></div>
-    <div className="field"><span className="field-label">폴더</span>{folders.length?<div className="folder-toggles">{folders.map(f=>{const on=draft.folders.includes(f.id);return <button type="button" key={f.id} aria-pressed={on} className={on?'on':''} onClick={()=>set({folders:on?draft.folders.filter(x=>x!==f.id):[...draft.folders,f.id]})}>{f.name}</button>})}</div>:<p className="muted field-hint">아직 폴더가 없습니다. 왼쪽 목록의 폴더 + 버튼으로 만들 수 있습니다.</p>}</div>
+    <div className="field"><span className="field-label">폴더</span>{folders.length?<Dropdown className="folder-select" label="폴더" value={draft.folders[0]||''} onChange={id=>set({folders:id?[id]:[]})} options={[{value:'',label:'없음'},...folderTree(folders).map(f=>({value:f.id,label:f.path}))]}/>:<p className="muted field-hint">아직 폴더가 없습니다. 왼쪽 목록의 폴더 + 버튼으로 만들 수 있습니다.</p>}</div>
     <label className="field"><span className="field-label">노트</span><textarea className="note-editor" value={draft.note} maxLength={10000} placeholder="노트를 적어 두세요." onChange={e=>set({note:e.target.value})}/></label>
     {paper.webCapture?<div className="field"><span className="field-label">원본 주소</span><a href={paper.webCapture.url} target="_blank" rel="noopener noreferrer">{paper.webCapture.url}</a></div>:<WorkMetadata api={api} url={`/api/papers/${paper.id}/metadata`} tags={draft.tags} onTags={tags=>set({tags})}/>}
     <dl className="details-meta"><dt>추가한 날</dt><dd>{paper.created_at?.slice(0,10)}</dd>{paper.last_opened_at&&<><dt>마지막 접근</dt><dd>{paper.last_opened_at.slice(0,10)}</dd></>}</dl>

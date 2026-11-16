@@ -2,6 +2,7 @@ import React,{useState} from 'react';
 import {Link,useParams} from 'react-router-dom';
 import {ArrowUpRight,BookOpen,FileX,Plus,Search,Star,X} from 'lucide-react';
 import {RatingFilter} from './fields.jsx';
+import {folderTree} from './folders.js';
 
 // 리더 왼쪽의 라이브러리: 검색, 전체·최근·폴더 탭, 별점 필터, 논문 목록(지금 읽는 논문 강조).
 export default function ReaderLibrary({papers,folders,api,json,onRefresh}){
@@ -10,7 +11,7 @@ export default function ReaderLibrary({papers,folders,api,json,onRefresh}){
   const shown=papers.filter(p=>(folder==='all'||folder==='recent'||p.folders.includes(folder))&&p.title.toLowerCase().includes(query.toLowerCase())&&p.rating>=rating);
   if(folder==='recent')shown.sort((a,b)=>(b.last_opened_at||b.created_at).localeCompare(a.last_opened_at||a.created_at));
   async function create(e){e.preventDefault();try{await api('/api/folders',json('POST',{name}));setName('');setCreating(false);setError('');onRefresh()}catch(err){setError(err.message)}}
-  const tabs=[['all','전체'],['recent','최근'],...folders.map(f=>[f.id,f.name])];
+  const tabs=[['all','전체'],['recent','최근'],...folderTree(folders).map(f=>[f.id,f.path])];
   return <div className="reader-lib">
     <label className="searchbox"><Search size={15}/><input aria-label="라이브러리 검색" placeholder="논문 검색" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label="검색어 지우기" onClick={()=>setQuery('')}><X size={14}/></button>}</label>
     <div className="reader-lib-tabs" role="tablist" aria-label="목록">

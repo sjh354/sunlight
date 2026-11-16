@@ -11,6 +11,7 @@ const int=(min,max)=>v=>Number.isInteger(v)&&v>=min&&v<=max,num=(min,max)=>v=>ty
 export const PREFERENCES={
   'library.view':v=>['recent','all','graph'].includes(v)||(typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)),
   'library.sort':one('opened','added','title'),'library.navCollapsed':bool,'library.navWidth':num(200,400),'library.detailsWidth':num(260,640),
+  'library.openFolders':v=>Array.isArray(v)&&v.length<=500&&v.every(id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)),
   'graph.depth':int(0,5),'graph.priorDepth':int(0,5),'graph.minimum':int(500,2147483647),'graph.arrangement':one('free','year'),
   'reader.panel':one('ai','annotations','highlights','info','notes'),'reader.open':bool,'reader.rightWidth':num(300,800),'reader.leftWidth':num(200,560),
   'reader.penColor':hex,'reader.penWidth':one(2,3,5,8),'reader.markerColor':hex,'reader.markerWidth':one(12,20,28)

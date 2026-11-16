@@ -1,24 +1,60 @@
 import {randomUUID} from 'node:crypto';
 import {purgeTrashedItem} from './account-data.js';
 
+export const MAX_FOLDER_DEPTH=5;
 const validId = id => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 const owned = (pool,req,id) => validId(id) ? pool.query('SELECT id FROM library_items WHERE id=$1 AND user_id=$2',[id,req.userId]).then(r=>!!r.rowCount) : false;
 const checkGroups=groups=>Array.isArray(groups)&&groups.length>0&&groups.length<=50&&groups.every(g=>g&&Number.isSafeInteger(g.page)&&g.page>0&&typeof g.text==='string'&&g.text.trim()&&g.text.length<=10000&&Array.isArray(g.rects)&&g.rects.length>0&&g.rects.length<=500&&g.rects.every(r=>r&&['x','y','w','h'].every(k=>Number.isFinite(r[k])&&r[k]>=0&&r[k]<=1)&&r.w>0&&r.h>0&&r.x+r.w<=1.001&&r.y+r.h<=1.001));
 
 export function postgresLibraryRoutes(app,pool,root) {
-  app.get('/api/folders',async(req,res)=>res.json((await pool.query('SELECT id,name,created_at FROM folders WHERE user_id=$1 ORDER BY name',[req.userId])).rows));
+  app.get('/api/folders',async(req,res)=>res.json((await pool.query('SELECT id,name,parent_id,created_at FROM folders WHERE user_id=$1 ORDER BY lower(name),name',[req.userId])).rows));
+  // 폴더 만들기·이름 바꾸기·옮기기는 같은 사용자의 폴더를 잠그고 깊이(최대 5단계)와 순환을 확인한다.
+  async function folderChange(req,res,change){
+    const client=await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const rows=(await client.query('SELECT id,parent_id FROM folders WHERE user_id=$1 FOR UPDATE',[req.userId])).rows,parents=new Map(rows.map(r=>[r.id,r.parent_id]));
+      const result=await change(client,parents);
+      if(result.error){await client.query('ROLLBACK');return res.status(result.status).json({error:result.error});}
+      await client.query('COMMIT');return res.status(result.status||200).json(result.row);
+    }catch(error){await client.query('ROLLBACK').catch(()=>{});if(error.code==='23505')return res.status(409).json({error:'같은 위치에 같은 이름의 폴더가 있습니다.'});throw error;}
+    finally{client.release();}
+  }
+  const depth=(parents,id)=>{let n=0;for(let f=id;f&&n<=MAX_FOLDER_DEPTH;f=parents.get(f))n++;return n};
+  const height=(parents,id)=>1+Math.max(0,...[...parents].filter(([,p])=>p===id).map(([child])=>height(parents,child)));
+  const parentOf=body=>body.parentId==null||body.parentId===''?null:String(body.parentId).toLowerCase();
+  const tooDeep={status:400,error:`폴더는 ${MAX_FOLDER_DEPTH}단계까지만 만들 수 있습니다.`},noParent={status:400,error:'상위 폴더를 찾을 수 없습니다.'};
   app.post('/api/folders',async(req,res)=>{
-    const name=String(req.body.name||'').trim().slice(0,100);
+    const name=String(req.body.name||'').trim().slice(0,100),parent=parentOf(req.body);
     if(!name)return res.status(400).json({error:'폴더 이름을 입력해 주세요.'});
-    try {res.status(201).json((await pool.query('INSERT INTO folders(id,user_id,name) VALUES($1,$2,$3) RETURNING id,name,created_at',[randomUUID(),req.userId,name])).rows[0]);}
-    catch(error){if(error.code==='23505')return res.status(409).json({error:'같은 이름의 폴더가 있습니다.'});throw error;}
+    if(parent&&!validId(parent))return res.status(400).json(noParent);
+    return folderChange(req,res,async(client,parents)=>{
+      if(parent&&!parents.has(parent))return noParent;
+      if(depth(parents,parent)+1>MAX_FOLDER_DEPTH)return tooDeep;
+      return {status:201,row:(await client.query('INSERT INTO folders(id,user_id,name,parent_id) VALUES($1,$2,$3,$4) RETURNING id,name,parent_id,created_at',[randomUUID(),req.userId,name,parent])).rows[0]};
+    });
   });
+  // name이 있으면 이름을 바꾸고, parentId가 있으면(null은 맨 위) 그 폴더 아래로 옮긴다.
   app.patch('/api/folders/:id',async(req,res)=>{
-    const name=String(req.body.name||'').trim().slice(0,100);
-    if(!name)return res.status(400).json({error:'폴더 이름을 입력해 주세요.'});
     if(!validId(req.params.id))return res.sendStatus(404);
-    try {const result=await pool.query('UPDATE folders SET name=$1 WHERE id=$2 AND user_id=$3 RETURNING id,name,created_at',[name,req.params.id,req.userId]);return result.rowCount?res.json(result.rows[0]):res.sendStatus(404);}
-    catch(error){if(error.code==='23505')return res.status(409).json({error:'같은 이름의 폴더가 있습니다.'});throw error;}
+    const rename='name' in req.body,move='parentId' in req.body,name=String(req.body.name||'').trim().slice(0,100),parent=parentOf(req.body);
+    if(!rename&&!move)return res.status(400).json({error:'바꿀 내용을 확인해 주세요.'});
+    if(rename&&!name)return res.status(400).json({error:'폴더 이름을 입력해 주세요.'});
+    if(parent&&!validId(parent))return res.status(400).json(noParent);
+    return folderChange(req,res,async(client,parents)=>{
+      const id=req.params.id.toLowerCase();if(!parents.has(id))return {status:404,error:'폴더를 찾을 수 없습니다.'};
+      if(move){
+        if(parent&&!parents.has(parent))return noParent;
+        for(let f=parent;f;f=parents.get(f))if(f===id)return {status:400,error:'폴더를 자기 안으로 옮길 수 없습니다.'};
+        if(depth(parents,parent)+height(parents,id)>MAX_FOLDER_DEPTH)return tooDeep;
+      }
+      return {row:(await client.query(`UPDATE folders SET name=CASE WHEN $3 THEN $4 ELSE name END,parent_id=CASE WHEN $5 THEN $6::uuid ELSE parent_id END WHERE id=$1 AND user_id=$2 RETURNING id,name,parent_id,created_at`,[id,req.userId,rename,name,move,parent])).rows[0]};
+    });
+  });
+  // 폴더를 지우면 하위 폴더도 지워지고, 안의 논문은 폴더 밖 라이브러리에 남는다.
+  app.delete('/api/folders/:id',async(req,res)=>{
+    if(!validId(req.params.id))return res.sendStatus(404);
+    res.sendStatus((await pool.query('DELETE FROM folders WHERE id=$1 AND user_id=$2',[req.params.id,req.userId])).rowCount?204:404);
   });
   app.get('/api/papers/:id/organization',async(req,res)=>{
     if(!await owned(pool,req,req.params.id))return res.sendStatus(404);
@@ -29,6 +65,7 @@ export function postgresLibraryRoutes(app,pool,root) {
     if(!await owned(pool,req,req.params.id))return res.sendStatus(404);
     const folders=Array.isArray(req.body.folders)?[...new Set(req.body.folders)]:[];
     const tags=Array.isArray(req.body.tags)?[...new Set(req.body.tags.map(t=>String(t).trim().slice(0,50)).filter(Boolean))].slice(0,30):[];
+    if(folders.length>1)return res.status(400).json({error:'논문은 폴더 하나에만 넣을 수 있습니다.'});
     if(folders.some(id=>!validId(id)))return res.status(400).json({error:'폴더를 찾을 수 없습니다.'});
     const client=await pool.connect();
     try {

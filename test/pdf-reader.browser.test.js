@@ -364,17 +364,17 @@ test('details panel keywords toggle tags and tag chips can be renamed in place',
   await panel.getByRole('button',{name:'저장'}).click();await page.waitForTimeout(200);assert.deepEqual(saved,[['ViT']]);
 });
 
-test('papers added while a folder is open go into that folder and keep their tags',async t=>{
+test('papers added while a folder is open move into that folder and keep their tags',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1280,height:900}}),folder='11111111-2222-4333-8444-555555555555',puts=[];
   await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
     if(method==='PUT'&&path.endsWith('/organization')){puts.push([path.split('/')[3],route.request().postDataJSON()]);return route.fulfill({json:{}})}
-    if(path.endsWith('/organization'))return route.fulfill({json:{folders:[],tags:['kept']}});
+    if(path.endsWith('/organization'))return route.fulfill({json:{folders:['99999999-2222-4333-8444-555555555555'],tags:['kept']}});
     const json=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'?[{id:folder,name:'Vision'}]:path==='/api/import/arxiv'?{id:'2'}:path==='/api/reading-list'?{id:'3'}
       :path==='/api/catalog'?[{id:'W1',title:'Catalog paper',citation_count:1,openalex_id:'https://openalex.org/W1'}]:path==='/api/papers/2'?{id:'2',title:'Imported',has_pdf:false,tags:[],folders:[folder]}:[];
     return route.fulfill({json})});
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.getByRole('button',{name:'Vision'}).click();
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.getByRole('button',{name:'Vision',exact:true}).click();
   await page.getByRole('button',{name:'논문 추가'}).click();await page.getByRole('menuitem',{name:/공용 논문 검색/}).click();
   await page.locator('#catalog-search').fill('vision');await page.getByRole('button',{name:'검색',exact:true}).click();await page.getByRole('button',{name:'읽을 목록에 추가'}).click();
   await page.getByRole('status').waitFor();assert.deepEqual(puts,[['3',{folders:[folder],tags:['kept']}]]);
@@ -382,6 +382,42 @@ test('papers added while a folder is open go into that folder and keep their tag
   await page.getByRole('button',{name:'논문 추가'}).click();await page.getByRole('menuitem',{name:/arXiv에서 가져오기/}).click();
   await page.locator('#arxiv').fill('1706.03762');await page.getByRole('button',{name:'가져오기',exact:true}).click();
   await page.waitForURL(/\/paper\/2$/);assert.deepEqual(puts.at(-1),['2',{folders:[folder],tags:['kept']}]);
+});
+
+test('folder tree expands, shows the path, and creates, moves, deletes and assigns folders',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:900}}),calls=[];
+  const research='11111111-2222-4333-8444-555555555555',vision='22222222-2222-4333-8444-555555555555';
+  const folders=[{id:research,name:'Research',parent_id:null},{id:vision,name:'Vision',parent_id:research}];
+  const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:[],folders:[vision],note:'',created_at:'2026-01-01'};
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
+    if(method!=='GET'&&path!=='/api/preferences')calls.push([method,path,route.request().postDataJSON()]);
+    if(method==='DELETE')return route.fulfill({status:204});
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'&&method==='GET'?folders:path==='/api/papers'?[paper]:{}})});
+  page.on('dialog',dialog=>dialog.accept());
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+  const nav=page.locator('.library-nav');await nav.getByRole('button',{name:'Research',exact:true}).waitFor();
+  // 하위 폴더는 펼쳐야 보이고, 열면 제목에 상위 폴더 경로가 붙는다.
+  assert.equal(await nav.getByRole('button',{name:'Vision',exact:true}).count(),0);
+  await nav.getByRole('button',{name:'Research 펼치기'}).click();await nav.getByRole('button',{name:'Vision',exact:true}).click();
+  assert.equal((await page.locator('.library-head h1').textContent()).replace(/\s/g,''),'Research/Vision');
+  await page.locator('.library-head h1 .crumb').waitFor();
+  // 하위 폴더를 보는 중에도 상위 폴더를 접을 수 있다.
+  await nav.getByRole('button',{name:'Research 접기'}).click();assert.equal(await nav.getByRole('button',{name:'Vision',exact:true}).count(),0);
+  await nav.getByRole('button',{name:'Research 펼치기'}).click();
+  const menu=async(folder,action)=>{await nav.getByRole('button',{name:`${folder} 폴더 메뉴`}).click();await nav.getByRole('menuitem',{name:action}).click()};
+  await menu('Vision','하위 폴더 만들기');assert.equal(await page.locator('.dialog h2').textContent(),"'Vision' 안에 새 폴더");
+  await page.locator('.dialog input').fill('ViT');await page.getByRole('button',{name:'만들기'}).click();
+  await menu('Vision','옮기기');await page.locator('.dialog').getByRole('button',{name:/옮길 위치/}).click();await page.getByRole('menuitemradio',{name:'맨 위'}).click();await page.locator('.dialog').getByRole('button',{name:'옮기기'}).click();
+  await menu('Research','삭제');
+  // 정보 패널의 폴더는 경로로 하나만 고른다.
+  await page.locator('tbody tr td.date-cell').first().click();const select=page.locator('.library-details .folder-select');
+  assert.equal(await select.locator('.dropdown-trigger').textContent(),'Research / Vision');
+  await select.locator('.dropdown-trigger').click();await select.getByRole('menuitemradio',{name:'Research',exact:true}).click();await page.getByRole('button',{name:'저장'}).click();
+  await page.waitForTimeout(300);
+  assert.deepEqual(calls.map(([m,p,b])=>[m,p,b]),[['POST','/api/folders',{name:'ViT',parentId:vision}],['PATCH',`/api/folders/${vision}`,{parentId:null}],['DELETE',`/api/folders/${research}`,null],
+    ['PATCH','/api/papers/1',{title:'Fixture',note:'',rating:0}],['PUT','/api/papers/1/organization',{folders:[research],tags:[]}]]);
 });
 
 test('PDF selection reader pen strokes save, survive reload, and can be erased',async t=>{

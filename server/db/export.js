@@ -1,14 +1,17 @@
 // 데이터 내보내기: 휴지통 밖 서재 항목의 서지 정보(BibTeX), 노트·하이라이트(Markdown), 전체 개인 데이터(JSON).
 // PDF 파일과 사용자 API 키는 넣지 않는다.
 
+// 폴더 경로(상위/하위)를 만드는 WITH 절. $1은 사용자 id다.
+const FOLDER_PATHS=`WITH RECURSIVE folder_paths AS (SELECT id,name::text AS path FROM folders WHERE user_id=$1 AND parent_id IS NULL
+  UNION ALL SELECT f.id,fp.path||'/'||f.name FROM folders f JOIN folder_paths fp ON f.parent_id=fp.id)`;
 async function libraryRows(pool,userId){
-  return (await pool.query(`SELECT i.id,i.title,i.rating,i.note,i.created_at,i.last_opened_at,i.in_reading_list,i.arxiv_id,i.version_id IS NOT NULL AS has_pdf,
+  return (await pool.query(`${FOLDER_PATHS} SELECT i.id,i.title,i.rating,i.note,i.created_at,i.last_opened_at,i.in_reading_list,i.arxiv_id,i.version_id IS NOT NULL AS has_pdf,
       v.origin,w.id AS work_id,w.title AS work_title,m.publication_year,m.venue,m.authors,m.author_count,
       (SELECT value FROM work_identifiers x WHERE x.work_id=w.id AND x.kind='doi' ORDER BY value LIMIT 1) AS doi,
       (SELECT value FROM work_identifiers x WHERE x.work_id=w.id AND x.kind='arxiv' ORDER BY value LIMIT 1) AS arxiv,
       wc.url AS web_url,wc.site_name AS web_site,wc.captured_at AS web_captured_at,
       ARRAY(SELECT tag FROM paper_tags t WHERE t.library_item_id=i.id ORDER BY tag) AS tags,
-      ARRAY(SELECT f.name FROM paper_folders pf JOIN folders f ON f.id=pf.folder_id WHERE pf.library_item_id=i.id ORDER BY f.name) AS folders
+      ARRAY(SELECT path FROM folder_paths fp JOIN paper_folders pf ON pf.folder_id=fp.id WHERE pf.library_item_id=i.id ORDER BY path) AS folders
     FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN works w ON w.id=COALESCE(v.work_id,i.work_id)
     LEFT JOIN work_metadata m ON m.work_id=w.id AND m.status='ok' LEFT JOIN web_captures wc ON wc.library_item_id=i.id
     WHERE i.user_id=$1 AND i.deleted_at IS NULL ORDER BY i.created_at,i.id`,[userId])).rows;
@@ -62,7 +65,7 @@ export async function exportData(pool,userId,format){
   const ai=(await pool.query('SELECT plan_enabled,credit_balance FROM user_ai_settings WHERE user_id=$1',[userId])).rows[0]||null;
   const ledger=(await pool.query('SELECT created_at,kind,delta,feature,balance_after FROM credit_ledger WHERE user_id=$1 ORDER BY created_at',[userId])).rows;
   const usage=(await pool.query('SELECT created_at,mode,feature,credits,input_tokens,cached_input_tokens,output_tokens FROM ai_usage_log WHERE user_id=$1 ORDER BY created_at',[userId])).rows;
-  const folders=(await pool.query('SELECT name,created_at FROM folders WHERE user_id=$1 ORDER BY name',[userId])).rows;
+  const folders=(await pool.query(`${FOLDER_PATHS} SELECT f.name,fp.path,f.created_at FROM folders f JOIN folder_paths fp ON fp.id=f.id ORDER BY fp.path`,[userId])).rows;
   const strip=list=>(list||[]).map(({library_item_id,...rest})=>rest);
   const data={exportedAt:new Date().toISOString(),profile,ai:ai&&{planEnabled:ai.plan_enabled,credits:Number(ai.credit_balance)},folders,
     items:rows.map(r=>({title:r.title,publicTitle:r.work_title||null,rating:r.rating,note:r.note,tags:r.tags,folders:r.folders,inReadingList:r.in_reading_list,hasPdf:r.has_pdf,origin:r.origin||null,
