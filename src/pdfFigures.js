@@ -386,7 +386,8 @@ export async function detectFigures(page,viewport,content,ink=null,{captions=[],
     if(!pick)continue;const block=o.block,region=union(pick.region,block),pad=block.kind==='algorithm'?1:Math.max(2,body*.25);
     found.push({x:Math.max(0,region.x-pad),y:Math.max(0,region.y-pad),right:Math.min(viewport.width,region.right+pad),bottom:Math.min(viewport.height,region.bottom+pad),kind:block.kind,caption:block.text});
   }
-  // 캡션 없이 놓인 큰 이미지도 그림 후보로 둔다.
-  for(const image of shapes.filter(s=>s.image)){const w=image.right-image.x,h=image.bottom-image.y;if(w<50*viewport.scale||h<50*viewport.scale||w>viewport.width*.95||h>viewport.height*.8)continue;if(found.some(f=>image.x<f.right&&image.right>f.x&&image.y<f.bottom&&image.bottom>f.y))continue;found.push({x:image.x,y:image.y,right:image.right,bottom:image.bottom,kind:'figure',caption:''})}
+  // 캡션 없이 놓인 큰 이미지도 그림 후보로 둔다. 본문 줄이 두 줄 이상 겹친 이미지는 워터마크이므로 뺀다.
+  const underBody=image=>pieces.filter(p=>bodyLike(p)&&(p.y+p.bottom)/2>image.y&&(p.y+p.bottom)/2<image.bottom&&overlapX(p,image.x,image.right)>0).length>=2;
+  for(const image of shapes.filter(s=>s.image)){const w=image.right-image.x,h=image.bottom-image.y;if(w<50*viewport.scale||h<50*viewport.scale||w>viewport.width*.95||h>viewport.height*.8||underBody(image))continue;if(found.some(f=>image.x<f.right&&image.right>f.x&&image.y<f.bottom&&image.bottom>f.y))continue;found.push({x:image.x,y:image.y,right:image.right,bottom:image.bottom,kind:'figure',caption:''})}
   return [...found,...equations(pieces,shapes.filter(s=>!s.form),layout,found,ink,knownEquations).map(r=>{const pad=Math.max(1,body*.12);return {...r,x:Math.max(0,r.x-pad),y:r.y-pad,right:Math.min(viewport.width,r.right+pad),bottom:r.bottom+pad}})];
 }

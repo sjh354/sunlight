@@ -285,3 +285,12 @@ test('running headers and page numbers are marked as page furniture',async()=>{
   // 번호는 str이 있는 항목(텍스트 층 글자 칸) 순서: 머리말 0, 그림 글자 1, 본문 2, 각주 3, 쪽 번호 4
   assert.deepEqual(marked.sort(),[0,4]);
 });
+
+test('a large caption-less image under body text is a watermark, not a figure',async()=>{
+  // 본문 문단이 이미지 위에 겹쳐 있으면 워터마크다. 본문이 겹치지 않은 같은 크기 이미지는 그림 후보로 남는다.
+  const image=top=>[[OPS.save,[]],[OPS.transform,[300,0,0,250,150,800-top]],[OPS.paintImageXObject,['image']],[OPS.restore,[]]];
+  const watermark=await detectFigures(fakePage(image(400)),viewport,{items:body(50,100,500,500)});
+  assert.ok(!watermark.some(f=>f.kind==='figure'),JSON.stringify(watermark));
+  const figure=await detectFigures(fakePage(image(400)),viewport,{items:[...body(50,40,130,500),...body(50,420,500,500)]});
+  assert.equal(figure.filter(f=>f.kind==='figure').length,1,JSON.stringify(figure));
+});
