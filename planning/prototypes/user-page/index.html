@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>사용자 페이지 시안</title>
+<!-- 실제 앱의 색 토큰·사이드바·입력 모양을 그대로 쓰기 위해 앱 스타일시트를 불러온다. 저장소 루트에서 열어야 한다. -->
+<link rel="stylesheet" href="../../../src/style.css">
+<style>
+  /* 사용자 페이지에 새로 필요한 모양. 색은 모두 기존 토큰을 쓴다. */
+  .me-page{max-width:720px;display:flex;flex-direction:column;gap:16px;padding-bottom:40px}
+  .me-section{border:1px solid var(--border);border-radius:10px;padding:20px;background:var(--surface)}
+  .me-section h2{display:flex;align-items:center;gap:8px;font-size:15px;margin:0 0 4px}
+  .me-section h2 svg{width:17px;height:17px;color:var(--text-2)}
+  .me-desc{margin:0 0 16px;font-size:12.5px;color:var(--text-3);line-height:1.5}
+  .me-grid{display:grid;grid-template-columns:1fr 120px;gap:14px 16px}
+  .me-grid .wide{grid-column:1/-1}
+  .me-field{display:flex;flex-direction:column;gap:6px}
+  .me-field>span{display:flex;justify-content:space-between;font-size:12px;font-weight:600;color:var(--text-3)}
+  .me-field>span small{font-weight:400}
+  .me-input{height:36px;padding:0 10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);font:inherit;box-sizing:border-box;width:100%}
+  textarea.me-input{height:auto;min-height:76px;padding:8px 10px;resize:vertical;line-height:1.5}
+  .me-input:focus{outline:0;border-color:var(--ring);box-shadow:0 0 0 3px var(--ring-soft)}
+  .me-hint{font-size:12px;color:var(--text-3)}
+  .me-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:16px}
+  .me-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .me-row+.me-row{margin-top:12px}
+  .me-row b{font-weight:600}
+  .me-sub{font-size:12.5px;color:var(--text-3);margin-top:2px}
+  .outline{border:1px solid var(--border-strong);border-radius:7px;padding:8px 12px;color:var(--text);background:var(--surface);display:inline-flex;align-items:center;gap:6px}
+  .outline:hover{background:var(--surface-2)}
+  .outline.danger{color:var(--danger)}
+  .outline.danger:hover{background:var(--danger-soft)}
+  .switch{position:relative;width:40px;height:22px;border-radius:11px;background:var(--border-strong);flex:none;transition:background .15s}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--surface);transition:left .15s}
+  .switch[aria-checked=true]{background:var(--primary)}
+  .switch[aria-checked=true]::after{left:21px}
+  .plan-panel{margin-top:14px;padding:14px 16px;border-radius:8px;background:var(--surface-2)}
+  .credit{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums}
+  .credit small{font-size:13px;font-weight:400;color:var(--text-3);margin-left:6px}
+  .key-row{display:flex;gap:8px}
+  .key-row .me-input{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .key-row .me-input::placeholder{font-family:var(--font-ui)}
+  .key-row button,.me-row>button,.segmented button{white-space:nowrap;flex:none}
+  .meter{display:flex;gap:4px;margin-top:8px}
+  .meter i{width:28px;height:6px;border-radius:3px;background:var(--border-strong)}
+  .meter i.used{background:var(--accent)}
+  .admin-note{display:flex;align-items:center;gap:8px;padding:12px 14px;border-radius:8px;background:var(--primary-soft);color:var(--text)}
+  .user-entry .avatar{width:24px;height:24px;border-radius:50%;background:var(--primary);color:var(--on-primary);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:650;flex:none}
+  .user-entry span:last-child{overflow:hidden;text-overflow:ellipsis}
+  .segmented button{display:inline-flex;align-items:center;gap:6px}
+  .segmented svg{width:14px;height:14px}
+  /* 시안 보기용 조작판. 실제 화면에는 없다. */
+  .proto-panel{position:fixed;right:12px;bottom:12px;z-index:50;display:flex;flex-direction:column;gap:6px;padding:10px;border:1px dashed var(--border-strong);border-radius:8px;background:var(--surface);font-size:12px;color:var(--text-3)}
+  .proto-panel select{font:inherit}
+  @media(max-width:800px){.me-grid{grid-template-columns:1fr 90px}.me-section{padding:16px}.me-row.stack{flex-direction:column;align-items:stretch}.me-row.stack .segmented button{flex:1;justify-content:center}}
+</style>
+</head>
+<body>
+<div class="library-app">
+  <button class="mobile-nav-toggle icon" aria-label="메뉴 열기"><i data-icon="panel"></i></button>
+  <aside class="library-nav" style="width:240px">
+    <button class="icon" aria-label="사이드바 접기"><i data-icon="panel"></i></button>
+    <div class="nav-section">
+      <button class="nav-item"><i data-icon="book"></i><span>나중에 읽을 논문</span></button>
+      <button class="nav-item"><i data-icon="library"></i><span>라이브러리</span></button>
+      <button class="nav-item"><i data-icon="network"></i><span>그래프</span></button>
+      <div class="nav-heading"><span>폴더</span><button class="icon" aria-label="새 폴더"><i data-icon="plus"></i></button></div>
+      <button class="nav-item"><i data-icon="folder"></i><span>LLM 효율화</span></button>
+    </div>
+    <!-- 기존 라이트·다크 모드, 휴지통, 로그아웃 자리에 사용자 버튼 하나만 둔다. -->
+    <div class="nav-bottom"><button class="nav-item user-entry active" aria-label="사용자 페이지"><span class="avatar">연</span><span>연구자</span></button></div>
+  </aside>
+  <main class="library-main">
+    <div class="library-head"><h1>사용자 페이지</h1></div>
+    <div class="me-page">
+
+      <section class="me-section" aria-labelledby="profile-title">
+        <h2 id="profile-title"><i data-icon="user"></i>프로필</h2>
+        <p class="me-desc">모두 비워 둘 수 있습니다. 아직 AI 요청에는 적용하지 않습니다.</p>
+        <div class="me-grid">
+          <label class="me-field"><span>표시 이름 <small>50자</small></span><input class="me-input" value="연구자"></label>
+          <label class="me-field"><span>나이</span><input class="me-input" inputmode="numeric" value="27"></label>
+          <label class="me-field wide"><span>소개 <small>48/1,000</small></span><textarea class="me-input" rows="2">자연어처리 대학원생입니다. 긴 문맥을 다루는 효율적인 모델을 읽고 있습니다.</textarea></label>
+          <label class="me-field wide"><span>지금 하는 일 <small>500자</small></span><input class="me-input" value="희소 어텐션 기반 장문 요약 실험"></label>
+          <div class="me-field wide"><span>관심 분야 <small>2/20</small></span>
+            <div class="tag-input"><span class="tag-chip">sparse attention<button type="button" aria-label="삭제"><i data-icon="x"></i></button></span><span class="tag-chip">long context<button type="button" aria-label="삭제"><i data-icon="x"></i></button></span><input aria-label="관심 분야 추가" placeholder=""></div>
+          </div>
+          <label class="me-field wide"><span>사용자 지정 시스템 프롬프트 <small>0/2,000</small></span><textarea class="me-input" rows="3" placeholder="예: 수식은 직관부터 설명하고, 관련 선행 연구를 함께 짚어 주세요."></textarea>
+            <span class="me-hint">저장만 하고 아직 어떤 AI 요청에도 넣지 않습니다.</span></label>
+        </div>
+        <div class="me-actions"><span class="me-hint">바뀐 내용이 있습니다</span><button class="primary">저장</button></div>
+      </section>
+
+      <section class="me-section" aria-labelledby="ai-title">
+        <h2 id="ai-title"><i data-icon="sparkles"></i>AI 이용</h2>
+        <p class="me-desc">논문을 열 때 만드는 요약·키워드는 공용으로 저장되므로 아래 한도와 크레딧에서 빠집니다.</p>
+        <div id="ai-body"></div>
+      </section>
+
+      <section class="me-section" aria-labelledby="view-title">
+        <h2 id="view-title"><i data-icon="sun"></i>화면</h2>
+        <div class="me-row stack"><div><b>테마</b><div class="me-sub">이 브라우저에만 저장됩니다.</div></div>
+          <div class="segmented" role="group" aria-label="테마"><button aria-pressed="false" data-theme-choice="light"><i data-icon="sun"></i>라이트</button><button aria-pressed="false" data-theme-choice="dark"><i data-icon="moon"></i>다크</button><button aria-pressed="false" data-theme-choice="system"><i data-icon="monitor"></i>시스템 설정</button></div></div>
+      </section>
+
+      <section class="me-section" aria-labelledby="trash-title">
+        <h2 id="trash-title"><i data-icon="trash"></i>휴지통</h2>
+        <div class="me-row"><div><b>3편</b><div class="me-sub">복원하거나 영구 삭제할 수 있습니다.</div></div><button class="outline">휴지통 열기<i data-icon="arrow"></i></button></div>
+      </section>
+
+      <section class="me-section" aria-labelledby="account-title">
+        <h2 id="account-title"><i data-icon="logout"></i>계정</h2>
+        <div class="me-row"><div><b>reader@example.com</b><div class="me-sub">Google 계정으로 로그인했습니다.</div></div><button class="outline">로그아웃</button></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="proto-panel" aria-label="시안 보기 옵션">
+  <b>시안 보기 옵션(실제 화면에 없음)</b>
+  <label>AI 상태 <select id="state"><option value="plan">요금제 켬</option><option value="byok">요금제 끔·키 있음</option><option value="free">요금제 끔·키 없음</option><option value="admin">운영자 계정</option></select></label>
+</div>
+
+<script>
+// Lucide 아이콘(선 굵기 1.6) 일부를 그대로 옮겼다.
+const ICONS={
+  panel:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  book:'<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+  library:'<path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/>',
+  network:'<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+  plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',
+  folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  user:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  sparkles:'<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  monitor:'<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+  trash:'<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+  logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+  arrow:'<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  key:'<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5"/>',
+  shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'
+};
+function icons(root=document){root.querySelectorAll('i[data-icon]').forEach(i=>{i.outerHTML=`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[i.dataset.icon]||''}</svg>`})}
+
+const params=new URLSearchParams(location.search);
+// 상태별 AI 이용 구역. 문구는 기획 문서(planning/user-page.md)의 표와 같다.
+const AI={
+  plan:`<div class="me-row"><div><b>요금제</b><div class="me-sub">켜면 운영자가 지급한 크레딧으로 AI를 씁니다.</div></div><button class="switch" role="switch" aria-checked="true" aria-label="요금제"></button></div>
+    <div class="plan-panel"><div class="me-sub">잔여 크레딧</div><div class="credit">12,340<small>약 $12.34</small></div><div class="me-sub" style="margin-top:8px">이번 달 사용 1,820 크레딧 · 1 크레딧 = 모델 API 비용 $0.001</div></div>`,
+  byok:`<div class="me-row"><div><b>요금제</b><div class="me-sub">꺼져 있습니다. 등록한 API 키로 AI를 씁니다.</div></div><button class="switch" role="switch" aria-checked="false" aria-label="요금제"></button></div>
+    <div class="plan-panel"><label class="me-field"><span>OpenAI API 키</span><div class="key-row"><input class="me-input" value="sk-…abcd" readonly aria-label="등록한 키 끝 4자리"><button class="outline">변경</button><button class="outline danger">삭제</button></div></label><div class="me-sub" style="margin-top:8px">본인 OpenAI 계정으로 요금이 청구됩니다. 키는 암호화해 저장하고 화면에는 끝 4자리만 보여줍니다.</div></div>`,
+  free:`<div class="me-row"><div><b>요금제</b><div class="me-sub">꺼져 있습니다. API 키를 넣으면 제한 없이 본인 키로 씁니다.</div></div><button class="switch" role="switch" aria-checked="false" aria-label="요금제"></button></div>
+    <div class="plan-panel"><label class="me-field"><span>OpenAI API 키</span><div class="key-row"><input class="me-input" placeholder="sk-로 시작하는 키" aria-label="OpenAI API 키"><button class="primary">저장</button></div></label>
+    <div class="me-sub" style="margin-top:10px">키가 없으면 하루 2건까지 쓸 수 있습니다. 오늘 남은 사용: <b>1/2건</b> (한국 시간 자정에 초기화)</div><div class="meter" aria-hidden="true"><i class="used"></i><i></i></div></div>`,
+  admin:`<div class="admin-note"><i data-icon="shield"></i><span>운영자 계정: 서버 키로 제한 없이 사용합니다.</span></div>`
+};
+function render(){
+  const state=document.getElementById('state').value;document.getElementById('ai-body').innerHTML=AI[state];icons(document.getElementById('ai-body'));
+  params.set('state',state);history.replaceState(null,'','?'+params);
+}
+function setTheme(choice){
+  const dark=choice==='dark'||(choice==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme=dark?'dark':'light';
+  document.querySelectorAll('[data-theme-choice]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeChoice===choice)));
+  params.set('theme',choice);history.replaceState(null,'','?'+params);
+}
+icons();
+document.getElementById('state').value=AI[params.get('state')]?params.get('state'):'plan';
+document.getElementById('state').onchange=render;render();
+document.querySelectorAll('[data-theme-choice]').forEach(b=>b.onclick=()=>setTheme(b.dataset.themeChoice));
+setTheme(['light','dark','system'].includes(params.get('theme'))?params.get('theme'):'system');
+document.getElementById('ai-body').addEventListener('click',e=>{const s=e.target.closest('.switch');if(!s)return;const sel=document.getElementById('state');sel.value=sel.value==='plan'?'free':'plan';render()});
+</script>
+</body>
+</html>
