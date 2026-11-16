@@ -1,4 +1,5 @@
 import {inTransaction} from './transaction.js';
+import {callLlm} from '../llm/client.js';
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto';
 
 // AI 이용 방식: 운영자(서버 키, 제한 없음) → 요금제(서버 키, 크레딧 차감. 크레딧이 없으면 무료 한도) → 사용자 키(BYOK) → 무료(서버 키, 하루 비용 한도).
@@ -67,7 +68,8 @@ async function takeTurn(userId){
 }
 
 // 모델을 부르기 직전에 이용 방식을 정하고 한도를 확인한다. charge는 응답의 토큰 사용량으로 비용과 사용 기록을 남기고, release는 다음 요청에 차례를 넘긴다.
-export async function openAccess(pool,user,userId,feature){
+// 무료·요금제는 release를 부를 때까지 그 계정의 다음 요청이 기다리므로 askModel 안에서만 쓴다.
+async function openAccess(pool,user,userId,feature){
   let s=await settings(pool,userId);const mode=modeOf(user,s);
   if(mode==='admin')return {mode,apiKey:undefined,charge:async usage=>{if(usage)await logUsage(pool,userId,mode,feature,usage,usageCredits(usage))}};
   if(mode==='byok'){const apiKey=decryptKey(s.openai_key_encrypted);if(!apiKey)throw new AccessError(400,MESSAGES.key);return {mode,apiKey,charge:async usage=>{if(usage)await logUsage(pool,userId,mode,feature,usage,null)}}}
@@ -109,9 +111,17 @@ export async function usageHistory(pool,userId){
   return {entries,freeDays:days,freeLimit:freeDailyCredits()};
 }
 
+// 사용자 요청 하나로 모델을 부른다. 이용 방식 결정, 계정별 차례, 비용 기록, 차례 반납을 모두 여기서 처리한다.
+// 한도·키 문제는 화면에 보일 상태 코드와 문구를 담은 AccessError로 던지고, 그 밖의 실패는 그대로 던진다.
+// 키워드·요약 자동 생성처럼 항상 서버 비용으로 만드는 요청은 이 함수 대신 callLlm을 바로 부른다.
+export async function askModel(pool,{user,userId,feature},{preset,input,maxOutputTokens}){
+  const access=await openAccess(pool,user,userId,feature);
+  try{return await callLlm({preset,input,maxOutputTokens,apiKey:access.apiKey,onUsage:access.charge,onSettled:access.release})}
+  catch(error){if(access.mode==='byok'&&[401,403].includes(error?.status))throw new AccessError(400,MESSAGES.key);throw error}
+}
+
 // 한도·키 문제는 사용자에게 그 이유를, 나머지는 각 기능의 기본 실패 문구를 보여준다.
-export function accessFailure(error,mode,fallback){
+export function accessFailure(error,fallback){
   if(error instanceof AccessError)return {status:error.status,error:error.message};
-  if(mode==='byok'&&[401,403].includes(error?.status))return {status:400,error:MESSAGES.key};
   return {status:502,error:fallback};
 }

@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {callLlm,describeError,presetFingerprint} from '../llm/client.js';
 import {expandLatexMacros,flattenLatex,prepareLatex} from '../latex.js';
 import {getPaper} from './paper-routes.js';
-import {openAccess,accessFailure} from './ai-access.js';
+import {askModel,accessFailure} from './ai-access.js';
 
 function demoSummary(text) {
   const raw=String(text||'');
@@ -23,7 +23,6 @@ export function postgresSummaryRoute(app,pool) {
     const personal=await pool.query('SELECT short_summary,summary,keywords FROM private_summaries WHERE library_item_id=$1 AND mode=$2',[p.id,mode]);
     if(personal.rowCount)return res.json({...personal.rows[0],demo:!enabled,cached:true});
     const key=`summary:${p.work_id}:${mode}:${createHash('sha256').update(JSON.stringify([p.text,p.source_text])).digest('hex')}`;
-    let accessMode;
     try {
       if(!pending.has(key))pending.set(key,(async()=>{
         const existing=p.origin==='web'?{rows:[]} :await pool.query('SELECT short_summary,summary,keywords FROM shared_summaries WHERE version_id=$1 AND mode=$2',[p.shared_version_id,mode]);
@@ -36,8 +35,9 @@ export function postgresSummaryRoute(app,pool) {
         else {
           const latex=p.source_text?flattenLatex({'main.tex':p.source_text}):'';
           const requestInput=latex?prepareLatex(latex):`PDF 텍스트 추출 결과 (구조 및 표 정확성 미확인${reading.length>20000?', 가운데 일부 생략':''}):\n${reading.length>20000?reading.slice(0,14000)+'\n…\n'+reading.slice(-6000):reading}`;
-          const access=p.origin==='web'?await openAccess(pool,req.user,req.userId,'web-summary'):null;accessMode=access?.mode;
-          const parsed=await callLlm({preset,apiKey:access?.apiKey,onUsage:access?.charge,onSettled:access?.release,maxOutputTokens:1800,input:requestInput});
+          // 논문 요약은 모두가 재사용하므로 서버 비용으로 만들고, 개인 결과인 웹 캡처 요약은 사용자의 이용 방식과 한도를 따른다.
+          const request={preset,maxOutputTokens:1800,input:requestInput};
+          const parsed=p.origin==='web'?await askModel(pool,{user:req.user,userId:req.userId,feature:'web-summary'},request):await callLlm(request);
           if(typeof parsed.short_summary!=='string'||!parsed.short_summary.trim()||typeof parsed.summary!=='string'||!parsed.summary.trim())throw new Error('invalid summary response');
           result={short_summary:parsed.short_summary.slice(0,10000),summary:parsed.summary.slice(0,30000),keywords:Array.isArray(parsed.keywords)?parsed.keywords.filter(x=>typeof x==='string'&&x.trim()).slice(0,20).map(x=>x.trim().slice(0,100)):[]};
         }
@@ -46,6 +46,6 @@ export function postgresSummaryRoute(app,pool) {
         return {...result,keywords:result.keywords||[],demo:!enabled,cached:false};
       })().finally(()=>pending.delete(key)));
       res.json(await pending.get(key));
-    }catch(error){console.error('summary failed:',p.id,describeError(error));const failure=accessFailure(error,accessMode,'요약을 생성하지 못했습니다. 잠시 후 다시 시도해 주세요.');res.status(failure.status).json({error:failure.error});}
+    }catch(error){console.error('summary failed:',p.id,describeError(error));const failure=accessFailure(error,'요약을 생성하지 못했습니다. 잠시 후 다시 시도해 주세요.');res.status(failure.status).json({error:failure.error});}
   });
 }
