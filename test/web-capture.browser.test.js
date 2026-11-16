@@ -10,9 +10,9 @@ test('web capture extension prints and restores the source page',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'sunlight-extension-test-')),ext=join(dir,'extension'),profile=join(dir,'profile');cpSync(resolve('extension'),ext,{recursive:true});
  // The test server is explicitly granted access so the headless fixture can test the capture worker without a permissions dialog.
  const manifest=JSON.parse(readFileSync(join(ext,'manifest.json')));manifest.host_permissions=['http://127.0.0.1/*'];writeFileSync(join(ext,'manifest.json'),JSON.stringify(manifest));
- let posts=0,bodyBytes=0,fail=false;
+ let posts=0,bodyBytes=0,fail=false,reply=null,lastBody='';
  const server=createServer(async(req,res)=>{
-  if(req.url==='/api/import/web'){for await(const chunk of req)bodyBytes+=chunk.length;posts++;res.writeHead(fail?500:201,{'content-type':'application/json'});return res.end(JSON.stringify(fail?{error:'저장 실패'}:{status:'created',itemId:'12345678-1234-1234-1234-123456789abc'}));}
+  if(req.url==='/api/import/web'){const chunks=[];for await(const chunk of req){bodyBytes+=chunk.length;chunks.push(chunk)}lastBody=Buffer.concat(chunks).toString('latin1');posts++;if(reply){const [code,json]=reply;res.writeHead(code,{'content-type':'application/json'});return res.end(JSON.stringify(json))}res.writeHead(fail?500:201,{'content-type':'application/json'});return res.end(JSON.stringify(fail?{error:'저장 실패'}:{status:'created',itemId:'12345678-1234-1234-1234-123456789abc'}));}
   res.writeHead(200,{'content-type':'text/html'});res.end(`<!doctype html><title>Fixture</title><style>header{position:fixed} main{max-width:600px}</style><header>Menu</header><main><article><h1>Fixture</h1><input value="original">${'<p>This is a long paragraph for the web capture fixture. It contains enough words to identify the article reliably.</p>'.repeat(16)}</article></main>`);
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));let context;
@@ -30,6 +30,13 @@ test('web capture extension prints and restores the source page',async t=>{
   assert.equal(cancelled,'취소됨');assert.equal(posts,before);assert.equal(await page.locator('input').inputValue(),'unsaved');assert.equal(await page.locator('header').evaluate(el=>el.style.display),'');assert.equal(await page.locator('article').evaluate(el=>el.style.maxWidth),'');
   const again=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
   assert.equal(again.stage,'저장됨',again.error);assert.equal(posts,before+1);
+  // 같은 주소 항목을 바꾸면 하이라이트 등이 지워지는 경우: 서버가 확인을 요청하면 '확인 필요'로 두고, 바꾸기를 고르면 mode=replace로 다시 저장해 '업데이트됨'이 된다.
+  const item='12345678-1234-1234-1234-123456789abc';reply=[409,{status:'confirm',itemId:item,marks:{highlights:2,annotations:0,ink:1,figures:0}}];
+  const confirm=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
+  assert.equal(confirm.stage,'확인 필요');assert.deepEqual(confirm.marks,{highlights:2,annotations:0,ink:1,figures:0});assert.doesNotMatch(lastBody,/name="mode"/);
+  reply=[200,{status:'updated',itemId:item}];
+  const updated=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'main','replace');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
+  assert.equal(updated.stage,'업데이트됨');assert.equal(updated.itemId,item);assert.match(lastBody,/name="mode"\r\n\r\nreplace/);reply=null;
   // The popup shows only the active tab's result, and only while that tab stays on the saved address.
   const popup=await context.newPage();await popup.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
   assert.equal(await popup.locator('#status').textContent(),'');assert.equal(await popup.locator('#main').isDisabled(),false);
@@ -37,6 +44,7 @@ test('web capture extension prints and restores the source page',async t=>{
   assert.equal(await show({stage:'저장됨',itemId:'12345678-1234-1234-1234-123456789abc',serviceOrigin:url}),'저장됨서재에서 열기');
   assert.equal(await show({stage:'저장됨',itemId:'12345678-1234-1234-1234-123456789abc',serviceOrigin:url,url:url+'/other'}),'');
   assert.equal(await show(null,{stage:'PDF 생성 중',url:url+'/'}),'다른 탭에서 저장 중입니다.');assert.equal(await popup.locator('#main').isDisabled(),true);
+  assert.equal(await show({stage:'확인 필요',itemId:'12345678-1234-1234-1234-123456789abc',marks:{highlights:2,annotations:0,ink:1,figures:0},serviceOrigin:url,scope:'main'}),'이미 저장한 페이지입니다. 새 캡처로 바꾸면 하이라이트 2개, 필기 1개가 지워집니다. 노트·태그·폴더·별점·AI 대화는 그대로 남습니다.서재에서 열기바꾸기따로 저장');
  }finally{await context?.close();await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true})}
 });
 
@@ -60,6 +68,9 @@ test('web capture extension uploads with a real session into an isolated databas
   const captureState=await worker.evaluate(async ({base,site})=>{await chrome.storage.local.set({serviceOrigin:base});const tab=(await chrome.tabs.query({})).find(t=>t.url===site+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{base,site});
   assert.equal(captureState.stage,'저장됨',captureState.error);
   const item=await fetch(`${base}/api/papers/${captureState.itemId}`,{headers:{cookie}});assert.equal(item.status,200);assert.equal((await item.json()).webCapture.url,site+'/');
+  // 아무것도 바뀌지 않은 같은 페이지를 다시 찍으면 구조 정보까지 같아 '변경 없음'이 된다(매번 새 캡처로 바꾸지 않는다).
+  const again=await worker.evaluate(async ({site})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===site+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{site});
+  assert.equal(again.stage,'변경 없음',again.error);assert.equal(again.itemId,captureState.itemId);
  }finally{
   if(context)await context.close();if(server)await new Promise(r=>server.close(r));await new Promise(r=>fixture.close(r));await db?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});for(const [k,v] of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;rmSync(dir,{recursive:true,force:true});
  }

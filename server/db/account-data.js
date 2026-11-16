@@ -14,6 +14,12 @@ async function purgeRows(c,userId,where,params=[]){
   const rows=(await c.query(`SELECT i.id,i.version_id,v.work_id,v.origin,v.filename FROM library_items i LEFT JOIN versions v ON v.id=i.version_id WHERE i.user_id=$1 AND ${where} FOR UPDATE OF i`,[userId,...params])).rows;
   if(!rows.length)return {count:0,files:[]};
   await c.query('DELETE FROM library_items WHERE id=ANY($1::uuid[])',[rows.map(r=>r.id)]);
+  return {count:rows.length,files:await dropUnusedVersions(c,rows)};
+}
+
+// 서재 항목이 더는 가리키지 않는 업로드·웹 캡처 판본을 지우고, 지울 파일 이름을 돌려준다. 호출한 쪽의 트랜잭션 안에서 쓴다.
+// rows: {version_id,work_id,origin,filename}. 웹 캡처를 새 캡처로 바꿀 때도 예전 판본에 같은 규칙을 쓴다.
+export async function dropUnusedVersions(c,rows){
   const files=new Set();
   for(const r of rows){
     if(!r.version_id||r.origin==='arxiv')continue;
@@ -28,11 +34,11 @@ async function purgeRows(c,userId,where,params=[]){
     }
     files.add(r.filename);
   }
-  return {count:rows.length,files:[...files]};
+  return [...files];
 }
 
 // 커밋한 뒤, 같은 파일을 쓰는 판본이 정말 없을 때만 지운다. 업로드·웹 캡처도 같은 잠금 안에서 파일을 쓰므로 동시에 올린 파일을 지우지 않는다.
-async function removeFiles(pool,root,files){
+export async function removeFiles(pool,root,files){
   if(!root)return;
   for(const filename of files){
     if(!/^[0-9a-f]{64}\.pdf$/.test(filename||''))continue;

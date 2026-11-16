@@ -11,7 +11,8 @@ function structureJson(structure){
 const stateKey=tabId=>`capture:${tabId}`;
 async function state(where,stage,extra={}){await chrome.storage.session.set({[stateKey(where.tabId)]:{stage,url:where.url,...extra}})}
 chrome.tabs.onRemoved.addListener(tabId=>chrome.storage.session.remove(stateKey(tabId)));
-async function capture(tabId,scope){
+// mode: 없음(같은 주소면 바꾸되, 지워질 표시가 있으면 묻기), 'replace'(묻지 않고 바꾸기), 'new'(따로 저장).
+async function capture(tabId,scope,mode=''){
  if(active)throw Error('이미 저장 중입니다.');active=true;let attached=false;
  // 팝업은 같은 탭이라도 다른 주소로 이동했으면 이 상태를 보여주지 않는다.
  const where={tabId,url:(await chrome.tabs.get(tabId).catch(()=>null))?.url};
@@ -50,13 +51,15 @@ async function capture(tabId,scope){
   if(Math.floor(data.length*3/4)>100*1024*1024+2)throw Error('PDF 크기는 100MB 이하여야 합니다.');
   const binary=atob(data),bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
   if(bytes.length>100*1024*1024)throw Error('PDF 크기는 100MB 이하여야 합니다.');
-  const body=new FormData();body.append('file',new Blob([bytes],{type:'application/pdf'}),'capture.pdf');body.append('url',url.href);body.append('title',(info.title||url.hostname).slice(0,500));body.append('siteName',(info.siteName||url.hostname).slice(0,255));body.append('contentHash',info.hash);body.append('capturedAt',new Date().toISOString());const json=structureJson(structure);if(json)body.append('structure',json);
+  const body=new FormData();body.append('file',new Blob([bytes],{type:'application/pdf'}),'capture.pdf');body.append('url',url.href);body.append('title',(info.title||url.hostname).slice(0,500));body.append('siteName',(info.siteName||url.hostname).slice(0,255));body.append('contentHash',info.hash);body.append('capturedAt',new Date().toISOString());if(mode)body.append('mode',mode);const json=structureJson(structure);if(json)body.append('structure',json);
   const response=await fetch(`${serviceOrigin}/api/import/web`,{method:'POST',credentials:'include',body});
   if(response.status===401){await state(where,'로그인 필요',{serviceOrigin});return}
   let result={};try{result=await response.json()}catch{}
+  // 같은 주소 항목을 바꾸면 하이라이트 등이 지워지는 경우: 팝업에서 바꾸기·따로 저장을 고르게 한다.
+  if(response.status===409&&result.status==='confirm'&&/^[0-9a-f-]{36}$/i.test(result.itemId||'')){await state(where,'확인 필요',{itemId:result.itemId,marks:result.marks||{},serviceOrigin,scope});return}
   if(!response.ok)throw Error(result.error||`서재에 저장하지 못했습니다. (${response.status})`);
-  if(!/^[0-9a-f-]{36}$/i.test(result.itemId||'')||!['created','unchanged'].includes(result.status))throw Error('서버 응답을 확인할 수 없습니다.');
-  await state(where,result.status==='created'?'저장됨':'변경 없음',{itemId:result.itemId,serviceOrigin});
+  if(!/^[0-9a-f-]{36}$/i.test(result.itemId||'')||!['created','updated','unchanged'].includes(result.status))throw Error('서버 응답을 확인할 수 없습니다.');
+  await state(where,{created:'저장됨',updated:'업데이트됨',unchanged:'변경 없음'}[result.status],{itemId:result.itemId,serviceOrigin});
  }catch(error){if(controller.signal.aborted)await state(where,'취소됨');else await state(where,'실패',{error:String(error?.message||error),scope});}
  finally{
   if(attached)await chrome.debugger.detach(debuggee).catch(()=>{});
@@ -68,5 +71,5 @@ chrome.runtime.onMessage.addListener((message,_sender,reply)=>{
  if(message.type==='cancel'){cancelCapture?.();reply({ok:true});return false}
  if(message.type!=='capture')return false;
  if(active){reply({ok:false,error:'이미 저장 중입니다.'});return false}
- capture(message.tabId,message.scope).then(()=>reply({ok:true}),error=>reply({ok:false,error:String(error.message||error)}));return true;
+ capture(message.tabId,message.scope,['replace','new'].includes(message.mode)?message.mode:'').then(()=>reply({ok:true}),error=>reply({ok:false,error:String(error.message||error)}));return true;
 });
