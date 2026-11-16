@@ -12,6 +12,18 @@ async function render(){
  if(s.stage==='로그인 필요'){const b=document.createElement('button');b.textContent='로그인';b.onclick=()=>chrome.tabs.create({url:`${s.serviceOrigin}/api/auth/google`});$('status').append(b)}
  if(s.stage==='실패'){const b=document.createElement('button');b.textContent='다시 시도';b.onclick=()=>start(s.scope||'main');$('status').append(b)}
 }
+// 서비스 세션 쿠키로 계정 연결 여부를 확인한다. 호스트 권한이 없으면 쿠키가 실리지 않으므로 먼저 권한을 받는다.
+async function account(){
+ const el=$('account'),link=(label,onclick)=>{const b=document.createElement('button');b.className='link';b.textContent=label;b.onclick=onclick;el.append(' · ',b)};
+ el.className='account';el.textContent='계정 확인 중…';
+ try{
+  if(!await chrome.permissions.contains({origins:[pattern(serviceOrigin)]})){el.textContent='계정 확인 전';link('권한 허용',async()=>{if(await chrome.permissions.request({origins:[pattern(serviceOrigin)]}))account()});return}
+  const response=await fetch(`${serviceOrigin}/api/auth/session`,{credentials:'include'});if(!response.ok)throw Error();
+  const {user}=await response.json();
+  if(user){el.classList.add('on');el.textContent='계정 연결됨'+(user.email||user.name?` · ${user.email||user.name}`:'');el.title=new URL(serviceOrigin).host}
+  else{el.textContent='계정 연결 안 됨';link('로그인',()=>chrome.tabs.create({url:`${serviceOrigin}/api/auth/google`}))}
+ }catch{el.className='account error';el.textContent='서비스에 연결할 수 없음'}
+}
 chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.captureState)render()});
 $('settings').onclick=()=>chrome.runtime.openOptionsPage();
 async function start(scope){
@@ -23,4 +35,4 @@ async function start(scope){
   await chrome.runtime.sendMessage({type:'capture',tabId:tab.id,scope});
  }catch(error){await chrome.storage.local.set({captureState:{stage:'실패',error:String(error.message||error),scope}})}
 }
-$('main').onclick=()=>start('main');$('full').onclick=()=>start('full');chrome.tabs.query({active:true,currentWindow:true}).then(([tab])=>{$('pageTitle').textContent=tab?.title||''});chrome.storage.local.get('serviceOrigin').then(value=>{serviceOrigin=value.serviceOrigin||DEFAULT_ORIGIN;return render()});
+$('main').onclick=()=>start('main');$('full').onclick=()=>start('full');chrome.tabs.query({active:true,currentWindow:true}).then(([tab])=>{$('pageTitle').textContent=tab?.title||''});chrome.storage.local.get('serviceOrigin').then(value=>{serviceOrigin=value.serviceOrigin||DEFAULT_ORIGIN;account();return render()});
