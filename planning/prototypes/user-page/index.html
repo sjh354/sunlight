@@ -42,14 +42,38 @@
   .key-row .me-input{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
   .key-row .me-input::placeholder{font-family:var(--font-ui)}
   .key-row button,.me-row>button,.segmented button{white-space:nowrap;flex:none}
-  .meter{display:flex;gap:4px;margin-top:8px}
-  .meter i{width:28px;height:6px;border-radius:3px;background:var(--border-strong)}
-  .meter i.used{background:var(--accent)}
+  .meter{height:6px;margin-top:8px;max-width:120px;border-radius:3px;background:var(--border-strong);overflow:hidden}
+  .meter i{display:block;height:100%;background:var(--accent)}
   .admin-note{display:flex;align-items:center;gap:8px;padding:12px 14px;border-radius:8px;background:var(--primary-soft);color:var(--text)}
   .user-entry .avatar{width:24px;height:24px;border-radius:50%;background:var(--primary);color:var(--on-primary);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:650;flex:none}
   .user-entry span:last-child{overflow:hidden;text-overflow:ellipsis}
   .segmented button{display:inline-flex;align-items:center;gap:6px}
   .segmented svg{width:14px;height:14px}
+  /* 2단계 시안 */
+  .stage2{display:inline-block;margin-left:6px;padding:1px 6px;border:1px dashed var(--accent);border-radius:5px;font-size:10.5px;font-weight:600;color:var(--accent);vertical-align:middle;line-height:1.4}
+  .me-grid .wide.me-pair{display:grid;grid-template-columns:1fr 200px;gap:16px}
+  .me-select{appearance:none;background-image:none}
+  .usage{margin-top:12px;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+  .usage{overflow-x:auto}
+  .usage table{width:100%;min-width:0;table-layout:auto;border-collapse:collapse;font-size:12.5px}
+  .usage th,.usage td{padding:7px 10px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}
+  .usage th{font-size:11.5px;color:var(--text-3);font-weight:500;border-top:0}
+  .usage td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .usage .plus{color:var(--link);font-weight:600}
+  .usage h3{font-size:12px;margin:10px 10px 4px;color:var(--text-3)}
+  .export-list{display:flex;flex-direction:column;gap:10px}
+  .resume{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;background:var(--primary-soft);font-size:13px}
+  .delete-backdrop[hidden]{display:none}
+  .me-field>span .stage2{margin-right:auto}
+  .usage td,.usage td:first-child{font-weight:400;width:auto}
+  .delete-backdrop{position:fixed;inset:0;z-index:40;background:#0006;display:flex;align-items:center;justify-content:center;padding:20px}
+  .delete-dialog{width:min(460px,100%);background:var(--surface);border-radius:12px;box-shadow:0 20px 50px #0003;padding:22px}
+  .delete-dialog h2{font-size:17px;margin:0 0 10px;color:var(--danger)}
+  .delete-dialog ul{margin:4px 0 12px;padding-left:18px;line-height:1.6;font-size:13px;color:var(--text-2)}
+  .delete-dialog .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+  .danger-fill{background:var(--danger);color:#fff;border-radius:7px;padding:9px 14px}
+  .danger-fill:disabled{opacity:.45}
+  @media(max-width:800px){.me-grid .wide.me-pair{grid-template-columns:1fr}}
   /* 시안 보기용 조작판. 실제 화면에는 없다. */
   .proto-panel{position:fixed;right:12px;bottom:12px;z-index:50;display:flex;flex-direction:column;gap:6px;padding:10px;border:1px dashed var(--border-strong);border-radius:8px;background:var(--surface);font-size:12px;color:var(--text-3)}
   .proto-panel select{font:inherit}
@@ -80,9 +104,16 @@
         <p class="me-desc">모두 비워 둘 수 있습니다. 아직 AI 요청에는 적용하지 않습니다.</p>
         <div class="me-grid">
           <label class="me-field"><span>표시 이름 <small>50자</small></span><input class="me-input" value="연구자"></label>
-          <label class="me-field"><span>나이</span><input class="me-input" inputmode="numeric" value="27"></label>
+          <label class="me-field"><span>출생 연도</span><input class="me-input" inputmode="numeric" value="1999"></label>
           <label class="me-field wide"><span>소개 <small>48/1,000</small></span><textarea class="me-input" rows="2">자연어처리 대학원생입니다. 긴 문맥을 다루는 효율적인 모델을 읽고 있습니다.</textarea></label>
           <label class="me-field wide"><span>지금 하는 일 <small>500자</small></span><input class="me-input" value="희소 어텐션 기반 장문 요약 실험"></label>
+          <div class="wide me-pair">
+            <label class="me-field"><span>연구 분야<span class="stage2">2단계</span><small>100자</small></span><input class="me-input" value="자연어처리"></label>
+            <label class="me-field"><span>학위·경력 단계<span class="stage2">2단계</span></span><select class="me-input"><option>지정 안 함</option><option>학부생</option><option>석사과정</option><option selected>박사과정</option><option>박사후연구원</option><option>연구원</option><option>교수</option><option>산업계</option><option>기타</option></select></label>
+          </div>
+          <div class="me-field wide"><span>답변 수준<span class="stage2">2단계</span></span>
+            <div class="segmented" role="group" aria-label="답변 수준" style="align-self:flex-start"><button aria-pressed="false">지정 안 함</button><button aria-pressed="false">입문</button><button aria-pressed="true">전공</button><button aria-pressed="false">전문가</button></div>
+            <span class="me-hint">질문·대화에 프로필을 적용할 때 가장 먼저 쓸 항목입니다.</span></div>
           <div class="me-field wide"><span>관심 분야 <small>2/20</small></span>
             <div class="tag-input"><span class="tag-chip">sparse attention<button type="button" aria-label="삭제"><i data-icon="x"></i></button></span><span class="tag-chip">long context<button type="button" aria-label="삭제"><i data-icon="x"></i></button></span><input aria-label="관심 분야 추가" placeholder=""></div>
           </div>
@@ -96,12 +127,37 @@
         <h2 id="ai-title"><i data-icon="sparkles"></i>AI 이용</h2>
         <p class="me-desc">논문을 열 때 만드는 요약·키워드는 공용으로 저장되므로 아래 한도와 크레딧에서 빠집니다.</p>
         <div id="ai-body"></div>
+        <div class="me-row" style="margin-top:12px"><span class="me-sub">AI 사용 기록<span class="stage2">2단계</span></span><button class="outline" id="usage-toggle" aria-expanded="false">사용 내역</button></div>
+        <div class="usage" id="usage" hidden>
+          <h3>크레딧 내역 (최근 100건)</h3>
+          <table><thead><tr><th>날짜</th><th>내용</th><th style="text-align:right">크레딧</th><th style="text-align:right">잔액</th></tr></thead><tbody>
+            <tr><td>11-16 14:02</td><td>페이지 번역</td><td class="num">−38</td><td class="num">12,340</td></tr>
+            <tr><td>11-16 13:55</td><td>질문</td><td class="num">−11</td><td class="num">12,378</td></tr>
+            <tr><td>11-16 13:40</td><td>그림 설명</td><td class="num">−9</td><td class="num">12,389</td></tr>
+            <tr><td>11-15 09:12</td><td>운영자 지급</td><td class="num plus">+10,000</td><td class="num">12,398</td></tr></tbody></table>
+          <h3>무료 사용 (최근 30일)</h3>
+          <table><tbody><tr><td>11-16</td><td class="num">6 / 50</td></tr><tr><td>11-14</td><td class="num">50 / 50</td></tr></tbody></table>
+          <p class="me-sub" style="margin:8px 10px 10px">등록한 API 키로 쓴 요청은 OpenAI 사용량 화면에서 확인하세요.</p>
+        </div>
       </section>
 
       <section class="me-section" aria-labelledby="view-title">
         <h2 id="view-title"><i data-icon="sun"></i>화면</h2>
         <div class="me-row stack"><div><b>테마</b><div class="me-sub">이 브라우저에만 저장됩니다.</div></div>
           <div class="segmented" role="group" aria-label="테마"><button aria-pressed="false" data-theme-choice="light"><i data-icon="sun"></i>라이트</button><button aria-pressed="false" data-theme-choice="dark"><i data-icon="moon"></i>다크</button><button aria-pressed="false" data-theme-choice="system"><i data-icon="monitor"></i>시스템 설정</button></div></div>
+        <div class="me-row" style="margin-top:14px"><div><b>기억한 화면 설정<span class="stage2">2단계</span></b><div class="me-sub">정렬·시작 화면·패널 폭·그래프 설정·펜 색 등 마지막 선택을 계정에 저장해 다른 기기에서도 이어 씁니다.</div></div><button class="outline">기본값으로 되돌리기</button></div>
+        <div class="me-sub" style="margin-top:12px">리더에서 논문을 다시 열면 이렇게 보입니다:</div>
+        <div class="resume" style="margin-top:6px"><i data-icon="book"></i><span>12쪽에서 이어 읽기</span><button class="outline" style="margin-left:auto;padding:4px 10px">처음부터</button></div>
+      </section>
+
+      <section class="me-section" aria-labelledby="data-title">
+        <h2 id="data-title"><i data-icon="download"></i>데이터<span class="stage2">2단계</span></h2>
+        <p class="me-desc">휴지통 밖의 논문만 담습니다. PDF 파일은 넣지 않습니다.</p>
+        <div class="export-list">
+          <div class="me-row"><div><b>서지 정보</b><div class="me-sub">BibTeX(.bib). 참고문헌 관리 도구나 LaTeX에 바로 넣을 수 있습니다.</div></div><button class="outline"><i data-icon="download"></i>내려받기</button></div>
+          <div class="me-row"><div><b>노트·하이라이트</b><div class="me-sub">Markdown(.md). 논문마다 노트, 하이라이트 문장, 주석을 모읍니다.</div></div><button class="outline"><i data-icon="download"></i>내려받기</button></div>
+          <div class="me-row"><div><b>전체 데이터</b><div class="me-sub">JSON(.json). AI 대화·필기·프로필·크레딧 내역까지 담습니다. API 키는 넣지 않습니다.</div></div><button class="outline"><i data-icon="download"></i>내려받기</button></div>
+        </div>
       </section>
 
       <section class="me-section" aria-labelledby="trash-title">
@@ -112,13 +168,27 @@
       <section class="me-section" aria-labelledby="account-title">
         <h2 id="account-title"><i data-icon="logout"></i>계정</h2>
         <div class="me-row"><div><b>reader@example.com</b><div class="me-sub">Google 계정으로 로그인했습니다.</div></div><button class="outline">로그아웃</button></div>
+        <div class="me-row" style="margin-top:14px"><div><b>계정 삭제<span class="stage2">2단계</span></b><div class="me-sub">서재와 모든 개인 데이터를 지웁니다. 되돌릴 수 없습니다.</div></div><button class="outline danger" id="delete-open">계정 삭제</button></div>
       </section>
     </div>
   </main>
 </div>
 
+<div class="delete-backdrop" id="delete-dialog" hidden><div class="delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+  <h2 id="delete-title">계정을 삭제할까요?</h2>
+  <p class="me-sub" style="margin:0 0 10px">먼저 <a href="#data-title">데이터 내보내기</a>로 필요한 자료를 받아 두세요.</p>
+  <b style="font-size:13px">지우는 것</b>
+  <ul><li>서재 논문 24편(휴지통 포함)과 노트·태그·폴더·하이라이트·주석·필기·AI 대화</li><li>직접 올린 PDF와 웹 캡처(다른 계정이 쓰지 않는 파일)</li><li>프로필, 등록한 API 키, 크레딧 12,340과 사용 내역</li></ul>
+  <b style="font-size:13px">남는 것</b>
+  <ul><li>공용 논문 정보와 공용 요약·번역, arXiv에서 받은 PDF (개인을 알아볼 정보 없음)</li></ul>
+  <label class="me-field"><span>확인을 위해 이메일을 입력하세요</span><input class="me-input" placeholder="reader@example.com"></label>
+  <div class="dialog-actions"><button class="outline" id="delete-close">취소</button><button class="danger-fill" disabled>영구 삭제</button></div>
+</div></div>
+
 <div class="proto-panel" aria-label="시안 보기 옵션">
   <b>시안 보기 옵션(실제 화면에 없음)</b>
+  <label><input type="checkbox" id="show-usage"> 사용 내역 펼침</label>
+  <label><input type="checkbox" id="show-delete"> 계정 삭제 확인 창</label>
   <label>AI 상태 <select id="state"><option value="plan">요금제 켬</option><option value="byok">요금제 끔·키 있음</option><option value="free">요금제 끔·키 없음</option><option value="admin">운영자 계정</option></select></label>
 </div>
 
@@ -141,7 +211,8 @@ const ICONS={
   arrow:'<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   key:'<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5"/>',
   shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
-  x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'
+  x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  download:'<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>'
 };
 function icons(root=document){root.querySelectorAll('i[data-icon]').forEach(i=>{i.outerHTML=`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[i.dataset.icon]||''}</svg>`})}
 
@@ -154,7 +225,7 @@ const AI={
     <div class="plan-panel"><label class="me-field"><span>OpenAI API 키</span><div class="key-row"><input class="me-input" value="sk-…abcd" readonly aria-label="등록한 키 끝 4자리"><button class="outline">변경</button><button class="outline danger">삭제</button></div></label><div class="me-sub" style="margin-top:8px">본인 OpenAI 계정으로 요금이 청구됩니다. 키는 암호화해 저장하고 화면에는 끝 4자리만 보여줍니다.</div></div>`,
   free:`<div class="me-row"><div><b>요금제</b><div class="me-sub">꺼져 있습니다. API 키를 넣으면 제한 없이 본인 키로 씁니다.</div></div><button class="switch" role="switch" aria-checked="false" aria-label="요금제"></button></div>
     <div class="plan-panel"><label class="me-field"><span>OpenAI API 키</span><div class="key-row"><input class="me-input" placeholder="sk-로 시작하는 키" aria-label="OpenAI API 키"><button class="primary">저장</button></div></label>
-    <div class="me-sub" style="margin-top:10px">키가 없으면 하루 2건까지 쓸 수 있습니다. 오늘 남은 사용: <b>1/2건</b> (한국 시간 자정에 초기화)</div><div class="meter" aria-hidden="true"><i class="used"></i><i></i></div></div>`,
+    <div class="me-sub" style="margin-top:10px">키가 없으면 하루 50 크레딧($0.05)까지 무료로 쓸 수 있습니다. 오늘 사용: <b>6/50</b> (한국 시간 자정에 초기화)</div><div class="meter" aria-hidden="true"><i class="used" style="width:12%"></i></div></div>`,
   admin:`<div class="admin-note"><i data-icon="shield"></i><span>운영자 계정: 서버 키로 제한 없이 사용합니다.</span></div>`
 };
 function render(){
@@ -172,6 +243,13 @@ document.getElementById('state').value=AI[params.get('state')]?params.get('state
 document.getElementById('state').onchange=render;render();
 document.querySelectorAll('[data-theme-choice]').forEach(b=>b.onclick=()=>setTheme(b.dataset.themeChoice));
 setTheme(['light','dark','system'].includes(params.get('theme'))?params.get('theme'):'system');
+// 2단계 시안: 사용 내역 펼침, 계정 삭제 확인 창. 주소의 usage=1, delete=1로도 연다.
+const usage=document.getElementById('usage'),dialog=document.getElementById('delete-dialog');
+function showUsage(on){usage.hidden=!on;document.getElementById('usage-toggle').setAttribute('aria-expanded',String(on));document.getElementById('show-usage').checked=on}
+function showDelete(on){dialog.hidden=!on;document.getElementById('show-delete').checked=on}
+document.getElementById('usage-toggle').onclick=()=>showUsage(usage.hidden);document.getElementById('show-usage').onchange=e=>showUsage(e.target.checked);
+document.getElementById('delete-open').onclick=()=>showDelete(true);document.getElementById('delete-close').onclick=()=>showDelete(false);document.getElementById('show-delete').onchange=e=>showDelete(e.target.checked);
+showUsage(params.get('usage')==='1');showDelete(params.get('delete')==='1');
 document.getElementById('ai-body').addEventListener('click',e=>{const s=e.target.closest('.switch');if(!s)return;const sel=document.getElementById('state');sel.value=sel.value==='plan'?'free':'plan';render()});
 </script>
 </body>
