@@ -29,3 +29,13 @@ export function moveTargets(folders,id){
   const height=1+Math.max(...tree.filter(f=>subtree.has(f.id)).map(f=>f.depth))-own.depth;
   return tree.filter(f=>!subtree.has(f.id)&&f.depth+1+height<=MAX_FOLDER_DEPTH);
 }
+
+// 폴더마다 든 논문 수. 하위 폴더에 든 논문도 상위 폴더에 센다.
+export function folderCounts(folders,papers){
+  const ids=new Set(folders.map(f=>f.id)),out=new Map();
+  for(const p of papers){
+    const under=new Set(p.folders.filter(id=>ids.has(id)).flatMap(id=>[id,...folderAncestors(folders,id).map(a=>a.id)]));
+    for(const id of under)out.set(id,(out.get(id)||0)+1);
+  }
+  return out;
+}
