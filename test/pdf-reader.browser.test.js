@@ -427,6 +427,14 @@ test('folder tree expands, shows the path, and creates, moves, deletes and assig
   await tapOutside();await page.getByRole('menuitem',{name:'옮기기'}).waitFor({state:'detached'});
   await select.locator('.dropdown-trigger').click();await select.getByRole('menuitemradio').first().waitFor();
   await tapOutside();await select.getByRole('menuitemradio').first().waitFor({state:'detached'});
+  // 끌어서 폴더에 넣기: 논문 줄은 그 폴더로, 폴더는 다른 폴더 아래나(머리글 `폴더`에 놓으면) 맨 위로 옮긴다. 자기 하위 폴더에는 놓을 수 없다.
+  const navFolder=name=>nav.locator('.folder-row',{has:page.getByRole('button',{name,exact:true})});
+  const before=calls.length;
+  await page.locator('tbody tr',{hasText:'Fixture'}).dragTo(navFolder('Research'));
+  await navFolder('Vision').dragTo(nav.locator('.nav-heading'));
+  await navFolder('Research').dragTo(navFolder('Vision'));
+  await page.waitForTimeout(300);
+  assert.deepEqual(calls.slice(before).filter(([,p])=>p!=='/api/me/preferences').map(([m,p,b])=>[m,p,b]),[['PUT','/api/papers/1/organization',{folders:[research],tags:[]}],['PATCH',`/api/folders/${vision}`,{parentId:null}]]);
 });
 
 test('a folder lists its child folders above its papers, and the move list grows the dialog within a limit',async t=>{

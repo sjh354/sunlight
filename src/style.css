@@ -266,3 +266,5 @@ textarea.me-input{height:auto;min-height:76px;padding:8px 10px;resize:vertical;l
 .folder-suggestion button{display:inline-flex;padding:2px;color:var(--text-2);border-radius:4px}.folder-suggestion button:hover{color:var(--text);background:var(--hover,#8882)}.folder-suggestion svg{width:13px;height:13px;flex:none}
 .folder-empty{display:inline-flex;align-items:center;gap:8px}.suggest-again{opacity:0;padding:1px 6px;font-size:12px;color:var(--text-2);border:1px solid var(--border);border-radius:6px}tr:hover .suggest-again,.suggest-again:focus-visible,.panel-suggestion .suggest-again,.suggest-again:disabled{opacity:1}@media (hover:none){.suggest-again{opacity:1}}
 .panel-suggestion{margin-top:6px}
+/* 끌어서 폴더에 넣기: 놓을 수 있는 폴더 위에 오면 강조한다. */
+.drop-target{outline:2px dashed var(--accent);outline-offset:-2px;border-radius:8px;background:var(--hover,#8882)}tr.drop-target>td{background:var(--hover,#8882)}
