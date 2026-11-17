@@ -7,7 +7,7 @@
     "dev": "vite",
     "server": "node server/index.js",
     "build": "vite build",
-    "test": "node --test",
+    "test": "node --test \"test/**/*.test.js\"",
     "credits": "node server/db/credits.js",
     "account": "node server/db/accounts.js",
     "organize": "node server/db/organize.js"
