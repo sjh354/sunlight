@@ -13,8 +13,8 @@ function demoSummary(text) {
   const sentences=(clean.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g)||[clean]).map(s=>s.trim()).filter(Boolean);
   return {short_summary:'데모 모드 · 원문 발췌\n'+sentences.slice(0,3).map((s,i)=>`${i+1}. ${s}`).join('\n'),summary:'데모 모드 · 원문 발췌\n\n'+clean.slice(0,1200)};
 }
-// 키워드는 {term, anchor}로 저장하고, 화면에는 용어 목록(keywords)과 같은 순서의 정의 위치 문장(keywordAnchors)으로 보낸다.
-const reply=(row,extra)=>{const keywords=keywordList(row.keywords);return {short_summary:row.short_summary,summary:row.summary,keywords:keywords.map(k=>k.term),keywordAnchors:keywords.map(k=>k.anchor),...extra}};
+// 키워드는 {term, anchor, section}으로 저장하고, 화면에는 용어 목록(keywords)과 같은 순서의 정의 위치 문장(keywordAnchors)·절 번호(keywordSections)로 보낸다.
+const reply=(row,extra)=>{const keywords=keywordList(row.keywords);return {short_summary:row.short_summary,summary:row.summary,keywords:keywords.map(k=>k.term),keywordAnchors:keywords.map(k=>k.anchor),keywordSections:keywords.map(k=>k.section),...extra}};
 export function postgresSummaryRoute(app,pool) {
   const pending=new Map(), enabled=process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY);
   app.post('/api/papers/:id/summary',async(req,res)=>{

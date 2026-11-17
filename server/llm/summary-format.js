@@ -10,14 +10,15 @@ const WEB={lines:['주제','핵심 내용','시사점'],sections:[['claims','핵
 // 모델이 글머리표 기호를 붙여 보내도 한 번만 붙도록 지운다.
 const clean=value=>typeof value==='string'?value.replace(/\s+/g,' ').trim().replace(/^[-*•]\s+/,''):'';
 
-// 키워드는 {term, anchor}로 저장한다. anchor는 본문에서 그 용어를 처음 정의하는 문장의 일부(원문 그대로)이고, 리더가 그 위치로 이동할 때 쓴다.
-// 예전 형식(문자열 배열)도 받는다.
+// 키워드는 {term, anchor, section}으로 저장한다. anchor는 본문에서 그 용어를 처음 정의하는 문장의 일부(원문 그대로), section은 그 문장이 있는 절 번호(예: 5.2)이고,
+// 리더가 그 위치로 이동할 때 쓴다. 예전 형식(문자열 배열, section 없는 객체)도 받는다.
 export function keywordList(value){
   const seen=new Set(),out=[];
   for(const item of Array.isArray(value)?value:[]){
     const term=clean(typeof item==='string'?item:item?.term).slice(0,100),anchor=typeof item==='string'?'':clean(item?.anchor).slice(0,300);
+    const section=typeof item==='string'?'':clean(item?.section).replace(/\.$/,'').slice(0,20);
     if(!term||seen.has(term.toLowerCase()))continue;
-    seen.add(term.toLowerCase());out.push({term,anchor});
+    seen.add(term.toLowerCase());out.push({term,anchor,section});
   }
   return out.slice(0,20);
 }

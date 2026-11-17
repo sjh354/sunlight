@@ -34,3 +34,14 @@ test('table of contents lines are skipped for both the introduction heading and 
   const [infusion]=await locateKeywords(toc,[{term:'in-fusion',anchor:''}]);
   assert.deepEqual([infusion.page,infusion.y,infusion.x],[2,800-660-10,50+5*'We then add '.length]);
 });
+
+test('when the anchor is not found, the section number leads to the body heading, not the contents or a sentence citing it',async()=>{
+  const paper=fakePdf([
+    ['Contents','5.2 Where and how to add capacity . . . . . . 12','1 Introduction','We compare in-fusion capacity with encoders, see Section 5.2 and 5.2 points.'],
+    ['5.2','Where and how to add capacity','We place in-fusion capacity inside the backbone.'],
+  ]);
+  const [found,unnumbered]=await locateKeywords(paper,[{term:'in-fusion',anchor:'a quote the model paraphrased badly',section:'5.2'},{term:'in-fusion',anchor:'',section:''}]);
+  assert.deepEqual([found.page,found.y,found.x],[2,800-660-10,50+5*'We place '.length]);
+  // 절 번호가 없으면 예전처럼 서론 뒤 처음 나오는 곳으로 간다.
+  assert.deepEqual([unnumbered.page,unnumbered.y],[1,800-640-10]);
+});
