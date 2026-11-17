@@ -24,7 +24,7 @@ async function capture(tabId,scope,mode=''){
  try{
   await state(where,'페이지 준비 중');
   const {serviceOrigin=DEFAULT_ORIGIN}=await chrome.storage.local.get('serviceOrigin');
-  await step(chrome.scripting.executeScript({target:{tabId},files:['Readability.js','page.js']}));
+  await step(chrome.scripting.executeScript({target:{tabId},files:['Readability.js','link-info.js','page.js']}));
   const [{result:info}]=await step(chrome.scripting.executeScript({target:{tabId},func:options=>window.__sunlightPrepare(options),args:[{scope}]}));
   if(!info.hash)throw Error('본문 텍스트를 추출하지 못했습니다.');
   const url=new URL(info.canonical);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('페이지 주소를 확인할 수 없습니다.');

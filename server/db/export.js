@@ -66,12 +66,13 @@ export async function exportData(pool,userId,format){
   const ai=(await pool.query('SELECT plan_enabled,credit_balance FROM user_ai_settings WHERE user_id=$1',[userId])).rows[0]||null;
   const ledger=(await pool.query('SELECT created_at,kind,delta,feature,balance_after FROM credit_ledger WHERE user_id=$1 ORDER BY created_at',[userId])).rows;
   const usage=(await pool.query('SELECT created_at,mode,feature,credits,input_tokens,cached_input_tokens,output_tokens FROM ai_usage_log WHERE user_id=$1 ORDER BY created_at',[userId])).rows;
+  const links=(await pool.query('SELECT url,title,site_name AS "siteName",created_at AS "createdAt" FROM saved_links WHERE user_id=$1 ORDER BY created_at,id',[userId])).rows;
   const folders=(await pool.query(`${FOLDER_PATHS} SELECT f.name,fp.path,f.created_at FROM folders f JOIN folder_paths fp ON fp.id=f.id ORDER BY fp.path`,[userId])).rows;
   const strip=list=>(list||[]).map(({library_item_id,...rest})=>rest);
   const data={exportedAt:new Date().toISOString(),profile,ai:ai&&{planEnabled:ai.plan_enabled,credits:Number(ai.credit_balance)},folders,
     items:rows.map(r=>({title:r.title,publicTitle:r.work_title||null,rating:r.rating,note:r.note,tags:r.tags,folders:r.folders,inReadingList:r.in_reading_list,hasPdf:r.has_pdf,origin:r.origin||null,
       doi:r.doi,arxiv:r.arxiv||r.arxiv_id,year:r.publication_year,venue:r.venue,authors:(r.authors||[]).map(a=>a.name),webCapture:r.web_url?{url:r.web_url,siteName:r.web_site,capturedAt:r.web_captured_at}:null,folderSuggestion:r.has_folder_suggestion?{folder:r.suggested_folder,reason:r.suggestion_reason,dismissed:r.suggestion_dismissed}:null,
       createdAt:r.created_at,lastOpenedAt:r.last_opened_at,highlights:strip(highlights.get(r.id)),annotations:strip(annotations.get(r.id)),messages:strip(messages.get(r.id)),ink:strip(ink.get(r.id)),figureExplanations:strip(figures.get(r.id))})),
-    creditLedger:ledger,aiUsage:usage};
+    links,creditLedger:ledger,aiUsage:usage};
   return {filename:'sunlight-data.json',type:'application/json; charset=utf-8',body:JSON.stringify(data,null,2)};
 }

@@ -71,6 +71,14 @@ test('web capture extension uploads with a real session into an isolated databas
   // 아무것도 바뀌지 않은 같은 페이지를 다시 찍으면 구조 정보까지 같아 '변경 없음'이 된다(매번 새 캡처로 바꾸지 않는다).
   const again=await worker.evaluate(async ({site})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===site+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{site});
   assert.equal(again.stage,'변경 없음',again.error);assert.equal(again.itemId,captureState.itemId);
+  // 링크만 저장: 캡처와 같은 주소 규칙(link-info.js)으로 링크 모음에 넣고, 같은 주소의 캡처가 있으면 `PDF로 저장됨`으로 이어진다.
+  const saved=await worker.evaluate(async ({base,site})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===site+'/');await chrome.scripting.executeScript({target:{tabId:tab.id},files:['link-info.js']});
+   const [{result:info}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>window.__sunlightLinkInfo()});
+   const post=()=>fetch(`${base}/api/import/link`,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(info)}).then(async r=>[r.status,(await r.json()).status]);
+   return {info,first:await post(),second:await post()}},{base,site});
+  assert.deepEqual(saved.info,{url:site+'/',title:'Fixture',siteName:'127.0.0.1'});assert.deepEqual([saved.first,saved.second],[[201,'created'],[200,'exists']]);
+  const links=await(await fetch(`${base}/api/links`,{headers:{cookie}})).json();
+  assert.equal(links.length,1);assert.equal(links[0].url,site+'/');assert.equal(links[0].captureItemId,captureState.itemId);
  }finally{
   if(context)await context.close();if(server)await new Promise(r=>server.close(r));await new Promise(r=>fixture.close(r));await db?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});for(const [k,v] of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;rmSync(dir,{recursive:true,force:true});
  }
@@ -145,7 +153,7 @@ test('narrowing a wide page to its body text keeps the title banner rows unwrapp
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1440,height:900}});await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  await page.addScriptTag({path:resolve('extension/Readability.js')});await page.addScriptTag({path:resolve('extension/page.js')});
+  await page.addScriptTag({path:resolve('extension/Readability.js')});await page.addScriptTag({path:resolve('extension/link-info.js')});await page.addScriptTag({path:resolve('extension/page.js')});
   const info=await page.evaluate(()=>window.__sunlightPrepare({scope:'main'}));
   assert.equal(info.scopeUsed,'main');assert.ok(info.targetWidth<1000,`body width ${info.targetWidth}`);
   await page.setViewportSize({width:Math.ceil(info.targetWidth)+32,height:900});

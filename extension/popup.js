@@ -44,4 +44,20 @@ async function start(scope,mode=''){
   await chrome.runtime.sendMessage({type:'capture',tabId:tab.id,scope,mode});
  }catch(error){const message=String(error.message||error);if(tab?.id!==undefined)await chrome.storage.session.set({[stateKey(tab.id)]:{stage:'실패',error:message,scope,url:tab.url}});else $('status').textContent=`실패: ${message}`}
 }
-$('main').onclick=()=>start('main');$('full').onclick=()=>start('full');Promise.all([chrome.tabs.query({active:true,currentWindow:true}),chrome.storage.local.get('serviceOrigin')]).then(([[active],value])=>{tab=active||null;$('pageTitle').textContent=tab?.title||'';serviceOrigin=value.serviceOrigin||DEFAULT_ORIGIN;account();return render()});
+// 링크만 저장: PDF를 만들지 않고 주소·제목·사이트 이름만 링크 모음에 보낸다. 주소는 웹 캡처와 같은 규칙(link-info.js)으로 정한다.
+async function saveLink(){
+ const el=$('status');$('link').disabled=true;el.textContent='링크 저장 중';
+ try{
+  if(!await chrome.permissions.request({origins:[pattern(serviceOrigin)]}))throw Error('서비스 주소 접근 권한이 필요합니다.');
+  if(!tab?.id||!/^https?:\/\//.test(tab.url||''))throw Error('웹 페이지에서 다시 시도해 주세요.');
+  await chrome.scripting.executeScript({target:{tabId:tab.id},files:['link-info.js']});
+  const [{result:info}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>window.__sunlightLinkInfo()});
+  const response=await fetch(`${serviceOrigin}/api/import/link`,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:info.url,title:String(info.title||'').slice(0,500),siteName:String(info.siteName||'').slice(0,255)})});
+  if(response.status===401){el.textContent='로그인이 필요합니다.';const b=document.createElement('button');b.textContent='로그인';b.onclick=()=>chrome.tabs.create({url:`${serviceOrigin}/api/auth/google`});el.append(b);return}
+  let result={};try{result=await response.json()}catch{}
+  if(!response.ok)throw Error(result.error||`링크를 저장하지 못했습니다. (${response.status})`);
+  el.textContent=result.status==='created'?'링크 모음에 저장했습니다.':'이미 링크 모음에 있는 링크입니다.';
+ }catch(error){el.textContent=`실패: ${String(error.message||error)}`}
+ finally{$('link').disabled=false}
+}
+$('main').onclick=()=>start('main');$('full').onclick=()=>start('full');$('link').onclick=saveLink;Promise.all([chrome.tabs.query({active:true,currentWindow:true}),chrome.storage.local.get('serviceOrigin')]).then(([[active],value])=>{tab=active||null;$('pageTitle').textContent=tab?.title||'';$('link').disabled=!/^https?:\/\//.test(tab?.url||'');serviceOrigin=value.serviceOrigin||DEFAULT_ORIGIN;account();return render()});

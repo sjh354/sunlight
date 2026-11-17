@@ -16,10 +16,11 @@ import {metadataRoutes,publicMetadataRoutes} from './work-metadata.js';
 import {webCaptureRoutes} from './web-capture-routes.js';
 import {referencePreviewRoutes} from './reference-preview.js';
 import {folderSuggestionRoutes} from './folder-suggestions.js';
+import {linkRoutes} from './link-routes.js';
 
 export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:5})}={}) {
   const app=express();
-  app.use((req,res,next)=>{const origin=req.get('origin'),allowed=String(process.env.SUNLIGHT_EXTENSION_ORIGINS??'chrome-extension://ninlemiciglicpikfhikcdljbbckjopg').split(',').map(x=>x.trim()).filter(x=>/^chrome-extension:\/\/[a-p]{32}$/.test(x));const extension=allowed.includes(origin)&&((req.path==='/api/import/web'&&['POST','OPTIONS'].includes(req.method))||(req.path==='/api/auth/session'&&req.method==='GET'));if(!['localhost','127.0.0.1',process.env.PUBLIC_HOST,process.env.INTERNAL_HOST].includes(req.hostname)||(origin&&!extension&&origin!=='http://127.0.0.1:5173'&&origin!==`http://127.0.0.1:${Number(process.env.PORT)||3001}`&&origin!==process.env.PUBLIC_ORIGIN))return res.status(403).json({error:'허용되지 않은 요청입니다.'});if(extension){res.set('Access-Control-Allow-Origin',origin);res.set('Access-Control-Allow-Credentials','true');res.set('Vary','Origin');if(req.method==='OPTIONS'){res.set('Access-Control-Allow-Methods','POST');res.set('Access-Control-Allow-Headers','Content-Type');return res.sendStatus(204)}}next();});
+  app.use((req,res,next)=>{const origin=req.get('origin'),allowed=String(process.env.SUNLIGHT_EXTENSION_ORIGINS??'chrome-extension://ninlemiciglicpikfhikcdljbbckjopg').split(',').map(x=>x.trim()).filter(x=>/^chrome-extension:\/\/[a-p]{32}$/.test(x));const extension=allowed.includes(origin)&&(((req.path==='/api/import/web'||req.path==='/api/import/link')&&['POST','OPTIONS'].includes(req.method))||(req.path==='/api/auth/session'&&req.method==='GET'));if(!['localhost','127.0.0.1',process.env.PUBLIC_HOST,process.env.INTERNAL_HOST].includes(req.hostname)||(origin&&!extension&&origin!=='http://127.0.0.1:5173'&&origin!==`http://127.0.0.1:${Number(process.env.PORT)||3001}`&&origin!==process.env.PUBLIC_ORIGIN))return res.status(403).json({error:'허용되지 않은 요청입니다.'});if(extension){res.set('Access-Control-Allow-Origin',origin);res.set('Access-Control-Allow-Credentials','true');res.set('Vary','Origin');if(req.method==='OPTIONS'){res.set('Access-Control-Allow-Methods','POST');res.set('Access-Control-Allow-Headers','Content-Type');return res.sendStatus(204)}}next();});
   if(process.env.PUBLIC_ORIGIN)app.set('trust proxy',1);
   app.get('/api/health',async(_req,res)=>{try{await pool.query('SELECT 1');res.json({ok:true});}catch{res.sendStatus(503);}});
   publicMetadataRoutes(app,pool);
@@ -44,6 +45,7 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   metadataRoutes(app,pool);
   postgresLibraryRoutes(app,pool,dataRoot);
   folderSuggestionRoutes(app,pool);
+  linkRoutes(app,pool);
   postgresSummaryRoute(app,pool);
   postgresAiRoutes(app,pool);
   userRoutes(app,pool,{dataRoot,onAccountDeleted:subHash=>userIds.delete(subHash)});

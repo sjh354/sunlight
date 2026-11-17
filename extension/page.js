@@ -27,15 +27,8 @@
   };
   const describe = el => el ? el.tagName.toLowerCase() + (el.id ? `#${el.id}` : '') + (el.classList.length ? `.${[...el.classList].slice(0, 2).join('.')}` : '') : null;
 
-  function canonicalUrl() {
-    const raw = document.querySelector('link[rel=canonical]')?.href || document.querySelector('meta[property="og:url"]')?.content || location.href;
-    try {
-      const url = new URL(raw, location.href);
-      url.hash = '';
-      for (const key of [...url.searchParams.keys()]) if (key.startsWith('utm_')) url.searchParams.delete(key);
-      return url.href;
-    } catch { return location.href; }
-  }
+  // 문서 주소 규칙은 링크 저장과 함께 쓰려고 link-info.js에 둔다(같이 주입된다).
+  const canonicalUrl = () => window.__sunlightLinkInfo().url;
 
   // 늦게 불러오는 이미지를 불러오려고 끝까지 내려갔다가 맨 위로 돌아온다.
   async function scrollThrough() {
