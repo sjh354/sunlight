@@ -79,7 +79,7 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   async function trash(p){try{await api(`/api/papers/${p.id}/${view==='trash'?'restore':'trash'}`,{method:'POST'});if(selected?.id===p.id)setSelected(null);await load()}catch(err){setError(err.message)}}
   const currentFolder=folders.find(f=>f.id===view);
   const shown=papers.filter(p=>((view==='recent'&&p.in_reading_list)||(view==='all'&&(p.has_pdf||p.in_reading_list))||view==='trash'||p.folders.includes(view))&&p.title.toLowerCase().includes(query.toLowerCase())&&(!tagFilter.length||p.tags.some(t=>tagFilter.includes(t)))&&p.rating>=ratingFilter).sort((a,b)=>sort==='title'?a.title.localeCompare(b.title):sort==='added'?b.created_at.localeCompare(a.created_at):(b.last_opened_at||'').localeCompare(a.last_opened_at||''));
-  const tags=[...new Set(papers.flatMap(p=>p.tags))].sort(),tree=folderTree(folders),folderLabel=id=>tree.find(f=>f.id===id)?.path;
+  const tags=[...new Set(papers.flatMap(p=>p.tags))].sort(),tree=folderTree(folders);
   // 폴더 안에 들어가면 바로 아래 하위 폴더를 논문 목록 위에 보인다.
   const childFolders=isFolderId(view)?tree.filter(f=>f.parent_id===view):[];
   // 폴더 제안(planning/auto-organize.md): 받기는 그 폴더에 넣고, 거절은 자동 제안에서 빼며, 제안 받기는 사용자 크레딧으로 하나를 요청한다.
@@ -88,7 +88,8 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   async function acceptSuggestion(p,folderId){try{await api(`/api/papers/${p.id}/organization`,json('PUT',{folders:[folderId],tags:p.tags}));await load()}catch(e){setError(e.message)}}
   async function dismissSuggestion(p){try{await api(`/api/papers/${p.id}/folder-suggestion`,{method:'DELETE'});setSuggestion(p.id,null)}catch(e){setError(e.message)}}
   async function requestSuggestion(p){setSuggesting(p.id);try{const r=await api(`/api/papers/${p.id}/folder-suggestion`,json('POST',{}));setSuggestion(p.id,r.folderId?r:null);if(!r.folderId)setError(`맞는 폴더를 찾지 못했습니다. ${r.reason||''}`.trim())}catch(e){setError(e.message)}finally{setSuggesting(null)}}
-  const suggestionProps=p=>({paper:p,path:p.folderSuggestion&&folderLabel(p.folderSuggestion.folderId),busy:suggesting===p.id,onAccept:acceptSuggestion,onDismiss:dismissSuggestion,onRequest:requestSuggestion});
+  const folderParts=id=>{const f=folders.find(x=>x.id===id);return f?[...folderAncestors(folders,id).map(a=>a.name),f.name]:null};
+  const suggestionProps=p=>({paper:p,parts:p.folderSuggestion&&folderParts(p.folderSuggestion.folderId),busy:suggesting===p.id,onAccept:acceptSuggestion,onDismiss:dismissSuggestion,onRequest:requestSuggestion});
   // 펼친 폴더 아래만 사이드바에 보인다. 폴더에 들어가면 그 상위 폴더들을 한 번 펼쳐 둔다(이후 접을 수 있다).
   const openSet=new Set(openFolders),visibleFolders=tree.filter(f=>folderAncestors(folders,f.id).every(a=>openSet.has(a.id)));
   useEffect(()=>{const missing=folderAncestors(folders,view).map(f=>f.id).filter(id=>!openFolders.includes(id));if(missing.length)setOpenFolders(open=>[...new Set([...open,...missing])])},[view,folders]);

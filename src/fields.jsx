@@ -35,10 +35,11 @@ function Menu({className,trigger,label,children}){
   </div>;
 }
 
-// 네이티브 select 대신 쓰는 단일 선택 메뉴. options: [{value,label}], icon은 고른 값 앞에 붙는다.
+// 네이티브 select 대신 쓰는 단일 선택 메뉴. options: [{value,label,short?}], icon은 고른 값 앞에 붙는다.
+// short가 있으면 닫힌 칸에는 short를 보이고 label은 도움말로 보인다(폴더 경로처럼 길어 잘리는 값).
 export function Dropdown({label,value,options,onChange,className='',icon=null}){
   const current=options.find(o=>o.value===value);
-  return <Menu className={className} label={`${label}: ${current?.text||current?.label}`} trigger={<>{icon}<span className="dropdown-label">{current?.label}</span></>}>{close=>options.map(o=><button type="button" key={o.value} role="menuitemradio" aria-checked={o.value===value} onClick={()=>{close();if(o.value!==value)onChange(o.value)}}>{o.label}</button>)}</Menu>;
+  return <Menu className={className} label={`${label}: ${current?.text||current?.label}`} trigger={<>{icon}<span className="dropdown-label" title={current?.short?current.label:undefined}>{current?.short??current?.label}</span></>}>{close=>options.map(o=><button type="button" key={o.value} role="menuitemradio" aria-checked={o.value===value} onClick={()=>{close();if(o.value!==value)onChange(o.value)}}>{o.label}</button>)}</Menu>;
 }
 
 const starsAtLeast=n=><span className="stars-at-least">≥ <Star/> × {n}</span>;
