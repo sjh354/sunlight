@@ -1,14 +1,17 @@
 import {inTransaction} from './transaction.js';
 import {isId} from './id.js';
 import {randomUUID} from 'node:crypto';
-import {purgeTrashedItem} from './account-data.js';
+import {purgeTrashedItem,purgeTrashedItems} from './account-data.js';
 
 export const MAX_FOLDER_DEPTH=5;
 const owned = (pool,req,id) => isId(id) ? pool.query('SELECT id FROM library_items WHERE id=$1 AND user_id=$2',[id,req.userId]).then(r=>!!r.rowCount) : false;
 const checkGroups=groups=>Array.isArray(groups)&&groups.length>0&&groups.length<=50&&groups.every(g=>g&&Number.isSafeInteger(g.page)&&g.page>0&&typeof g.text==='string'&&g.text.trim()&&g.text.length<=10000&&Array.isArray(g.rects)&&g.rects.length>0&&g.rects.length<=500&&g.rects.every(r=>r&&['x','y','w','h'].every(k=>Number.isFinite(r[k])&&r[k]>=0&&r[k]<=1)&&r.w>0&&r.h>0&&r.x+r.w<=1.001&&r.y+r.h<=1.001));
 
 export function postgresLibraryRoutes(app,pool,root) {
-  app.get('/api/folders',async(req,res)=>res.json((await pool.query('SELECT id,name,parent_id,created_at FROM folders WHERE user_id=$1 ORDER BY lower(name),name',[req.userId])).rows));
+  // paper_count는 그 폴더에 바로 든 논문 수(휴지통 제외)다. 하위 폴더까지 합친 수는 화면이 폴더 트리로 더한다(src/folders.js folderTotals).
+  app.get('/api/folders',async(req,res)=>res.json((await pool.query(`SELECT f.id,f.name,f.parent_id,f.created_at,
+    (SELECT count(*)::int FROM paper_folders pf JOIN library_items i ON i.id=pf.library_item_id WHERE pf.folder_id=f.id AND i.deleted_at IS NULL) AS paper_count
+    FROM folders f WHERE f.user_id=$1 ORDER BY lower(f.name),f.name`,[req.userId])).rows));
   // 폴더 만들기·이름 바꾸기·옮기기는 같은 사용자의 폴더를 잠그고 깊이(최대 5단계)와 순환을 확인한다.
   async function folderChange(req,res,change){
     try{
@@ -84,6 +87,33 @@ export function postgresLibraryRoutes(app,pool,root) {
     if(!isId(req.params.id))return res.sendStatus(404);
     const result=await pool.query(`UPDATE library_items SET deleted_at=${value} WHERE id=$1 AND user_id=$2`,[req.params.id,req.userId]);
     res.sendStatus(result.rowCount?204:404);
+  });
+  // 라이브러리에서 고른 여러 논문을 한 요청·한 트랜잭션으로 처리한다(planning/screens.md S1 여러 논문 선택, 폴더 제안 모두 받기).
+  // move: items=[{id, folderId|null}] 폴더를 바꾼다(태그는 그대로, 폴더에 넣으면 폴더 제안 기록을 지움). reading·trash·restore·purge: ids.
+  // 남의 논문이나 없는 폴더가 하나라도 있으면 아무것도 바꾸지 않는다. purge는 휴지통에 있는 것만 지운다.
+  app.post('/api/library/bulk',async(req,res)=>{
+    const action=req.body?.action,items=action==='move'?req.body.items:(Array.isArray(req.body?.ids)?req.body.ids.map(id=>({id})):null);
+    if(!['move','reading','trash','restore','purge'].includes(action)||!Array.isArray(items)||!items.length||items.length>100)return res.status(400).json({error:'처리할 논문을 확인해 주세요.'});
+    const ids=items.map(item=>item?.id),folders=action==='move'?items.map(item=>item?.folderId??null):[];
+    if(ids.some(id=>!isId(id))||new Set(ids).size!==ids.length||folders.some(id=>id!==null&&!isId(id)))return res.status(400).json({error:'처리할 논문을 확인해 주세요.'});
+    if(action==='purge')return res.json({changed:await purgeTrashedItems(pool,root,req.userId,ids)});
+    const changed=await inTransaction(pool,async client=>{
+      const mine=await client.query('SELECT count(*)::int AS n FROM library_items WHERE user_id=$1 AND id=ANY($2::uuid[])',[req.userId,ids]);
+      if(mine.rows[0].n!==ids.length)return null;
+      if(action==='reading')return (await client.query('UPDATE library_items SET in_reading_list=true WHERE user_id=$1 AND id=ANY($2::uuid[]) AND deleted_at IS NULL',[req.userId,ids])).rowCount;
+      if(action!=='move')return (await client.query(`UPDATE library_items SET deleted_at=${action==='trash'?'CURRENT_TIMESTAMP':'NULL'} WHERE user_id=$1 AND id=ANY($2::uuid[])`,[req.userId,ids])).rowCount;
+      const targets=[...new Set(folders.filter(Boolean))];
+      if(targets.length&&(await client.query('SELECT count(*)::int AS n FROM folders WHERE user_id=$1 AND id=ANY($2::uuid[])',[req.userId,targets])).rows[0].n!==targets.length)return null;
+      await client.query('DELETE FROM paper_folders WHERE library_item_id=ANY($1::uuid[])',[ids]);
+      const placed=items.filter(item=>item.folderId);
+      if(placed.length){
+        await client.query('INSERT INTO paper_folders(library_item_id,folder_id,user_id) SELECT unnest($1::uuid[]),unnest($2::uuid[]),$3',[placed.map(item=>item.id),placed.map(item=>item.folderId),req.userId]);
+        await client.query('DELETE FROM folder_suggestions WHERE library_item_id=ANY($1::uuid[])',[placed.map(item=>item.id)]);
+      }
+      return ids.length;
+    });
+    if(changed===null)return res.status(404).json({error:'논문이나 폴더를 찾을 수 없습니다.'});
+    res.json({changed});
   });
   // Permanent delete only empties the trash; personal records cascade, shared registry data stays.
   // 영구 삭제: 다른 서재가 쓰지 않는 업로드·웹 캡처 판본과 서버 파일도 함께 지운다(server/db/account-data.js).

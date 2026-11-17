@@ -13,6 +13,25 @@ function fixturePdf(streams=['BT /F1 18 Tf 72 720 Td (Repeated words) Tj 0 -35 T
   return Buffer.from(pdf);
 }
 
+// 라이브러리 화면이 부르는 /api/library(조건·정렬·페이지)와 /api/folders(바로 든 논문 수 paper_count)를 테스트 데이터로 흉내 낸다.
+// 실제 규칙은 server/db/paper-routes.js·library-routes.js에 있고, PostgreSQL 테스트(test/db-library-list.test.js)가 확인한다.
+function libraryRoute(route,papers=[],folders=[]){
+  const request=route.request(),url=new URL(request.url());
+  if(request.method()!=='GET')return null;
+  if(url.pathname==='/api/folders')return route.fulfill({json:folders.map(f=>({...f,paper_count:papers.filter(p=>!p.deleted_at&&p.folders.includes(f.id)).length}))});
+  if(url.pathname!=='/api/library')return null;
+  const q=url.searchParams,view=q.get('view')||'all',search=(q.get('q')||'').toLowerCase(),tags=q.getAll('tag'),rating=Number(q.get('rating')||0);
+  const page=Number(q.get('page')||1),pageSize=Number(q.get('pageSize')||20),sort=q.get('sort')||'opened',trash=view==='trash',filtering=Boolean(search||tags.length||rating);
+  const match=p=>Boolean(p.deleted_at)===trash&&p.title.toLowerCase().includes(search)&&(!tags.length||p.tags.some(t=>tags.includes(t)))&&p.rating>=rating;
+  const folder=!['all','recent','trash'].includes(view);
+  const own=p=>view==='recent'?p.in_reading_list:view==='all'?(p.has_pdf||p.in_reading_list)&&(filtering||!p.folders.length):trash||p.folders.includes(view);
+  const order={opened:(a,b)=>(b.last_opened_at||'').localeCompare(a.last_opened_at||'')||b.created_at.localeCompare(a.created_at),added:(a,b)=>b.created_at.localeCompare(a.created_at),title:(a,b)=>a.title.toLowerCase().localeCompare(b.title.toLowerCase())}[sort];
+  const items=papers.filter(p=>match(p)&&own(p)).sort(order);
+  const sub=new Set([view]);if(folder)for(let grew=true;grew;){grew=false;for(const f of folders)if(sub.has(f.parent_id)&&!sub.has(f.id)){sub.add(f.id);grew=true}}
+  return route.fulfill({json:{items:items.slice((page-1)*pageSize,page*pageSize),total:items.length,page,pageSize,...(q.get('tags')==='1'?{tags:[...new Set(papers.filter(p=>Boolean(p.deleted_at)===trash).flatMap(p=>p.tags))].sort()}:{}),
+    ...(folder?{subtreeTotal:papers.filter(p=>match(p)&&p.folders.some(id=>sub.has(id))).length}:{})}});
+}
+
 test('PDF selection saves and displays highlights and annotations',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});
   await server.listen();t.after(()=>server.close());
@@ -114,8 +133,8 @@ test('library title alone opens PDF while the rest of its row opens details',asy
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1280,height:800}});
   const paper={id:'1',title:'A short title',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
-  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers'?[paper]:[]})});
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);const cell=page.locator('td').first();await cell.waitFor();
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;return libraryRoute(route,[paper])||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);const cell=page.locator('td.title-cell').first();await cell.waitFor();
   const rect=await cell.boundingBox();await page.mouse.click(rect.x+rect.width-8,rect.y+rect.height/2);
   await page.getByRole('heading',{name:'논문 정보'}).waitFor();assert.equal(new URL(page.url()).pathname,'/');
   await page.getByRole('link',{name:'A short title'}).click();assert.equal(new URL(page.url()).pathname,'/paper/1');
@@ -128,6 +147,7 @@ test('a newly imported paper opens on the summary panel even when another panel 
   const paper={id:'1',title:'Imported paper',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
   await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;
     if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+    const listed=libraryRoute(route);if(listed)return listed;
     return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/me/preferences'?{'reader.panel':'info','reader.open':true}:path==='/api/import/arxiv'||path==='/api/papers/1'?paper:path.endsWith('/summary')?{short_summary:'짧은 요약',summary:'',keywords:[]}:path==='/api/config'?{ai:false}:[]})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   await page.getByRole('button',{name:'논문 추가'}).click();await page.getByRole('menuitem',{name:/arXiv에서 가져오기/}).click();
@@ -159,6 +179,9 @@ test('summary keywords jump to the sentence that first defines them in the body,
   const [slot,box]=await Promise.all([page.locator('#page-2').boundingBox(),mark.boundingBox()]);
   const ratio=(box.y+box.height/2-slot.y)/slot.height;assert.ok(Math.abs(ratio-(792-500+6)/792)<.03,`mark at ${ratio}`);
   assert.ok(box.y>0&&box.y<800,`mark scrolled into view at ${box.y}`);
+  // 가로 위치는 선택용 글자 층에서 그 용어가 차지하는 자리와 맞는다(글꼴 폭으로 계산).
+  const word=await page.evaluate(()=>{const span=[...document.querySelectorAll('#page-2 .textLayer span')].find(s=>s.textContent.includes('introduce the Patch Mixer'));const node=span.firstChild,at=node.textContent.indexOf('Patch Mixer'),range=document.createRange();range.setStart(node,at);range.setEnd(node,at+'Patch Mixer'.length);const r=range.getBoundingClientRect();return {x:r.x,w:r.width}});
+  assert.ok(Math.abs(box.x+3-word.x)<4&&Math.abs(box.width-6-word.w)<6,`mark ${box.x+3}/${box.width-6} vs text ${word.x}/${word.w}`);
   await mark.waitFor({state:'detached',timeout:4000});
 });
 
@@ -297,7 +320,7 @@ test('library cards replace the table where the list is too narrow and hide seco
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
   const paper={id:'1',title:'A card title',has_pdf:true,rating:3,tags:['vision'],folders:[],note:'private note',text:'',created_at:'2026-01-01'};
-  const open=async viewport=>{const page=await browser.newPage({viewport});await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers'?[paper]:[]})});
+  const open=async viewport=>{const page=await browser.newPage({viewport});await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;return libraryRoute(route,[paper])||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:[]})});
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.getByRole('link',{name:'A card title'}).waitFor();return page};
   const layout=page=>page.evaluate(()=>({head:getComputedStyle(document.querySelector('.table-wrap thead')).display,row:getComputedStyle(document.querySelector('.table-wrap tbody tr')).display,note:getComputedStyle(document.querySelector('.note-cell')).display,tags:getComputedStyle(document.querySelector('.tag-list')).display}));
   // 스마트폰: 카드. 제목·레이팅·태그만 보이고 노트는 숨긴다.
@@ -339,7 +362,7 @@ test('graph pinch with two fingers zooms around the fingers',async t=>{
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
   const context=await browser.newContext({viewport:{width:900,height:900},hasTouch:true});const page=await context.newPage();
   const graph={nodes:[{id:'a',title:'Paper A',citation_count:800,year:2020},{id:'b',title:'Paper B',citation_count:900,year:2021}],edges:[{source:'a',target:'b'}],unmatched:[],truncated:false};
-  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/library/graph'?graph:[]})});
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;return libraryRoute(route)||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/library/graph'?graph:[]})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.getByRole('button',{name:'그래프'}).click();
   const canvas=page.locator('.graph-canvas');await canvas.waitFor();await page.locator('.graph-canvas g[role=button]').first().waitFor();
   const scale=()=>canvas.evaluate(svg=>Number(svg.querySelector('g[transform*="scale"]').getAttribute('transform').match(/scale\(([\d.]+)/)[1]));
@@ -355,7 +378,7 @@ test('graph keeps the node shown in the details panel highlighted after clicking
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1200,height:900}});
   const graph={nodes:[{id:'a',title:'Paper A',citation_count:800,year:2020},{id:'b',title:'Paper B',citation_count:900,year:2021}],edges:[{source:'a',target:'b'}],unmatched:[],truncated:false};
-  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/library/graph'?graph:[]})});
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;return libraryRoute(route)||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/library/graph'?graph:[]})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.getByRole('button',{name:'그래프'}).click();
   const canvas=page.locator('.graph-canvas'),node=name=>canvas.getByRole('button',{name,exact:true}),selected=()=>canvas.locator('g.selected').evaluateAll(els=>els.map(el=>el.getAttribute('aria-label')));
   await node('Paper A').waitFor();await page.waitForTimeout(300);
@@ -370,7 +393,7 @@ test('graph keeps the node shown in the details panel highlighted after clicking
   await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;
     if(path==='/api/reading-list'){await gate;return route.fulfill({json:item})}
     if(path==='/api/library/graph'){graphCalls++;return route.fulfill({json:{...graph,nodes:graph.nodes.map(n=>n.id==='b'?{...n,paper:item}:n)}})}
-    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers'?[item]:[]})});
+    return libraryRoute(route,[item])||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:[]})});
   await page.getByRole('button',{name:'그래프 확대'}).click();await page.waitForTimeout(800);
   const layer=page.locator('svg.graph-canvas > g'),zoomBefore=await layer.getAttribute('transform'),place=async()=>(await node('Paper B').getAttribute('transform')).match(/[-\d.]+/g).map(Number),before=await place();
   await page.locator('.library-details').getByRole('button',{name:'읽을 목록에 추가'}).click();
@@ -389,7 +412,8 @@ test('details panel keywords toggle tags and tag chips can be renamed in place',
   const metadata={authors:[],author_count:0,keywords:['multimodal large language model','vision transformer'],counts_by_year:[]};
   await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
     if(path==='/api/papers/1/organization'&&method==='PUT'){saved.push(route.request().postDataJSON().tags);return route.fulfill({json:{}})}
-    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers'?[paper]:path==='/api/papers/1/metadata'?{metadata}:path==='/api/papers/1'?paper:[]})});
+    const listed=libraryRoute(route,[paper]);if(listed)return listed;
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1/metadata'?{metadata}:path==='/api/papers/1'?paper:[]})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.locator('tbody tr td.date-cell').first().click();
   const panel=page.locator('.library-details'),keyword=name=>panel.locator('.keyword-toggle').filter({hasText:name}),chips=()=>panel.locator('.tag-input .tag-text').allTextContents();
   // 대소문자가 달라도 이미 태그에 있는 키워드는 −로 보인다.
@@ -410,7 +434,8 @@ test('papers added while a folder is open move into that folder and keep their t
   await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
     if(method==='PUT'&&path.endsWith('/organization')){puts.push([path.split('/')[3],route.request().postDataJSON()]);return route.fulfill({json:{}})}
     if(path.endsWith('/organization'))return route.fulfill({json:{folders:['99999999-2222-4333-8444-555555555555'],tags:['kept']}});
-    const json=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'?[{id:folder,name:'Vision'}]:path==='/api/import/arxiv'?{id:'2'}:path==='/api/reading-list'?{id:'3'}
+    const listed=libraryRoute(route,[],[{id:folder,name:'Vision',parent_id:null}]);if(listed)return listed;
+    const json=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/import/arxiv'?{id:'2'}:path==='/api/reading-list'?{id:'3'}
       :path==='/api/catalog'?[{id:'W1',title:'Catalog paper',citation_count:1,openalex_id:'https://openalex.org/W1'}]:path==='/api/papers/2'?{id:'2',title:'Imported',has_pdf:false,tags:[],folders:[folder]}:[];
     return route.fulfill({json})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.locator('.library-nav').getByRole('button',{name:'Vision',exact:true}).click();
@@ -433,7 +458,7 @@ test('folder tree expands, shows the path, and creates, moves, deletes and assig
   await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
     if(method!=='GET'&&path!=='/api/preferences')calls.push([method,path,route.request().postDataJSON()]);
     if(method==='DELETE')return route.fulfill({status:204});
-    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'&&method==='GET'?folders:path==='/api/papers'?[paper]:{}})});
+    return libraryRoute(route,[paper],folders)||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:{}})});
   page.on('dialog',dialog=>dialog.accept());
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   const nav=page.locator('.library-nav');await nav.getByRole('button',{name:'Research',exact:true}).waitFor();
@@ -489,12 +514,14 @@ test('a folder lists its child folders above its papers, and the move list grows
   const folders=[{id:research,name:'Research',parent_id:null},{id:agents,name:'Agents',parent_id:research},...Array.from({length:20},(_,i)=>({id:id(10+i),name:`Topic ${String(i).padStart(2,'0')}`,parent_id:null}))];
   const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:[],folders:[agents],note:'',created_at:'2026-01-01'};
   await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;
-    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'?folders:path==='/api/papers'?[paper]:{}})});
+    return libraryRoute(route,[paper],folders)||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:{}})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   const nav=page.locator('.library-nav');await nav.getByRole('button',{name:'Research',exact:true}).click();
   // 상위 폴더에 논문이 없어도 하위 폴더 줄이 보이고, 빈 목록 안내는 보이지 않는다.
   const child=page.locator('.table-wrap .folder-entry');await child.waitFor();assert.equal((await child.innerText()).replace(/\s+/g,''),'Agents1편');
   assert.equal(await page.getByText('논문이 없습니다').count(),0);
+  // 툴바의 논문 수는 하위 폴더에 든 논문까지 합친 수다(바로 든 논문이 없어도 1편).
+  assert.equal(await page.locator('.result-count').innerText(),'1편');
   await child.click();await page.locator('.library-head h1',{hasText:'Agents'}).waitFor();await page.getByRole('link',{name:'Fixture'}).waitFor();
   assert.equal(await page.locator('.table-wrap .folder-entry').count(),0);
   // 옮길 위치 목록을 열면 대화상자가 늘어나고, 목록은 최대 높이 안에서 스크롤한다.
@@ -518,7 +545,7 @@ test('unfiled papers show a dashed folder suggestion that can be accepted, dismi
     if(path==='/api/papers/1/organization'&&method==='PUT')papers=papers.map(p=>p.id==='1'?{...p,folders:[vision],folderSuggestion:null}:p);
     if(path.endsWith('/folder-suggestion')&&method==='DELETE')return route.fulfill({status:204});
     if(path==='/api/papers/2/folder-suggestion')return route.fulfill({json:{folderId:vision,reason:'다시 받은 제안'}});
-    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'?folders:path==='/api/papers'?papers:{}})});
+    return libraryRoute(route,papers,folders)||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:{}})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   const row=title=>page.locator('tbody tr',{hasText:title});
   // 제안은 점선 칩과 이유 도움말로 보이고, 제안이 없는 논문은 포인터를 올리면 `제안 받기`가 보인다.
@@ -547,15 +574,68 @@ test('the folder column header accepts every pending suggestion at once and hide
   const paper=(id,folderSuggestion)=>({id,title:`Paper ${id}`,has_pdf:true,rating:0,tags:[`t${id}`],folders:[],note:'',created_at:'2026-01-01',folderSuggestion});
   let papers=[paper('1',{folderId:vision,reason:''}),paper('2',{folderId:research,reason:''}),paper('3',null),paper('4',{folderId:'99999999-2222-4333-8444-555555555555',reason:''})];
   await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
-    if(method==='PUT'&&path.endsWith('/organization')){const id=path.split('/')[3],body=route.request().postDataJSON();puts.push([id,body]);papers=papers.map(p=>p.id===id?{...p,folders:body.folders,folderSuggestion:null}:p);return route.fulfill({json:{}})}
-    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'?folders:path==='/api/papers'?papers:{}})});
+    if(method==='POST'&&path==='/api/library/bulk'){const body=route.request().postDataJSON();puts.push(body);papers=papers.map(p=>{const item=body.items.find(i=>i.id===p.id);return item?{...p,folders:[item.folderId],folderSuggestion:null}:p});return route.fulfill({json:{changed:body.items.length}})}
+    return libraryRoute(route,papers,folders)||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:{}})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   // 지워진 폴더를 가리키는 제안(Paper 4)은 보이지 않으므로 세지 않는다.
   const all=page.getByRole('columnheader',{name:/폴더/}).getByRole('button',{name:'폴더 제안 2개 모두 받기'});await all.waitFor();assert.equal((await all.innerText()).trim(),'');
   await all.click();await page.getByRole('link',{name:'Paper 1'}).waitFor({state:'detached'});await page.getByRole('link',{name:'Paper 2'}).waitFor({state:'detached'});
-  assert.deepEqual(puts,[['1',{folders:[vision],tags:['t1']}],['2',{folders:[research],tags:['t2']}]]);
+  assert.deepEqual(puts,[{action:'move',items:[{id:'1',folderId:vision},{id:'2',folderId:research}]}]);
   assert.equal(await page.getByRole('button',{name:/모두 받기/}).count(),0);
   assert.equal(await page.locator('.folder-entry .folder-count').innerText(),'2편');
+});
+
+test('library pages through the server list, chooses columns, and moves or trashes several selected papers',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1400,height:900}}),vision='22222222-2222-4333-8444-555555555555',folders=[{id:vision,name:'Vision',parent_id:null}],requests=[],writes=[],folderRequests=[];
+  // 25편, 번호가 작을수록 최근에 열었다. 1번에만 3줄 요약과 서지 정보가 있다.
+  let papers=Array.from({length:25},(_,i)=>({id:String(i+1),title:`Paper ${String(i+1).padStart(2,'0')}`,has_pdf:true,rating:0,tags:[],folders:[],note:'',created_at:'2026-01-01',last_opened_at:`2026-02-${String(28-i).padStart(2,'0')}`,folderSuggestion:null,
+    ...(i===0?{short_summary:'**문제** 첫 줄 문장\n\n**방법** 둘째 줄 문장',first_author:'Ada Lovelace',author_count:3,venue:'NeurIPS',publication_year:2024}:{})}));
+  await page.route('**/api/**',route=>{const url=new URL(route.request().url()),path=url.pathname,method=route.request().method();
+    if(path==='/api/library')requests.push(Object.fromEntries(url.searchParams));if(path==='/api/folders')folderRequests.push(1);
+    if(method==='POST'&&path==='/api/library/bulk'){const body=route.request().postDataJSON();writes.push(body);
+      papers=papers.map(p=>body.action==='move'?(body.items.some(i=>i.id===p.id)?{...p,folders:[body.items.find(i=>i.id===p.id).folderId]}:p):body.action==='trash'&&body.ids.includes(p.id)?{...p,deleted_at:'2026-03-01T00:00:00Z'}:p);return route.fulfill({json:{}})}
+    if(method==='PATCH'&&path.startsWith('/api/papers/')){writes.push(['PATCH',path,route.request().postDataJSON()]);return route.fulfill({json:{}})}
+    return libraryRoute(route,papers,folders)||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:{}})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+  const rows=page.locator('tbody tr:not(.folder-entry)'),titles=()=>rows.locator('.paper-title-link').allInnerTexts();
+  // 서버가 기본 20편씩 준다. 첫 페이지에만 폴더 줄이 있고, 아래에 페이지 번호가 있다.
+  await page.getByRole('link',{name:'Paper 20'}).waitFor();assert.equal(await rows.count(),20);assert.deepEqual(requests.at(-1),{view:'all',page:'1',pageSize:'20',sort:'opened',tags:'1'});
+  assert.equal(await page.locator('.result-count').innerText(),'25편');await page.locator('.folder-entry',{hasText:'Vision'}).waitFor();
+  await page.getByRole('navigation',{name:'페이지'}).getByRole('button',{name:'2',exact:true}).click();await page.getByRole('link',{name:'Paper 25'}).waitFor();
+  assert.deepEqual(await titles(),['Paper 21','Paper 22','Paper 23','Paper 24','Paper 25']);assert.equal(await page.locator('.folder-entry').count(),0);
+  await page.getByRole('button',{name:'이전 페이지'}).click();await page.getByRole('link',{name:'Paper 01'}).waitFor();
+  // 3줄 요약 칸은 첫 줄(이름표 뺌)을, 도움말은 이름표를 붙인 줄들을 보인다. 저자·학회·발행 연도는 처음엔 꺼져 있다.
+  const first=rows.filter({hasText:'Paper 01'});assert.equal(await first.locator('.summary-cell').innerText(),'첫 줄 문장');
+  assert.equal(await first.locator('.summary-cell').getAttribute('title'),'문제: 첫 줄 문장\n방법: 둘째 줄 문장');
+  assert.equal(await page.getByRole('columnheader',{name:'저자'}).count(),0);
+  await page.getByRole('button',{name:'보기 설정'}).click();const settings=page.getByRole('dialog',{name:'보기 설정'});
+  await settings.getByLabel('저자').check();await settings.getByLabel('학회').check();await settings.getByLabel('노트').uncheck();
+  await page.getByRole('columnheader',{name:'저자'}).waitFor();assert.equal(await page.getByRole('columnheader',{name:'노트'}).count(),0);
+  assert.equal(await first.locator('td[data-label="저자"]').innerText(),'Ada Lovelace 외 2명');assert.equal(await first.locator('td[data-label="학회"]').innerText(),'NeurIPS');
+  // 페이지당 개수를 바꾸면 첫 페이지부터 다시 받는다.
+  await settings.getByRole('button',{name:'10',exact:true}).click();await page.getByRole('navigation',{name:'페이지'}).getByRole('button',{name:'3',exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll('tbody tr:not(.folder-entry)').length===10);
+  assert.deepEqual([requests.at(-1).page,requests.at(-1).pageSize],['1','10']);
+  await page.keyboard.press('Escape');
+  // 여러 편을 골라 폴더로 옮기면 하나씩 옮긴 뒤 목록을 다시 받는다(폴더에 든 논문은 라이브러리 목록에서 빠짐).
+  await first.getByLabel('Paper 01 선택').check();await rows.filter({hasText:'Paper 02'}).getByLabel('Paper 02 선택').check();
+  const bar=page.getByRole('toolbar',{name:'선택한 논문 처리'});assert.match(await bar.innerText(),/2편 선택/);
+  await bar.getByRole('button',{name:/폴더로 옮기기/}).click();await bar.getByRole('menuitem',{name:'Vision'}).click();
+  await page.getByRole('link',{name:'Paper 01'}).waitFor({state:'detached'});await bar.waitFor({state:'detached'});
+  assert.deepEqual(writes,[{action:'move',items:[{id:'1',folderId:vision},{id:'2',folderId:vision}]}]);
+  assert.equal(await page.locator('.folder-entry .folder-count').innerText(),'2편');
+  // 이 페이지 모두 선택 뒤 휴지통으로 보낸다.
+  await page.getByLabel('이 페이지 모두 선택').check();assert.match(await bar.innerText(),/10편 선택/);
+  await bar.getByRole('button',{name:'휴지통으로 이동'}).click();await page.getByRole('link',{name:'Paper 03'}).waitFor({state:'detached'});
+  assert.deepEqual(writes.at(-1),{action:'trash',ids:['3','4','5','6','7','8','9','10','11','12']});assert.equal(await page.locator('.result-count').innerText(),'13편');
+  // 별점은 그 줄만 바꾸고 목록을 다시 받지 않는다. 페이지를 넘겨도 폴더 목록과 태그 목록은 다시 받지 않는다.
+  const listCalls=requests.length;await rows.filter({hasText:'Paper 13'}).getByRole('button',{name:'Paper 13 3점'}).click();
+  await page.waitForFunction(()=>[...document.querySelectorAll('tbody tr')].find(r=>r.textContent.includes('Paper 13'))?.querySelectorAll('.stars svg[style*="fill: var(--accent)"]').length===3);
+  assert.deepEqual(writes.at(-1),['PATCH','/api/papers/13',{rating:3}]);assert.equal(requests.length,listCalls);
+  const folderCalls=folderRequests.length;await page.getByRole('navigation',{name:'페이지'}).getByRole('button',{name:'2',exact:true}).click();await page.getByRole('link',{name:'Paper 23'}).waitFor();
+  assert.equal(folderRequests.length,folderCalls);assert.equal(requests.at(-1).tags,undefined);
 });
 
 test('link collection adds pasted lines, groups links by day, links saved PDFs and deletes a link',async t=>{
@@ -568,7 +648,8 @@ test('link collection adds pasted lines, groups links by day, links saved PDFs a
     if(method!=='GET'&&path!=='/api/me/preferences')calls.push([method,path,route.request().postDataJSON()]);
     if(path==='/api/links'&&method==='POST'){links=[{id:id(2),url:'https://a.com/post',title:'',siteName:'',createdAt:now,captureItemId:null},{id:id(3),url:'https://b.dev/notes',title:'',siteName:'',createdAt:now,captureItemId:null},...links];return route.fulfill({json:{added:2,existing:0,noUrl:1}})}
     if(path.startsWith('/api/links/')&&method==='DELETE'){links=links.filter(l=>!path.endsWith(l.id));return route.fulfill({status:204})}
-    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/links'?links:path==='/api/folders'||path==='/api/papers'?[]:{}})});
+    const listed=libraryRoute(route);if(listed)return listed;
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/links'?links:path==='/api/links/count'?{count:links.length}:{}})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   // 링크는 사이드바가 아니라 `나중에 볼 문서`의 `링크` 탭에 있고, 탭에 링크 수가 보인다. 붙여 넣기 칸은 `+ 링크 추가`로 펼친다.
   assert.equal(await page.locator('.library-nav').getByRole('button',{name:'링크 모음'}).count(),0);
@@ -705,7 +786,9 @@ test('user page replaces the sidebar items, saves profile, plan, theme and remem
     if(path==='/api/me/ai'){sent.push(['ai',body]);Object.assign(ai,{planEnabled:body.planEnabled,mode:body.planEnabled?'plan':'free',credits:1234});return route.fulfill({json:ai})}
     if(path==='/api/me/usage')return route.fulfill({json:usage});
     if(path==='/api/me/preferences'){if(method==='GET')return route.fulfill({json:{'library.sort':'title'}});sent.push(['prefs',method,body??null]);return method==='DELETE'?route.fulfill({status:204}):route.fulfill({json:body})}
-    if(path==='/api/papers'&&address.searchParams.get('trash')==='1')return route.fulfill({json:[{id:'9',title:'Trashed paper',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01',deleted_at:fiveDaysAgo}]});
+    const trashed=[{id:'9',title:'Trashed paper',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01',deleted_at:fiveDaysAgo}];
+    if(path==='/api/papers'&&address.searchParams.get('trash')==='1')return route.fulfill({json:trashed});
+    const listed=libraryRoute(route,trashed);if(listed)return listed;
     return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:[]});
   });
   page.on('dialog',dialog=>dialog.accept());

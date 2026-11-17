@@ -1,6 +1,7 @@
 import {inTransaction} from './transaction.js';
 import {withPdfStore} from './pdf-store.js';
 import {isId} from './id.js';
+import {summaryModePattern} from '../llm/summary-format.js';
 import multer from 'multer';
 import {randomUUID} from 'node:crypto';
 import {closeSync,createWriteStream,mkdirSync,openSync,readSync,rmSync} from 'node:fs';
@@ -93,6 +94,48 @@ export function postgresPaperRoutes(app,pool,root) {
       ARRAY(SELECT folder_id::text FROM paper_folders f WHERE f.library_item_id=i.id) AS folders,
       (SELECT json_build_object('folderId',s.folder_id,'reason',s.reason) FROM folder_suggestions s WHERE s.library_item_id=i.id AND NOT s.dismissed AND s.folder_id IS NOT NULL) AS "folderSuggestion"
       FROM library_items i WHERE i.user_id=$1 AND (i.deleted_at IS NOT NULL)=$2 ORDER BY COALESCE(i.last_opened_at,i.created_at) DESC`,[req.userId,req.query.trash==='1'])).rows);
+  });
+  // 라이브러리 화면의 목록(planning/screens.md S1). 화면 종류·검색·태그·별점·정렬 조건을 DB에서 걸고 한 페이지만 꺼낸다.
+  // view: all(폴더에 넣지 않은 논문, 검색·필터 중이면 전체), recent(읽을 목록), trash, 폴더 id(그 폴더에 바로 든 논문).
+  // 응답: items, total(조건에 맞는 전체 수), page, pageSize, subtreeTotal(폴더 화면만, 하위 폴더 포함 수), tags(tags=1일 때만, 같은 휴지통 여부의 모든 태그).
+  // 태그 목록은 페이지를 넘겨도 바뀌지 않으므로 화면이 처음과 논문을 고친 뒤에만 요청한다.
+  app.get('/api/library',async(req,res)=>{
+    const q=req.query,view=String(q.view||'all'),folder=isId(view)?view:null;
+    if(!folder&&!['all','recent','trash'].includes(view))return res.status(400).json({error:'목록 종류를 확인해 주세요.'});
+    const pageSize=[10,20,50,100].includes(Number(q.pageSize))?Number(q.pageSize):20,page=Math.min(10000,Math.max(1,Number.parseInt(q.page,10)||1));
+    const search=String(q.q||'').trim().slice(0,200),tags=[].concat(q.tag||[]).map(String).filter(Boolean).slice(0,50);
+    const rating=Math.min(5,Math.max(0,Number.parseInt(q.rating,10)||0)),sort=['opened','added','title'].includes(q.sort)?q.sort:'opened';
+    const params=[req.userId,view==='trash'],arg=value=>{params.push(value);return `$${params.length}`};
+    const filters=[];
+    if(search)filters.push(`i.title ILIKE ${arg('%'+search.replace(/[\\%_]/g,'\\$&')+'%')} ESCAPE '\\'`);
+    if(tags.length)filters.push(`EXISTS(SELECT 1 FROM paper_tags t WHERE t.library_item_id=i.id AND t.tag=ANY(${arg(tags)}))`);
+    if(rating)filters.push(`i.rating>=${arg(rating)}`);
+    const base=['i.user_id=$1','(i.deleted_at IS NOT NULL)=$2',...filters];let folderArg;
+    const own=view==='recent'?['i.in_reading_list']:view==='all'?['(i.version_id IS NOT NULL OR i.in_reading_list)',...(filters.length?[]:['NOT EXISTS(SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id)'])]
+      :folder?[`EXISTS(SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id AND f.folder_id=${folderArg=arg(folder)})`]:[];
+    const where=[...base,...own].join(' AND ');
+    const order={opened:'i.last_opened_at DESC NULLS LAST,i.created_at DESC,i.id',added:'i.created_at DESC,i.id',title:'lower(i.title),i.id'}[sort];
+    const countParams=[...params];
+    // 3줄 요약 열은 지금 프리셋·모델로 만든 요약만 보인다(리더가 보여 줄 요약과 같게). 웹 캡처는 개인 요약, 논문은 공용 요약이다.
+    const webSummary=arg(summaryModePattern('web-summary')),paperSummary=arg(summaryModePattern('paper-summary'));
+    const limit=arg(pageSize),offset=arg((page-1)*pageSize);
+    const [items,count,tagRows,subtree]=await Promise.all([
+      pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.last_opened_at,i.deleted_at,i.in_reading_list,i.version_id IS NOT NULL AS has_pdf,
+        (SELECT json_build_object('url',wc.url,'siteName',wc.site_name,'capturedAt',wc.captured_at) FROM web_captures wc WHERE wc.library_item_id=i.id) AS "webCapture",
+        ARRAY(SELECT tag FROM paper_tags t WHERE t.library_item_id=i.id ORDER BY tag) AS tags,
+        ARRAY(SELECT folder_id::text FROM paper_folders f WHERE f.library_item_id=i.id) AS folders,
+        (SELECT json_build_object('folderId',s.folder_id,'reason',s.reason) FROM folder_suggestions s WHERE s.library_item_id=i.id AND NOT s.dismissed AND s.folder_id IS NOT NULL) AS "folderSuggestion",
+        m.authors->0->>'name' AS first_author,COALESCE(m.author_count,0) AS author_count,m.venue,m.publication_year,
+        COALESCE((SELECT ps.short_summary FROM private_summaries ps WHERE ps.library_item_id=i.id AND ps.mode LIKE ${webSummary} ESCAPE '\\' LIMIT 1),
+          (SELECT ss.short_summary FROM shared_summaries ss WHERE ss.version_id=i.version_id AND ss.mode LIKE ${paperSummary} ESCAPE '\\' LIMIT 1)) AS short_summary
+        FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN work_metadata m ON m.work_id=COALESCE(v.work_id,i.work_id) AND m.status='ok'
+        WHERE ${where} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`,params),
+      pool.query(`SELECT count(*)::int AS n FROM library_items i WHERE ${where}`,countParams),
+      q.tags==='1'?pool.query(`SELECT DISTINCT t.tag FROM paper_tags t JOIN library_items i ON i.id=t.library_item_id WHERE i.user_id=$1 AND (i.deleted_at IS NOT NULL)=$2 ORDER BY t.tag`,[req.userId,view==='trash']):null,
+      folder?pool.query(`WITH RECURSIVE sub(id) AS (SELECT id FROM folders WHERE id=${folderArg} AND user_id=$1 UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id=sub.id WHERE f.user_id=$1)
+        SELECT count(*)::int AS n FROM library_items i WHERE ${base.join(' AND ')} AND EXISTS(SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id AND f.folder_id IN (SELECT id FROM sub))`,countParams):null,
+    ]);
+    res.json({items:items.rows,total:count.rows[0].n,page,pageSize,...(tagRows?{tags:tagRows.rows.map(r=>r.tag)}:{}),...(subtree?{subtreeTotal:subtree.rows[0].n}:{})});
   });
   app.post('/api/papers',upload.single('file'),async(req,res)=>{
     try {if(!req.file)throw new Error('PDF 파일이 필요합니다.');res.status(201).json(await addPdf(req.userId,req.file.path,req.file.originalname.replace(/\.pdf$/i,'')));}

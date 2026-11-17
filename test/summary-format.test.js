@@ -6,12 +6,12 @@ const empty=keys=>Object.fromEntries(keys.map(k=>[k,[]]));
 const sections=['background','idea','approach','results','scope','taxonomy','trends','open_problems','motivation','composition','evaluation','question','design','findings','limitations'];
 
 test('a method paper becomes labeled lines and sections in type order, skipping empty sections and other types',()=>{
-  const r=formatSummary({paper_type:'method',keywords:[{term:'Transformer',anchor:'we propose a new simple network architecture, the Transformer'}],
+  const r=formatSummary({paper_type:'method',keywords:[{term:'Transformer',anchor:'a new simple network architecture, the Transformer',section:'3.'}],
     short_summary:{first:'순차 계산 때문에 병렬화가 어려움',second:'self-attention만으로 구성함',third:'28.4 BLEU를 얻음'},
     sections:{...empty(sections),results:['- 28.4 BLEU'],background:['RNN은  병렬화가 어려움'],scope:['서베이 항목은 무시됨']}},'paper');
   assert.equal(r.short_summary,'**문제** 순차 계산 때문에 병렬화가 어려움\n\n**방법** self-attention만으로 구성함\n\n**결과** 28.4 BLEU를 얻음');
   assert.equal(r.summary,'#### 배경과 문제\n- RNN은 병렬화가 어려움\n\n#### 결과\n- 28.4 BLEU');
-  assert.deepEqual(r.keywords,[{term:'Transformer',anchor:'we propose a new simple network architecture, the Transformer'}]);
+  assert.deepEqual(r.keywords,[{term:'Transformer',anchor:'a new simple network architecture, the Transformer',section:'3'}]);
 });
 
 test('survey papers and web captures use their own labels',()=>{
@@ -27,5 +27,5 @@ test('unknown paper types or empty answers are rejected so they are not cached',
 });
 
 test('keywords accept the old string form and drop duplicates',()=>{
-  assert.deepEqual(keywordList(['ViT',{term:'vit',anchor:'x'},{term:' CLIP ',anchor:' we use  CLIP '},'',null]),[{term:'ViT',anchor:''},{term:'CLIP',anchor:'we use CLIP'}]);
+  assert.deepEqual(keywordList(['ViT',{term:'vit',anchor:'x'},{term:' CLIP ',anchor:' we use  CLIP ',section:' 5.2 '},'',null]),[{term:'ViT',anchor:'',section:''},{term:'CLIP',anchor:'we use CLIP',section:'5.2'}]);
 });

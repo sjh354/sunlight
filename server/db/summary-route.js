@@ -3,7 +3,7 @@ import {callLlm,describeError,presetFingerprint} from '../llm/client.js';
 import {expandLatexMacros,flattenLatex,prepareLatex} from '../latex.js';
 import {getPaper} from './paper-routes.js';
 import {askModel,accessFailure} from './ai-access.js';
-import {formatSummary,keywordList} from '../llm/summary-format.js';
+import {SUMMARY_AI_MODE,SUMMARY_DEMO_MODE,formatSummary,keywordList,summaryEnabled} from '../llm/summary-format.js';
 
 function demoSummary(text) {
   const raw=String(text||'');
@@ -13,16 +13,16 @@ function demoSummary(text) {
   const sentences=(clean.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g)||[clean]).map(s=>s.trim()).filter(Boolean);
   return {short_summary:'데모 모드 · 원문 발췌\n'+sentences.slice(0,3).map((s,i)=>`${i+1}. ${s}`).join('\n'),summary:'데모 모드 · 원문 발췌\n\n'+clean.slice(0,1200)};
 }
-// 키워드는 {term, anchor}로 저장하고, 화면에는 용어 목록(keywords)과 같은 순서의 정의 위치 문장(keywordAnchors)으로 보낸다.
-const reply=(row,extra)=>{const keywords=keywordList(row.keywords);return {short_summary:row.short_summary,summary:row.summary,keywords:keywords.map(k=>k.term),keywordAnchors:keywords.map(k=>k.anchor),...extra}};
+// 키워드는 {term, anchor, section}으로 저장하고, 화면에는 용어 목록(keywords)과 같은 순서의 정의 위치 문장(keywordAnchors)·절 번호(keywordSections)로 보낸다.
+const reply=(row,extra)=>{const keywords=keywordList(row.keywords);return {short_summary:row.short_summary,summary:row.summary,keywords:keywords.map(k=>k.term),keywordAnchors:keywords.map(k=>k.anchor),keywordSections:keywords.map(k=>k.section),...extra}};
 export function postgresSummaryRoute(app,pool) {
-  const pending=new Map(), enabled=process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY);
+  const pending=new Map(), enabled=summaryEnabled();
   app.post('/api/papers/:id/summary',async(req,res)=>{
     const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
     // 사용자 매크로를 펼치기 전에 만든 요약에는 \ours 같은 이름이 남아 있으므로, 매크로가 펼쳐지는 원문만 요약을 다시 만든다.
     const macros=enabled&&p.source_text&&expandLatexMacros(flattenLatex({'main.tex':p.source_text})).changed?':m1':'';
     const preset=p.origin==='web'?'web-summary':'paper-summary';
-    const mode=enabled?`openai:v6:${presetFingerprint(preset)}:${createHash('sha256').update(p.source_text||'').digest('hex').slice(0,16)}${macros}:${process.env.OPENAI_MODEL||'gpt-6-luna'}`:'demo:v2';
+    const mode=enabled?`${SUMMARY_AI_MODE}:${presetFingerprint(preset)}:${createHash('sha256').update(p.source_text||'').digest('hex').slice(0,16)}${macros}:${process.env.OPENAI_MODEL||'gpt-6-luna'}`:SUMMARY_DEMO_MODE;
     const personal=await pool.query('SELECT short_summary,summary,keywords FROM private_summaries WHERE library_item_id=$1 AND mode=$2',[p.id,mode]);
     if(personal.rowCount)return res.json(reply(personal.rows[0],{demo:!enabled,cached:true}));
     const key=`summary:${p.work_id}:${mode}:${createHash('sha256').update(JSON.stringify([p.text,p.source_text])).digest('hex')}`;
