@@ -14,16 +14,20 @@ function folderPaths(folders){
   return folders.map(f=>{const names=[];for(let x=f,n=0;x&&n<10;x=byId.get(x.parent_id),n++)names.unshift(x.name);return {id:f.id,path:names.join(' / ')}}).sort((a,b)=>a.path.localeCompare(b.path));
 }
 
-// 제안할 서재 항목: 휴지통 밖, 라이브러리·읽을 목록에 보이고, 폴더가 없는 것. onlyNew면 제안 기록이 없는 것만.
-async function unfiledItems(pool,userId,{onlyNew=true,itemId=null}={}){
+// 제안 기록의 상태. none은 "맞는 폴더 없음"(제안된 폴더가 지워진 경우 포함), pending은 아직 받지도 거절하지도 않은 제안, dismissed는 거절.
+export const REDO=['none','pending','dismissed'];
+const recordState="CASE WHEN s.dismissed THEN 'dismissed' WHEN s.folder_id IS NULL THEN 'none' ELSE 'pending' END";
+// 보낼 서재 항목의 조건: 휴지통 밖, 라이브러리·읽을 목록에 보이고, 폴더가 없고, 제안 기록이 없거나 그 상태가 redo에 든 것.
+const pendingCondition=(redo,user)=>`i.deleted_at IS NULL AND (i.version_id IS NOT NULL OR i.in_reading_list)
+  AND NOT EXISTS (SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id)
+  AND NOT EXISTS (SELECT 1 FROM folder_suggestions s WHERE s.library_item_id=i.id AND NOT (${recordState}=ANY(${redo}::text[])))
+  AND (${user}::uuid IS NULL OR i.user_id=${user})`;
+async function unfiledItems(pool,userId,{redo=[],itemId=null}={}){
   return (await pool.query(`SELECT i.id,i.title,COALESCE(v.work_id,i.work_id) AS work_id,left(m.abstract,1000) AS abstract,
       COALESCE((SELECT short_summary FROM private_summaries p WHERE p.library_item_id=i.id LIMIT 1),(SELECT short_summary FROM shared_summaries s WHERE s.version_id=i.version_id LIMIT 1)) AS short_summary
     FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN work_metadata m ON m.work_id=COALESCE(v.work_id,i.work_id) AND m.status='ok'
-    WHERE i.user_id=$1 AND i.deleted_at IS NULL AND (i.version_id IS NOT NULL OR i.in_reading_list)
-      AND NOT EXISTS (SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id)
-      AND ($2::boolean IS NOT TRUE OR NOT EXISTS (SELECT 1 FROM folder_suggestions s WHERE s.library_item_id=i.id))
-      AND ($3::uuid IS NULL OR i.id=$3)
-    ORDER BY i.created_at,i.id`,[userId,onlyNew,itemId])).rows;
+    WHERE ${pendingCondition('$2','$1')} AND ($3::uuid IS NULL OR i.id=$3)
+    ORDER BY i.created_at,i.id`,[userId,redo,itemId])).rows;
 }
 
 // 각 논문과 인용 관계가 있는 같은 사용자의 폴더 논문 수. {work_id: {folder_id: n}}
@@ -76,16 +80,17 @@ async function suggest(pool,userId,items,call){
 }
 
 // 하루 한 번 작업과 운영자 명령이 함께 쓴다. 제안 기록이 없는 미분류 논문을 사용자별로 묶어 서버 키로 보낸다.
+// 운영자 명령은 redo로 기록 상태(REDO)가 같은 논문을 다시 보내고, userId로 한 계정만 처리하며, dryRun이면 모델을 부르지 않고 보낼 편수만 센다.
 // 한 사용자의 실패는 기록하고 다음 사용자로 넘어간다. 실패한 묶음의 논문은 기록이 없으므로 다음 실행에서 다시 보낸다.
-export async function runFolderSuggestions(pool,{call}={}){
+export async function runFolderSuggestions(pool,{call,redo=[],userId=null,dryRun=false}={}){
   call||=request=>callLlm({preset:'folder-suggestion',input:request.input,format:request.format,maxOutputTokens:request.maxOutputTokens,
     onUsage:usage=>{if(usage)console.log(`folder suggestions: input ${usage.input_tokens||0} tokens, output ${usage.output_tokens||0} tokens`)}});
-  const users=(await pool.query(`SELECT DISTINCT i.user_id FROM library_items i WHERE i.deleted_at IS NULL AND (i.version_id IS NOT NULL OR i.in_reading_list)
-    AND NOT EXISTS (SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id) AND NOT EXISTS (SELECT 1 FROM folder_suggestions s WHERE s.library_item_id=i.id)
-    AND EXISTS (SELECT 1 FROM folders f WHERE f.user_id=i.user_id)`)).rows;
+  const users=(await pool.query(`SELECT i.user_id,count(*)::int AS papers FROM library_items i WHERE ${pendingCondition('$1','$2')}
+    AND EXISTS (SELECT 1 FROM folders f WHERE f.user_id=i.user_id) GROUP BY i.user_id ORDER BY i.user_id`,[redo,userId])).rows;
+  if(dryRun)return {users:users.length,papers:users.reduce((sum,u)=>sum+u.papers,0),perUser:users.map(u=>u.papers)};
   let papers=0;
   for(const {user_id} of users){
-    try{papers+=(await suggest(pool,user_id,await unfiledItems(pool,user_id),call)).size}
+    try{papers+=(await suggest(pool,user_id,await unfiledItems(pool,user_id,{redo}),call)).size}
     catch(error){console.error('folder suggestions failed:',describeError(error))}
   }
   return {users:users.length,papers};
@@ -104,7 +109,7 @@ export function folderSuggestionRoutes(app,pool){
   app.post('/api/papers/:id/folder-suggestion',async(req,res)=>{
     if(!isId(req.params.id))return res.sendStatus(404);
     if(!aiEnabled())return res.status(503).json({error:'AI가 꺼져 있어 폴더 제안을 받을 수 없습니다.'});
-    const items=await unfiledItems(pool,req.userId,{onlyNew:false,itemId:req.params.id});
+    const items=await unfiledItems(pool,req.userId,{redo:REDO,itemId:req.params.id});
     if(!items.length)return res.status(404).json({error:'폴더 없는 논문만 제안을 받을 수 있습니다.'});
     try{
       const results=await suggest(pool,req.userId,items,request=>askModel(pool,{user:req.user,userId:req.userId,feature:'folder-suggestion'},{preset:'folder-suggestion',input:request.input,format:request.format,maxOutputTokens:request.maxOutputTokens}));

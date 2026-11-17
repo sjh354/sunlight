@@ -71,6 +71,20 @@ test('PostgreSQL folder suggestions run once per unfiled paper and follow accept
   assert.equal((await call(`/api/papers/${cites}/organization`,'PUT',{folders:[],tags:[]})).status,200);
   result=await runFolderSuggestions(pool,{call:answer(()=>({results:[{paper:'p1',folder:'f1',reason:'다시 제안'}]}))});assert.deepEqual(result,{users:1,papers:1});
 
+  // 운영자 명령의 옵션: 기록 상태(none·pending·dismissed)별로 다시 보내고, 한 계정만 처리하며, dry-run은 모델을 부르지 않고 센다.
+  const never=answer(()=>{throw Error('should not be called')});
+  assert.deepEqual(await runFolderSuggestions(pool,{call:never,dryRun:true}),{users:0,papers:0,perUser:[]});
+  assert.deepEqual(await runFolderSuggestions(pool,{call:never,dryRun:true,redo:['none']}),{users:1,papers:1,perUser:[1]});
+  const sent=requests.length;
+  assert.deepEqual(await runFolderSuggestions(pool,{redo:['none'],userId:user,call:answer(()=>({results:[{paper:'p1',folder:'f2',reason:'폴더를 만든 뒤 다시 제안'}]}))}),{users:1,papers:1});
+  assert.equal(requests.length,sent+1);assert.match(requests.at(-1).input,/p1 제목: Reading list paper/);assert.doesNotMatch(requests.at(-1).input,/Cites filed/);
+  assert.deepEqual(await suggestion(reading),{folderId:vision,reason:'폴더를 만든 뒤 다시 제안'});
+  assert.equal((await call(`/api/papers/${cites}/folder-suggestion`,'DELETE')).status,204);
+  assert.equal((await runFolderSuggestions(pool,{call:never,dryRun:true,redo:['pending']})).papers,1);
+  assert.equal((await runFolderSuggestions(pool,{call:never,dryRun:true,redo:['dismissed']})).papers,1);
+  assert.equal((await runFolderSuggestions(pool,{call:never,dryRun:true,redo:['none','pending','dismissed']})).papers,2);
+  assert.deepEqual(await runFolderSuggestions(pool,{call:never,dryRun:true,redo:['none','pending','dismissed'],userId:other}),{users:0,papers:0,perUser:[]});
+
   // 다시 제안 받기: 사용자 한도로 그 논문 하나만 요청하고, 거절했던 논문이나 "맞는 폴더 없음"이던 논문도 받을 수 있다.
   openai=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;const sent=JSON.parse(body);assert.match(sent.input,/p1 제목: Reading list paper/);assert.deepEqual(sent.text.format.schema.properties.results.items.properties.folder.enum,['f1','f2','none']);
    res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'r',object:'response',status:'completed',usage:{input_tokens:1000,output_tokens:100},output:[{id:'m',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',annotations:[],text:JSON.stringify({results:[{paper:'p1',folder:'f1',reason:'연구 일반'}]})}]}]}))});
