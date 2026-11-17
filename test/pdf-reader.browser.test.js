@@ -398,6 +398,8 @@ test('folder tree expands, shows the path, and creates, moves, deletes and assig
   page.on('dialog',dialog=>dialog.accept());
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   const nav=page.locator('.library-nav');await nav.getByRole('button',{name:'Research',exact:true}).waitFor();
+  // 표의 폴더 칸은 논문이 든 폴더 이름만 보이고, 전체 경로는 도움말로 보인다.
+  const chip=page.locator('tbody .folder-list span').first();assert.equal(await chip.innerText(),'Vision');assert.equal(await chip.getAttribute('title'),'Research / Vision');
   // 하위 폴더는 펼쳐야 보이고, 열면 제목에 상위 폴더 경로가 붙는다.
   assert.equal(await nav.getByRole('button',{name:'Vision',exact:true}).count(),0);
   await nav.getByRole('button',{name:'Research 펼치기'}).click();await nav.getByRole('button',{name:'Vision',exact:true}).click();
