@@ -138,6 +138,30 @@ test('a newly imported paper opens on the summary panel even when another panel 
   await page.locator('.assistant-panel h3',{hasText:'논문 정보'}).waitFor();
 });
 
+test('summary keywords jump to the sentence that first defines them in the body, not the abstract',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:800}});
+  const paper={id:'1',title:'Patch paper',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
+  const pdf=fixturePdf(['BT /F1 18 Tf 72 720 Td (Abstract) Tj 0 -30 Td (We present Patch Mixer for images.) Tj ET','BT /F1 18 Tf 72 720 Td (1 Introduction) Tj 0 -30 Td (Earlier models used convolutions.) Tj 0 -190 Td (In this work we introduce the Patch Mixer, a model.) Tj ET']);
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/file'))return route.fulfill({body:pdf,contentType:'application/pdf'});
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/me/preferences'?{'reader.panel':'ai','reader.open':true}:path==='/api/papers/1'?paper
+      :path.endsWith('/summary')?{short_summary:'**문제** 합성곱 없이 이미지를 다룸\n\n**방법** Patch Mixer를 씀',summary:'#### 방법\n- Patch Mixer는 patch를 섞음',keywords:['Patch Mixer','Unfound term'],keywordAnchors:['In this work we introduce the Patch Mixer, a model','']}
+      :path==='/api/config'?{ai:true}:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);
+  // 정의 위치를 찾은 키워드만 누를 수 있고, 요약 본문에서도 처음 나온 곳이 버튼이 된다.
+  const chip=page.locator('.chips').getByRole('button',{name:'Patch Mixer'});await chip.waitFor();
+  assert.equal(await page.locator('.chips').getByRole('button',{name:'Unfound term'}).count(),0);await page.locator('.chips span',{hasText:'Unfound term'}).waitFor();
+  assert.equal(await page.locator('.summary-preview .keyword-link',{hasText:'Patch Mixer'}).count(),2);
+  // 초록(1쪽)이 아니라 2쪽 서론의 정의 문장으로 가서 그 자리를 잠깐 강조한다.
+  await chip.click();const mark=page.locator('#page-2 .keyword-mark');await mark.waitFor();
+  const [slot,box]=await Promise.all([page.locator('#page-2').boundingBox(),mark.boundingBox()]);
+  const ratio=(box.y+box.height/2-slot.y)/slot.height;assert.ok(Math.abs(ratio-(792-500+6)/792)<.03,`mark at ${ratio}`);
+  assert.ok(box.y>0&&box.y<800,`mark scrolled into view at ${box.y}`);
+  await mark.waitFor({state:'detached',timeout:4000});
+});
+
 test('web capture translation shows a long page only after every batch succeeds',async t=>{
  const stream=Array.from({length:320},(_,i)=>`BT /F1 8 Tf ${20+(i%8)*72} ${760-Math.floor(i/8)*18} Td (Word${i}) Tj ET`).join('\n');
  const pdf=fixturePdf([stream,'BT /F1 12 Tf 72 720 Td (Other page) Tj ET']);
