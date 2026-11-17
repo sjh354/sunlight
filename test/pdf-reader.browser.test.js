@@ -520,20 +520,27 @@ test('link collection adds pasted lines, groups links by day, links saved PDFs a
     if(path.startsWith('/api/links/')&&method==='DELETE'){links=links.filter(l=>!path.endsWith(l.id));return route.fulfill({status:204})}
     return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/links'?links:path==='/api/folders'||path==='/api/papers'?[]:{}})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
-  await page.locator('.library-nav').getByRole('button',{name:'링크 모음'}).click();await page.locator('.library-head h1',{hasText:'링크 모음'}).waitFor();
+  // 링크는 사이드바가 아니라 `나중에 볼 문서`의 `링크` 탭에 있고, 탭에 링크 수가 보인다. 붙여 넣기 칸은 `+ 링크 추가`로 펼친다.
+  assert.equal(await page.locator('.library-nav').getByRole('button',{name:'링크 모음'}).count(),0);
+  await page.locator('.library-nav').getByRole('button',{name:'나중에 볼 문서'}).click();
+  const linkTab=page.getByRole('tab',{name:/링크/});await linkTab.locator('.tab-count',{hasText:'1'}).waitFor();assert.equal(await page.getByRole('tab',{name:'문서'}).getAttribute('aria-selected'),'true');
+  await linkTab.click();assert.equal(await page.getByLabel('추가할 링크').count(),0);await page.getByRole('button',{name:'+ 링크 추가'}).click();
   // 주소가 든 줄 수만큼 버튼에 보이고, 결과를 알린다.
   await page.getByLabel('추가할 링크').fill('https://a.com/post\n메모만 있는 줄\nhttps://b.dev/notes');
   await page.getByRole('button',{name:'2개 추가'}).click();await page.getByRole('status').filter({hasText:'2개 추가, 1줄은 주소가 없어 건너뜀'}).waitFor();
+  await linkTab.locator('.tab-count',{hasText:'3'}).waitFor();assert.equal(await page.getByLabel('추가할 링크').count(),0);
   assert.deepEqual(calls[0],['POST','/api/links',{text:'https://a.com/post\n메모만 있는 줄\nhttps://b.dev/notes'}]);
   // 날짜별로 묶고, 제목이 없으면 주소와 도메인을 보인다. 제목은 원본을 새 탭으로 열고, 캡처가 있으면 문서로 이어진다.
   assert.deepEqual(await page.locator('.link-day h3').allTextContents(),['오늘','2026년 1월 2일']);
   const first=page.locator('.link-day li').first();assert.equal(await first.locator('.link-title').innerText(),'https://a.com/post');assert.equal(await first.locator('.link-site').innerText(),'a.com');
   assert.equal(await first.locator('.link-title').getAttribute('target'),'_blank');
-  assert.equal(await page.getByRole('link',{name:'PDF로 저장됨 ✓'}).getAttribute('href'),`/paper/${id(9)}`);
+  const saved=page.getByRole('link',{name:'PDF로 저장한 문서 열기'});assert.equal(await saved.getAttribute('href'),`/paper/${id(9)}`);assert.equal((await saved.innerText()).trim(),'');
   // 검색과 삭제
   await page.getByLabel('링크 검색').fill('old');assert.equal(await page.locator('.link-day li').count(),1);await page.getByLabel('링크 검색').fill('');
   await page.getByRole('button',{name:'https://b.dev/notes 링크 삭제'}).click();await page.locator('.link-title',{hasText:'b.dev'}).waitFor({state:'detached'});
-  assert.deepEqual(calls.at(-1),['DELETE',`/api/links/${id(3)}`,null]);
+  assert.deepEqual(calls.at(-1),['DELETE',`/api/links/${id(3)}`,null]);await linkTab.locator('.tab-count',{hasText:'2'}).waitFor();
+  // 문서 탭으로 돌아가면 툴바와 `논문 추가`가 다시 보인다.
+  await page.getByRole('tab',{name:'문서'}).click();await page.getByRole('button',{name:'논문 추가'}).waitFor();
 });
 
 test('reader paper info uses the library details panel and keeps tags and folders on save',async t=>{
