@@ -257,3 +257,12 @@ textarea.me-input{height:auto;min-height:76px;padding:8px 10px;resize:vertical;l
 @media(max-width:800px){.library-nav.collapsed .folder-toggle,.library-nav.collapsed .folder-menu{display:flex}.library-nav.collapsed .folder-menu{display:block}.library-nav.collapsed .folder-row .folder-item{padding-left:calc(21px + var(--indent));padding-right:32px}}
 .library-head h1 .crumb{font:inherit;color:var(--text-3)}.library-head h1 .crumb:hover{color:var(--text);text-decoration:underline}.library-head h1 .crumb-sep{margin:0 8px;color:var(--text-3);font-weight:400}
 .folder-select{min-width:0;min-height:36px;padding:0 10px;border:1px solid var(--border-strong);border-radius:8px}.folder-select .dropdown-trigger{flex:1;min-width:0;justify-content:space-between}.folder-select .dropdown-label{min-width:0;overflow:hidden;text-overflow:ellipsis}.folder-select .menu{right:0}.folder-select .menu button{white-space:normal;text-align:left}
+/* 폴더 옮기기 대화상자: 옮길 위치 목록을 대화상자 안에 펼쳐 대화상자가 위아래로 늘어나게 하고, 목록은 최대 높이 안에서 스크롤한다. */
+.dropdown.move-target{display:block}.move-target .menu{position:static;margin-top:6px;max-height:min(240px,40vh);overflow:auto}
+/* 폴더 안의 하위 폴더 줄 */
+.folder-entry{cursor:pointer}.folder-entry-link{display:inline-flex;align-items:center;gap:6px;padding:0;color:var(--text);font:inherit;font-weight:600}
+/* 폴더 제안: 실제 폴더 칩과 구별되게 점선·흐린 글자로 보이고, 제안이 없으면 포인터를 올렸을 때만 `제안 받기`를 보인다. */
+.folder-suggestion{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:1px 2px 1px 7px;border:1px dashed var(--border-strong);border-radius:6px;color:var(--text-3);font-size:12px}.folder-suggestion-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-suggestion button{display:inline-flex;padding:2px;color:var(--text-2);border-radius:4px}.folder-suggestion button:hover{color:var(--text);background:var(--hover,#8882)}.folder-suggestion svg{width:13px;height:13px;flex:none}
+.folder-empty{display:inline-flex;align-items:center;gap:8px}.suggest-again{opacity:0;padding:1px 6px;font-size:12px;color:var(--text-2);border:1px solid var(--border);border-radius:6px}tr:hover .suggest-again,.suggest-again:focus-visible,.panel-suggestion .suggest-again,.suggest-again:disabled{opacity:1}@media (hover:none){.suggest-again{opacity:1}}
+.panel-suggestion{margin-top:6px}

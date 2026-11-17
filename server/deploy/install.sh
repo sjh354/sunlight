@@ -18,6 +18,7 @@ release="$srv/state/releases/sunlight"
   [[ -f "$release/reading-list-v1" ]] || pending+=("reading-list-v1:migrate-reading-list.js")
   [[ -f "$release/user-settings-v1" ]] || pending+=("user-settings-v1:migrate.js user-settings-migration.sql")
   [[ -f "$release/folder-tree-v1" ]] || pending+=("folder-tree-v1:migrate.js folder-tree-migration.sql")
+  [[ -f "$release/folder-suggestion-v1" ]] || pending+=("folder-suggestion-v1:migrate.js folder-suggestion-migration.sql")
   ((${#pending[@]})) || exit 0
   image="$(sed -n 's/^IMAGE_APP=//p' "$release/current.env")"
   [[ "$image" == ghcr.io/sjh354/sunlight@sha256:* ]] || { echo 'Invalid candidate image.' >&2; exit 1; }

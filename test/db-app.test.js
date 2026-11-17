@@ -10,6 +10,9 @@ import {applySchema} from '../server/db/schema.js';
 import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
 import {runEnrichmentOnce} from '../server/db/enrichment.js';
 import {deleteAccount} from '../server/db/account-data.js';
+import {arxivPace} from '../server/arxiv.js';
+// 이 파일은 가짜 fetch로 arXiv 응답을 흉내 내므로 요청 간격을 기다리지 않는다.
+arxivPace.gapMs=0;
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
 function samplePdf(body='A test paper about science.'){const text=`BT /F1 12 Tf 72 700 Td (${body}) Tj ET`;const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',`<< /Length ${text.length} >>\nstream\n${text}\nendstream`];let pdf='%PDF-1.4\n',offsets=[0];objects.forEach((x,i)=>{offsets.push(Buffer.byteLength(pdf));pdf+=`${i+1} 0 obj\n${x}\nendobj\n`});let start=Buffer.byteLength(pdf);pdf+='xref\n0 6\n0000000000 65535 f \n'+offsets.slice(1).map(x=>`${String(x).padStart(10,'0')} 00000 n \n`).join('')+`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;return new Blob([pdf],{type:'application/pdf'});}
 test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!url},async()=>{

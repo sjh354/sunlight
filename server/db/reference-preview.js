@@ -7,7 +7,7 @@ import {arxivMetadata,normalizeTitle} from '../metadata.js';
 // 서재 공용 목록(work_identifiers·work_metadata)을 먼저 보고, 없으면 arXiv ID는 arXiv, DOI와 제목은 OpenAlex에 묻는다.
 // 제목 검색은 정규화한 제목이 같고 저자 성 하나가 참고 문헌 글에 있을 때만 받아들인다. OpenAlex에 같은 논문이 중복 등록된 경우가 있어
 // 그중 참고 문헌의 연도와 같은 것, 다음으로 피인용이 많은 것을 고른다.
-// 웹 캡처는 개인 페이지일 수 있어 외부에 묻지 않는다.
+// 웹 캡처는 개인 페이지일 수 있어 외부에 묻지 않는다. fetcher를 넘기지 않으면 arXiv는 arxivFetch로 간격을 지킨다.
 const ARXIV=/^\d{4}\.\d{4,5}$/,DOI=/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i;
 const FIELDS='id,title,doi,publication_year,cited_by_count,authorships,abstract_inverted_index,primary_location';
 const cache=new Map(),DAY=24*60*60*1000;
@@ -39,7 +39,7 @@ async function fromLibrary(pool,kind,value){
     url:kind==='arxiv'?`https://arxiv.org/abs/${value}`:`https://doi.org/${value}`};
 }
 
-export async function resolveReference({arxiv,doi,title,text,year},{pool,fetcher=fetch,external=true}){
+export async function resolveReference({arxiv,doi,title,text,year},{pool,fetcher,external=true}){
   arxiv=ARXIV.test(arxiv||'')?arxiv:'';doi=DOI.test(doi||'')?doi.toLowerCase():'';title=clip(title,500);text=clip(text,2000);
   const key=JSON.stringify([arxiv,doi,normalizeTitle(title),external]),hit=cache.get(key);
   if(hit&&hit.until>Date.now())return hit.value;
@@ -50,10 +50,10 @@ export async function resolveReference({arxiv,doi,title,text,year},{pool,fetcher
   let value=(local?.abstract||!external)?local:null;
   if(!value&&external)try{
     if(arxiv){const meta=await arxivMetadata(arxiv,{fetcher});if(meta?.title)value={found:true,source:'arxiv',title:clip(meta.title,500),authors:meta.authors||[],authorCount:meta.authors?.length||0,abstract:meta.abstract||'',year:null,url:`https://arxiv.org/abs/${arxiv}`}}
-    if(!value&&doi){const work=await openalex(fetcher,`works/doi:${encodeURIComponent(doi)}?select=${FIELDS}`);if(work?.title)value=fromOpenAlex(work)}
+    if(!value&&doi){const work=await openalex(fetcher||fetch,`works/doi:${encodeURIComponent(doi)}?select=${FIELDS}`);if(work?.title)value=fromOpenAlex(work)}
     if(!value&&!local&&normalizeTitle(title).length>=15){
       const query=title.normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu,' ').trim(),wanted=normalizeTitle(title),printed=words(text);
-      const results=(await openalex(fetcher,`works?filter=title.search:${encodeURIComponent(query)}&select=${FIELDS}&per-page=10`))?.results||[];
+      const results=(await openalex(fetcher||fetch,`works?filter=title.search:${encodeURIComponent(query)}&select=${FIELDS}&per-page=10`))?.results||[];
       const matches=results.filter(work=>normalizeTitle(work.title)===wanted&&(work.authorships||[]).some(a=>{const surname=[...words(a.author?.display_name)].at(-1);return surname?.length>=2&&printed.has(surname)}));
       const printedYear=Number(year)||null,rank=work=>[work.publication_year===printedYear?1:0,work.cited_by_count||0];
       matches.sort((a,b)=>{const x=rank(a),y=rank(b);return y[0]-x[0]||y[1]-x[1]});

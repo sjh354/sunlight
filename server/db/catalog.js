@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, renameSync, unlinkSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createReadStream } from 'node:fs';
 
 const openalexId=/^https:\/\/openalex\.org\/W\d+$/;
 const doiKey=value=>String(value||'').trim().toLowerCase().replace(/^https?:\/\/(?:dx\.)?doi\.org\//,'');
@@ -45,18 +44,11 @@ export async function fileHash(path) {
   return hash.digest('hex');
 }
 
-// Stores the PDF at `file.path` whose SHA-256 is `file.hash`. The caller provides a
-// pooled connection and guarantees commit or rollback.
-export async function addVersion(client,root,{path:source,hash},{title='',text='',sourceText='',doi,arxivId,origin='upload'}) {
+// Records the version for a PDF already saved by withPdfStore (server/db/pdf-store.js) in the
+// same transaction.
+export async function addVersion(client,{hash,filename},{title='',text='',sourceText='',doi,arxivId,origin='upload'}) {
   await lockCatalog(client);
   const ids=normalizedIdentifiers({doi,arxivId});
-  mkdirSync(root,{recursive:true,mode:0o700});
-  const filename=`${hash}.pdf`, path=resolve(root,filename);
-  if (!existsSync(path) || await fileHash(path)!==hash) {
-    const temporary=resolve(root,`.${randomUUID()}.tmp`);
-    try { copyFileSync(source,temporary); renameSync(temporary,path); }
-    finally { if(existsSync(temporary)) unlinkSync(temporary); }
-  }
   const existing=(await client.query("SELECT * FROM versions WHERE pdf_hash=$1 AND origin <> 'web'",[hash])).rows[0];
   const found=[];
   for(const [kind,value] of ids) {

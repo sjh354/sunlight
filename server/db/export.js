@@ -10,10 +10,11 @@ async function libraryRows(pool,userId){
       (SELECT value FROM work_identifiers x WHERE x.work_id=w.id AND x.kind='doi' ORDER BY value LIMIT 1) AS doi,
       (SELECT value FROM work_identifiers x WHERE x.work_id=w.id AND x.kind='arxiv' ORDER BY value LIMIT 1) AS arxiv,
       wc.url AS web_url,wc.site_name AS web_site,wc.captured_at AS web_captured_at,
+      fs.library_item_id IS NOT NULL AS has_folder_suggestion,(SELECT path FROM folder_paths WHERE id=fs.folder_id) AS suggested_folder,fs.reason AS suggestion_reason,fs.dismissed AS suggestion_dismissed,
       ARRAY(SELECT tag FROM paper_tags t WHERE t.library_item_id=i.id ORDER BY tag) AS tags,
       ARRAY(SELECT path FROM folder_paths fp JOIN paper_folders pf ON pf.folder_id=fp.id WHERE pf.library_item_id=i.id ORDER BY path) AS folders
     FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN works w ON w.id=COALESCE(v.work_id,i.work_id)
-    LEFT JOIN work_metadata m ON m.work_id=w.id AND m.status='ok' LEFT JOIN web_captures wc ON wc.library_item_id=i.id
+    LEFT JOIN work_metadata m ON m.work_id=w.id AND m.status='ok' LEFT JOIN web_captures wc ON wc.library_item_id=i.id LEFT JOIN folder_suggestions fs ON fs.library_item_id=i.id
     WHERE i.user_id=$1 AND i.deleted_at IS NULL ORDER BY i.created_at,i.id`,[userId])).rows;
 }
 const titleOf=r=>r.origin!=='web'&&r.work_title?r.work_title:r.title;
@@ -69,7 +70,7 @@ export async function exportData(pool,userId,format){
   const strip=list=>(list||[]).map(({library_item_id,...rest})=>rest);
   const data={exportedAt:new Date().toISOString(),profile,ai:ai&&{planEnabled:ai.plan_enabled,credits:Number(ai.credit_balance)},folders,
     items:rows.map(r=>({title:r.title,publicTitle:r.work_title||null,rating:r.rating,note:r.note,tags:r.tags,folders:r.folders,inReadingList:r.in_reading_list,hasPdf:r.has_pdf,origin:r.origin||null,
-      doi:r.doi,arxiv:r.arxiv||r.arxiv_id,year:r.publication_year,venue:r.venue,authors:(r.authors||[]).map(a=>a.name),webCapture:r.web_url?{url:r.web_url,siteName:r.web_site,capturedAt:r.web_captured_at}:null,
+      doi:r.doi,arxiv:r.arxiv||r.arxiv_id,year:r.publication_year,venue:r.venue,authors:(r.authors||[]).map(a=>a.name),webCapture:r.web_url?{url:r.web_url,siteName:r.web_site,capturedAt:r.web_captured_at}:null,folderSuggestion:r.has_folder_suggestion?{folder:r.suggested_folder,reason:r.suggestion_reason,dismissed:r.suggestion_dismissed}:null,
       createdAt:r.created_at,lastOpenedAt:r.last_opened_at,highlights:strip(highlights.get(r.id)),annotations:strip(annotations.get(r.id)),messages:strip(messages.get(r.id)),ink:strip(ink.get(r.id)),figureExplanations:strip(figures.get(r.id))})),
     creditLedger:ledger,aiUsage:usage};
   return {filename:'sunlight-data.json',type:'application/json; charset=utf-8',body:JSON.stringify(data,null,2)};

@@ -15,6 +15,7 @@ import {libraryGraphRoutes} from './library-graph.js';
 import {metadataRoutes,publicMetadataRoutes} from './work-metadata.js';
 import {webCaptureRoutes} from './web-capture-routes.js';
 import {referencePreviewRoutes} from './reference-preview.js';
+import {folderSuggestionRoutes} from './folder-suggestions.js';
 
 export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:5})}={}) {
   const app=express();
@@ -42,6 +43,7 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   libraryGraphRoutes(app,pool);
   metadataRoutes(app,pool);
   postgresLibraryRoutes(app,pool,dataRoot);
+  folderSuggestionRoutes(app,pool);
   postgresSummaryRoute(app,pool);
   postgresAiRoutes(app,pool);
   userRoutes(app,pool,{dataRoot,onAccountDeleted:subHash=>userIds.delete(subHash)});
