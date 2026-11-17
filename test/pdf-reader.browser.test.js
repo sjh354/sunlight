@@ -340,6 +340,21 @@ test('graph keeps the node shown in the details panel highlighted after clicking
   const b=await canvas.boundingBox();await page.mouse.click(b.x+8,b.y+8);
   assert.deepEqual(await selected(),['Paper A']);assert.ok(await page.locator('.library-details').isVisible());
   await node('Paper B').click();assert.deepEqual(await selected(),['Paper B']);
+  // 읽을 목록에 넣으면 노드가 바로 읽을 목록 모양이 되고, 서버 반영 뒤 그래프는 화면을 비우지 않고 조용히 다시 받아 확대와 노드 위치를 그대로 둔다.
+  let release,graphCalls=0;const gate=new Promise(r=>release=r),item={id:'item-b',title:'Paper B',has_pdf:false,in_reading_list:true,rating:0,tags:[],folders:[],note:'',created_at:'2026-01-01'};
+  await page.unroute('**/api/**');
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;
+    if(path==='/api/reading-list'){await gate;return route.fulfill({json:item})}
+    if(path==='/api/library/graph'){graphCalls++;return route.fulfill({json:{...graph,nodes:graph.nodes.map(n=>n.id==='b'?{...n,paper:item}:n)}})}
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers'?[item]:[]})});
+  await page.getByRole('button',{name:'그래프 확대'}).click();await page.waitForTimeout(800);
+  const layer=page.locator('svg.graph-canvas > g'),zoomBefore=await layer.getAttribute('transform'),place=async()=>(await node('Paper B').getAttribute('transform')).match(/[-\d.]+/g).map(Number),before=await place();
+  await page.locator('.library-details').getByRole('button',{name:'읽을 목록에 추가'}).click();
+  await node('Paper B').locator('rect').waitFor();assert.equal(graphCalls,0);
+  release();await page.locator('.library-details').getByRole('button',{name:'읽기 목록에서 제거'}).waitFor();await page.waitForTimeout(600);
+  assert.equal(graphCalls,1);assert.equal(await page.getByText('그래프를 불러오는 중…').count(),0);
+  assert.equal(await layer.getAttribute('transform'),zoomBefore);
+  const after=await place();assert.ok(Math.hypot(after[0]-before[0],after[1]-before[1])<40,`node moved from ${before} to ${after}`);
 });
 
 test('details panel keywords toggle tags and tag chips can be renamed in place',async t=>{
