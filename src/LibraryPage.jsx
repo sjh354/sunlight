@@ -100,9 +100,13 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   const currentFolder=folders.find(f=>f.id===view);
   // 라이브러리는 폴더 화면처럼 폴더에 든 논문 대신 맨 위 폴더를 보인다. 검색어·필터를 쓰면 폴더 안 논문까지 모두 찾는다.
   const searching=Boolean(query||tagFilter.length||ratingFilter);
-  const shown=papers.filter(p=>((view==='recent'&&p.in_reading_list)||(view==='all'&&(p.has_pdf||p.in_reading_list)&&(searching||!p.folders.length))||view==='trash'||p.folders.includes(view))&&p.title.toLowerCase().includes(query.toLowerCase())&&(!tagFilter.length||p.tags.some(t=>tagFilter.includes(t)))&&p.rating>=ratingFilter).sort((a,b)=>sort==='title'?a.title.localeCompare(b.title):sort==='added'?b.created_at.localeCompare(a.created_at):(b.last_opened_at||'').localeCompare(a.last_opened_at||''));
+  const matchesFilters=p=>p.title.toLowerCase().includes(query.toLowerCase())&&(!tagFilter.length||p.tags.some(t=>tagFilter.includes(t)))&&p.rating>=ratingFilter;
+  const shown=papers.filter(p=>((view==='recent'&&p.in_reading_list)||(view==='all'&&(p.has_pdf||p.in_reading_list)&&(searching||!p.folders.length))||view==='trash'||p.folders.includes(view))&&matchesFilters(p)).sort((a,b)=>sort==='title'?a.title.localeCompare(b.title):sort==='added'?b.created_at.localeCompare(a.created_at):(b.last_opened_at||'').localeCompare(a.last_opened_at||''));
   const tags=[...new Set(papers.flatMap(p=>p.tags))].sort(),tree=folderTree(folders);
   // 폴더 안에 들어가면 바로 아래 하위 폴더를, 라이브러리에서는 맨 위 폴더를 논문 목록 위에 보인다.
+  // 툴바의 논문 수: 폴더 화면은 하위 폴더에 든 논문까지 합친 수(필터 적용), 다른 화면은 목록에 보이는 수.
+  const subtree=isFolderId(view)?folderSubtree(folders,view):null;
+  const resultCount=subtree?papers.filter(p=>p.folders.some(id=>subtree.has(id))&&matchesFilters(p)).length:shown.length;
   const childFolders=isFolderId(view)?tree.filter(f=>f.parent_id===view):view==='all'&&!searching?tree.filter(f=>f.depth===0):[];
   // 폴더 제안(planning/auto-organize.md): 받기는 그 폴더에 넣고, 거절은 자동 제안에서 빼며, 제안 받기는 사용자 크레딧으로 하나를 요청한다.
   const [suggesting,setSuggesting]=useState(null);
@@ -150,7 +154,7 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
     {!['graph','me'].includes(view)&&!linksTab&&<div className="library-toolbar"><label className="searchbox"><Search size={16}/><input id="search" aria-label="논문 검색" placeholder="제목으로 검색" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label="검색어 지우기" onClick={()=>setQuery('')}><X size={14}/></button>}</label>
       <RatingFilter value={ratingFilter} onChange={setRatingFilter}/>
       <TagFilter tags={tags} selected={tagFilter} onChange={setTagFilter}/>
-      <Dropdown className="filter" icon={<ArrowUpDown/>} label="정렬" value={sort} onChange={setSort} options={[{value:'opened',label:'마지막 조회 순'},{value:'added',label:'추가한 순'},{value:'title',label:'제목 순'}]}/><span className="result-count">{shown.length}편</span>
+      <Dropdown className="filter" icon={<ArrowUpDown/>} label="정렬" value={sort} onChange={setSort} options={[{value:'opened',label:'마지막 조회 순'},{value:'added',label:'추가한 순'},{value:'title',label:'제목 순'}]}/><span className="result-count">{resultCount}편</span>
     </div>}
     {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')} aria-label="오류 닫기">×</button></div>}
     {linksTab?<LinkCollection api={api} json={json} onError={setError} onCount={setLinkCount}/>:view==='me'?<UserPage api={api} json={json} onOpenTrash={()=>setView('trash')} onProfile={profile=>setMe(current=>({...current,profile}))}/>:view==='graph'?<LibraryGraph api={api} selected={selected} revision={graphRevision} overrides={readingOverrides} tags={tags} folders={folders} onSelect={node=>setSelected(node?(node.paper||{...node,external:true}):null)}/>:<div className="table-wrap"><table><thead><tr><th>제목</th><th>레이팅</th><th>노트</th><th>태그</th><th>폴더{pendingSuggestions.length>0&&<button type="button" className="icon accept-all" title={`폴더 제안 ${pendingSuggestions.length}개 모두 받기`} aria-label={`폴더 제안 ${pendingSuggestions.length}개 모두 받기`} disabled={acceptingAll} onClick={()=>acceptAllSuggestions(pendingSuggestions)}><CheckCheck/></button>}</th><th>{view==='trash'?'자동 삭제':'마지막 접근'}</th><th className="row-actions" aria-label="관리"></th></tr></thead><tbody>

@@ -498,6 +498,8 @@ test('a folder lists its child folders above its papers, and the move list grows
   // 상위 폴더에 논문이 없어도 하위 폴더 줄이 보이고, 빈 목록 안내는 보이지 않는다.
   const child=page.locator('.table-wrap .folder-entry');await child.waitFor();assert.equal((await child.innerText()).replace(/\s+/g,''),'Agents1편');
   assert.equal(await page.getByText('논문이 없습니다').count(),0);
+  // 툴바의 논문 수는 하위 폴더에 든 논문까지 합친 수다(바로 든 논문이 없어도 1편).
+  assert.equal(await page.locator('.result-count').innerText(),'1편');
   await child.click();await page.locator('.library-head h1',{hasText:'Agents'}).waitFor();await page.getByRole('link',{name:'Fixture'}).waitFor();
   assert.equal(await page.locator('.table-wrap .folder-entry').count(),0);
   // 옮길 위치 목록을 열면 대화상자가 늘어나고, 목록은 최대 높이 안에서 스크롤한다.
