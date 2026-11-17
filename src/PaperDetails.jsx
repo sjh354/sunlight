@@ -4,13 +4,14 @@ import {BookOpen,ExternalLink,X,ChevronDown} from 'lucide-react';
 import {Dropdown,StarRating,TagInput} from './fields.jsx';
 import {folderTree} from './folders.js';
 import WorkMetadata from './WorkMetadata.jsx';
+import FolderSuggestion from './FolderSuggestion.jsx';
 
 const pick=p=>({title:p.title,rating:p.rating||0,note:p.note||'',tags:p.tags||[],folders:p.folders||[]});
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 
 // 논문 정보 패널(라이브러리와 리더가 함께 씀). 항상 편집 가능하며 바뀐 내용이 있을 때만 저장 버튼을 보인다.
 // inReader: 리더 안에서는 이미 논문을 보고 있으므로 `논문 보기`·PDF 가져오기 안내를 숨긴다.
-export default function PaperDetails({paper,folders,busy,api,json,onSaved,onClose,onAddReading,onToggleReading,onImport,onError,inReader=false}){
+export default function PaperDetails({paper,folders,busy,api,json,onSaved,onClose,onAddReading,onToggleReading,onImport,onError,inReader=false,folderSuggestion=null}){
   const [draft,setDraft]=useState(()=>paper.external?null:pick(paper)),[saving,setSaving]=useState(false),[options,setOptions]=useState(false);
   const set=data=>setDraft(d=>({...d,...data})),dirty=draft&&!same(draft,pick(paper));
   async function save(){if(!draft.title.trim())return onError('제목을 입력하세요.');setSaving(true);try{await api(`/api/papers/${paper.id}`,json('PATCH',{title:draft.title.trim(),note:draft.note,rating:draft.rating}));await api(`/api/papers/${paper.id}/organization`,json('PUT',{folders:draft.folders,tags:draft.tags}));await onSaved({...draft,title:draft.title.trim()})}catch(e){onError(e.message)}finally{setSaving(false)}}
@@ -26,7 +27,9 @@ export default function PaperDetails({paper,folders,busy,api,json,onSaved,onClos
       :<div className="details-missing"><p className="muted">PDF가 아직 없습니다.</p>{paper.arxiv_id?<button className="primary" disabled={busy} onClick={()=>onImport(paper)}>{busy&&<span className="spinner"/>}arXiv에서 PDF 가져오기</button>:<p className="muted">같은 논문으로 확인되는 PDF를 업로드하면 이 항목에 연결됩니다.</p>}</div>}
     <button className="secondary" disabled={busy} onClick={()=>onToggleReading(paper)}>{paper.in_reading_list?'읽기 목록에서 제거':'읽을 목록에 추가'}</button><div className="field"><span className="field-label">별점</span><StarRating value={draft.rating} onChange={rating=>set({rating})}/></div>
     <div className="field"><span className="field-label">태그</span><TagInput tags={draft.tags} onChange={tags=>set({tags})}/></div>
-    <div className="field"><span className="field-label">폴더</span>{folders.length?<Dropdown className="folder-select" label="폴더" value={draft.folders[0]||''} onChange={id=>set({folders:id?[id]:[]})} options={[{value:'',label:'없음'},...folderTree(folders).map(f=>({value:f.id,label:f.path}))]}/>:<p className="muted field-hint">아직 폴더가 없습니다. 왼쪽 목록의 폴더 + 버튼으로 만들 수 있습니다.</p>}</div>
+    <div className="field"><span className="field-label">폴더</span>{folders.length?<Dropdown className="folder-select" label="폴더" value={draft.folders[0]||''} onChange={id=>set({folders:id?[id]:[]})} options={[{value:'',label:'없음'},...folderTree(folders).map(f=>({value:f.id,label:f.path}))]}/>:<p className="muted field-hint">아직 폴더가 없습니다. 왼쪽 목록의 폴더 + 버튼으로 만들 수 있습니다.</p>}
+      {/* 폴더 제안: 받기는 아래 폴더 칸을 그 폴더로 바꾸고 저장은 다른 항목처럼 `저장`으로 한다. */}
+      {folderSuggestion&&!draft.folders.length&&<div className="field-hint panel-suggestion"><FolderSuggestion {...folderSuggestion} onAccept={(_,id)=>set({folders:[id]})}/></div>}</div>
     <label className="field"><span className="field-label">노트</span><textarea className="note-editor" value={draft.note} maxLength={10000} placeholder="노트를 적어 두세요." onChange={e=>set({note:e.target.value})}/></label>
     {paper.webCapture?<><div className="field"><span className="field-label">원본 주소</span><a href={paper.webCapture.url} target="_blank" rel="noopener noreferrer">{paper.webCapture.url}</a></div>
       <dl className="details-meta">{paper.webCapture.siteName&&<><dt>사이트</dt><dd>{paper.webCapture.siteName}</dd></>}{paper.webCapture.capturedAt&&<><dt>캡처 시각</dt><dd>{new Date(paper.webCapture.capturedAt).toLocaleString()}</dd></>}</dl></>:<WorkMetadata api={api} url={`/api/papers/${paper.id}/metadata`} tags={draft.tags} onTags={tags=>set({tags})}/>}

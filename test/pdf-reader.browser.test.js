@@ -445,6 +445,34 @@ test('a folder lists its child folders above its papers, and the move list grows
   assert.ok(await menu.evaluate(m=>m.scrollHeight>m.clientHeight));assert.ok(await dialog.evaluate(d=>d.scrollHeight<=d.clientHeight+1));
 });
 
+test('unfiled papers show a dashed folder suggestion that can be accepted, dismissed or requested again',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:900}}),calls=[];
+  const vision='22222222-2222-4333-8444-555555555555',folders=[{id:vision,name:'Vision',parent_id:null}];
+  let papers=[{id:'1',title:'Suggested',has_pdf:true,rating:0,tags:['kept'],folders:[],note:'',created_at:'2026-01-02',folderSuggestion:{folderId:vision,reason:'Vision 논문을 인용함'}},
+   {id:'2',title:'Unsuggested',has_pdf:true,rating:0,tags:[],folders:[],note:'',created_at:'2026-01-01',folderSuggestion:null}];
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
+    if(method!=='GET')calls.push([method,path,route.request().postDataJSON()]);
+    if(path==='/api/papers/1/organization'&&method==='PUT')papers=papers.map(p=>p.id==='1'?{...p,folders:[vision],folderSuggestion:null}:p);
+    if(path.endsWith('/folder-suggestion')&&method==='DELETE')return route.fulfill({status:204});
+    if(path==='/api/papers/2/folder-suggestion')return route.fulfill({json:{folderId:vision,reason:'다시 받은 제안'}});
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'?folders:path==='/api/papers'?papers:{}})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+  const row=title=>page.locator('tbody tr',{hasText:title});
+  // 제안은 점선 칩과 이유 도움말로 보이고, 제안이 없는 논문은 포인터를 올리면 `제안 받기`가 보인다.
+  const chip=row('Suggested').locator('.folder-suggestion');await chip.waitFor();
+  assert.equal(await chip.getAttribute('title'),'Vision 논문을 인용함');assert.match(await chip.innerText(),/Vision\?/);
+  await row('Unsuggested').hover();await row('Unsuggested').getByRole('button',{name:'제안 받기'}).click();
+  await row('Unsuggested').locator('.folder-suggestion[title="다시 받은 제안"]').waitFor();
+  assert.deepEqual(calls.at(-1),['POST','/api/papers/2/folder-suggestion',{}]);
+  // 거절과 받기
+  await row('Unsuggested').getByRole('button',{name:'Unsuggested 폴더 제안 거절'}).click();await row('Unsuggested').locator('.folder-suggestion').waitFor({state:'detached'});
+  assert.deepEqual(calls.at(-1),['DELETE','/api/papers/2/folder-suggestion',null]);
+  await row('Suggested').getByRole('button',{name:'Suggested Vision 폴더에 넣기'}).click();await row('Suggested').locator('.folder-list',{hasText:'Vision'}).waitFor();
+  assert.deepEqual(calls.find(c=>c[1]==='/api/papers/1/organization'),['PUT','/api/papers/1/organization',{folders:[vision],tags:['kept']}]);
+});
+
 test('reader paper info uses the library details panel and keeps tags and folders on save',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());

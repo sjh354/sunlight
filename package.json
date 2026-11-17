@@ -9,7 +9,8 @@
     "build": "vite build",
     "test": "node --test",
     "credits": "node server/db/credits.js",
-    "account": "node server/db/accounts.js"
+    "account": "node server/db/accounts.js",
+    "organize": "node server/db/organize.js"
   },
   "keywords": [],
   "author": "",

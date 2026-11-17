@@ -72,6 +72,8 @@ export function postgresLibraryRoutes(app,pool,root) {
       await client.query('DELETE FROM paper_folders WHERE library_item_id=$1',[req.params.id]);
       await client.query('DELETE FROM paper_tags WHERE library_item_id=$1',[req.params.id]);
       for(const id of folders)await client.query('INSERT INTO paper_folders(library_item_id,folder_id,user_id) VALUES($1,$2,$3)',[req.params.id,id,req.userId]);
+      // 폴더에 넣으면 폴더 제안 기록을 지운다. 나중에 폴더에서 빼면 다시 제안 대상이 된다.
+      if(folders.length)await client.query('DELETE FROM folder_suggestions WHERE library_item_id=$1',[req.params.id]);
       for(const tag of tags)await client.query('INSERT INTO paper_tags(library_item_id,tag) VALUES($1,$2) ON CONFLICT DO NOTHING',[req.params.id,tag]);
       return true;
     });

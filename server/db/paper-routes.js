@@ -90,7 +90,8 @@ export function postgresPaperRoutes(app,pool,root) {
     res.json((await pool.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.created_at,i.last_opened_at,i.deleted_at,i.in_reading_list,i.version_id IS NOT NULL AS has_pdf,
       (SELECT json_build_object('url',wc.url,'siteName',wc.site_name,'capturedAt',wc.captured_at) FROM web_captures wc WHERE wc.library_item_id=i.id) AS "webCapture",
       ARRAY(SELECT tag FROM paper_tags t WHERE t.library_item_id=i.id ORDER BY tag) AS tags,
-      ARRAY(SELECT folder_id::text FROM paper_folders f WHERE f.library_item_id=i.id) AS folders
+      ARRAY(SELECT folder_id::text FROM paper_folders f WHERE f.library_item_id=i.id) AS folders,
+      (SELECT json_build_object('folderId',s.folder_id,'reason',s.reason) FROM folder_suggestions s WHERE s.library_item_id=i.id AND NOT s.dismissed AND s.folder_id IS NOT NULL) AS "folderSuggestion"
       FROM library_items i WHERE i.user_id=$1 AND (i.deleted_at IS NOT NULL)=$2 ORDER BY COALESCE(i.last_opened_at,i.created_at) DESC`,[req.userId,req.query.trash==='1'])).rows);
   });
   app.post('/api/papers',upload.single('file'),async(req,res)=>{

@@ -15,7 +15,7 @@ Sunlight의 정책·화면·흐름과 구현 방식·기술 선택을 정하는 
 
 | 영역 | 현재 제공 | 제공하지 않음 |
 |---|---|---|
-| 라이브러리 | PDF 업로드, arXiv 가져오기, 공용 논문 검색, 읽을 목록, 폴더·태그·레이팅·노트, 휴지통 복원·영구 삭제 | 다른 사용자와 서재 공유 |
+| 라이브러리 | PDF 업로드, arXiv 가져오기, 공용 논문 검색, 읽을 목록, 폴더·태그·레이팅·노트, 폴더 자동 제안, 휴지통 복원·영구 삭제 | 다른 사용자와 서재 공유 |
 | 리더 | PDF 보기·확대·문서 검색, 선택 메뉴(설명·하이라이트·주석·번역·질문), 레이아웃 유지 번역, 이미지 설명, 요약·키워드, 대화, 인용 관계 | 다른 사용자와 주석 공유 |
 | 그래프 | 내 라이브러리 기준 인용 그래프, 탐색 깊이·피인용수 하한, 미연결 논문과 이유 | 관계 상대 PDF 자동 가져오기, 제목 유사도로 논문 연결 |
 
@@ -32,6 +32,7 @@ Sunlight의 정책·화면·흐름과 구현 방식·기술 선택을 정하는 
 | [mobile.md](mobile.md) | 스마트폰·태블릿 UI·UX와 텍스트 읽기 화면 기획(일부 구현) |
 | [user-page.md](user-page.md) | 사용자 페이지(프로필·AI 이용 방식·요금제·BYOK)와 사이드바 메뉴 이동, 2단계(사용 내역·내보내기·계정 삭제·프로필 항목·마지막 선택 기억)(구현). 시안: [prototypes/user-page/](prototypes/user-page/index.html) |
 | [web-capture.md](web-capture.md) | 크롬 확장으로 웹 문서를 PDF로 저장해 읽는 기능(1·2차 구현·운영 배포, 실제 브라우저 확인 남음) |
+| [auto-organize.md](auto-organize.md) | 폴더 없는 논문에 기존 폴더 하나를 제안하는 기능(하루 한 번 자동 + 운영자 명령)(구현) |
 | [flows/user-flow.drawio](flows/user-flow.drawio) | 화면 흐름 |
 | [flows/paper-identity.drawio](flows/paper-identity.drawio) | 업로드 논문 식별 흐름 |
 | [wireframes/](wireframes/) | 라이브러리·그래프·리더 및 웹 캡처 기획 와이어프레임(`.excalidraw`) |
