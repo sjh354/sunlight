@@ -418,6 +418,12 @@ test('folder tree expands, shows the path, and creates, moves, deletes and assig
   await page.waitForTimeout(300);
   assert.deepEqual(calls.map(([m,p,b])=>[m,p,b]),[['POST','/api/folders',{name:'ViT',parentId:vision}],['PATCH',`/api/folders/${vision}`,{parentId:null}],['DELETE',`/api/folders/${research}`,null],
     ['PATCH','/api/papers/1',{title:'Fixture',note:'',rating:0}],['PUT','/api/papers/1/organization',{folders:[research],tags:[]}]]);
+  // 터치 기기처럼 포커스가 옮겨 가지 않아도 메뉴 바깥을 누르면 폴더 메뉴와 드롭다운이 닫힌다.
+  const tapOutside=()=>page.evaluate(()=>document.querySelector('.library-head h1').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})));
+  await nav.getByRole('button',{name:'Research 폴더 메뉴'}).click();await page.getByRole('menuitem',{name:'옮기기'}).waitFor();
+  await tapOutside();await page.getByRole('menuitem',{name:'옮기기'}).waitFor({state:'detached'});
+  await select.locator('.dropdown-trigger').click();await select.getByRole('menuitemradio').first().waitFor();
+  await tapOutside();await select.getByRole('menuitemradio').first().waitFor({state:'detached'});
 });
 
 test('a folder lists its child folders above its papers, and the move list grows the dialog within a limit',async t=>{

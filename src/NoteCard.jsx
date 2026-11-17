@@ -1,12 +1,13 @@
 import React,{useLayoutEffect,useRef,useState} from 'react';
 import {ChevronUp,Trash2} from 'lucide-react';
+import useOutsideClose from './useOutsideClose.js';
 
 export const HIGHLIGHT_COLORS=['yellow','green','blue','pink','purple'];
 export const HIGHLIGHT_NAMES={yellow:'노랑',green:'초록',blue:'파랑',pink:'분홍',purple:'보라'};
 
 function ColorPicker({color,onChange}){
-  const [open,setOpen]=useState(false);
-  return <div className="color-picker" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}}>
+  const [open,setOpen]=useState(false),box=useOutsideClose(open,()=>setOpen(false));
+  return <div className="color-picker" ref={box} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}}>
     <button className={`color-dot ${color}`} aria-label={`하이라이트 색상: ${HIGHLIGHT_NAMES[color]||color}`} aria-expanded={open} onClick={()=>setOpen(!open)}/>
     {open&&<div className="color-menu" role="menu">{HIGHLIGHT_COLORS.map(c=><button key={c} role="menuitemradio" aria-checked={c===color} aria-label={HIGHLIGHT_NAMES[c]} className={`color-dot ${c}`} onClick={()=>{setOpen(false);if(c!==color)onChange(c)}}/>)}</div>}
   </div>;

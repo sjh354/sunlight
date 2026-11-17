@@ -6,6 +6,7 @@ import LibraryGraph from './LibraryGraph.jsx';
 import ResizeHandle from './ResizeHandle.jsx';
 import PaperDetails from './PaperDetails.jsx';
 import FolderSuggestion from './FolderSuggestion.jsx';
+import useOutsideClose from './useOutsideClose.js';
 import UserPage from './UserPage.jsx';
 import {getPreference,savePreference,usePreference} from './preferences.js';
 import {MAX_FOLDER_DEPTH,folderAncestors,folderSubtree,folderTree,moveTargets} from './folders.js';
@@ -17,18 +18,18 @@ import {Dropdown,RatingFilter,TagFilter} from './fields.jsx';
 
 // 사이드바 폴더 줄의 ⋯ 메뉴: 하위 폴더 만들기(5단계 미만일 때), 이름 바꾸기, 옮기기, 삭제.
 function FolderMenu({folder,onAction}){
-  const [open,setOpen]=useState(false);
+  const [open,setOpen]=useState(false),box=useOutsideClose(open,()=>setOpen(false));
   const item=(action,label)=><button role="menuitem" onClick={()=>{setOpen(false);onAction(action,folder)}}>{label}</button>;
-  return <div className="folder-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
+  return <div className="folder-menu" ref={box} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
     <button className="icon" aria-label={`${folder.name} 폴더 메뉴`} aria-haspopup="menu" aria-expanded={open} onClick={()=>setOpen(!open)}><MoreHorizontal/></button>
     {open&&<div className="menu" role="menu">{folder.depth+1<MAX_FOLDER_DEPTH&&item('create','하위 폴더 만들기')}{item('rename','이름 바꾸기')}{item('move','옮기기')}{item('delete','삭제')}</div>}
   </div>;
 }
 
 function AddMenu({busy,onUpload,onArxiv,onCatalog}){
-  const [open,setOpen]=useState(false);
+  const [open,setOpen]=useState(false),box=useOutsideClose(open,()=>setOpen(false));
   const item=(icon,label,hint,action)=><button role="menuitem" onClick={()=>{setOpen(false);action()}}>{icon}<span><b>{label}</b><small>{hint}</small></span></button>;
-  return <div className="add-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
+  return <div className="add-menu" ref={box} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
     <button className="primary" aria-haspopup="menu" aria-expanded={open} disabled={busy} onClick={()=>setOpen(!open)}><Plus size={16}/>{busy?'가져오는 중…':'논문 추가'}<ChevronDown size={15}/></button>
     {open&&<div className="menu" role="menu">{item(<Upload/>,'PDF 업로드','내 컴퓨터의 PDF 파일',onUpload)}{item(<Link2/>,'arXiv에서 가져오기','arXiv ID 또는 주소',onArxiv)}{item(<Globe/>,'공용 논문 검색','수집된 논문을 찾아 읽을 목록에 추가',onCatalog)}</div>}
   </div>;

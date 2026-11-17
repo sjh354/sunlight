@@ -1,6 +1,7 @@
 import React,{useRef,useState} from 'react';
 import {Check,ChevronDown,Folder,Star,Tag,X} from 'lucide-react';
 import {folderTree} from './folders.js';
+import useOutsideClose from './useOutsideClose.js';
 
 // 같은 별을 다시 누르면 0점으로 되돌린다.
 export function StarRating({value=0,onChange,label='별점'}){
@@ -27,8 +28,8 @@ export function TagInput({tags,onChange,placeholder='태그 입력 후 Enter'}){
 
 // 열고 닫기, 바깥 포커스 이동·Escape로 닫기를 공유하는 메뉴 틀.
 function Menu({className,trigger,label,children}){
-  const [open,setOpen]=useState(false);
-  return <div className={'dropdown '+className} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
+  const [open,setOpen]=useState(false),box=useOutsideClose(open,()=>setOpen(false));
+  return <div className={'dropdown '+className} ref={box} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
     <button type="button" className="dropdown-trigger" aria-haspopup="menu" aria-expanded={open} aria-label={label} onClick={()=>setOpen(!open)}>{trigger}<ChevronDown className="dropdown-chevron"/></button>
     {open&&<div className="menu" role="menu">{children(()=>setOpen(false))}</div>}
   </div>;
