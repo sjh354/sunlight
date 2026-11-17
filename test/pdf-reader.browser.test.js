@@ -493,6 +493,34 @@ test('unfiled papers show a dashed folder suggestion that can be accepted, dismi
   assert.deepEqual(calls.find(c=>c[1]==='/api/papers/1/organization'),['PUT','/api/papers/1/organization',{folders:[vision],tags:['kept']}]);
 });
 
+test('link collection adds pasted lines, groups links by day, links saved PDFs and deletes a link',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:900}}),calls=[];
+  const id=n=>`${String(n).padStart(8,'0')}-2222-4333-8444-555555555555`,now=new Date().toISOString(),old='2026-01-02T03:00:00.000Z';
+  let links=[{id:id(1),url:'https://old.example/post',title:'Old post',siteName:'Old',createdAt:old,captureItemId:id(9)}];
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
+    if(method!=='GET'&&path!=='/api/me/preferences')calls.push([method,path,route.request().postDataJSON()]);
+    if(path==='/api/links'&&method==='POST'){links=[{id:id(2),url:'https://a.com/post',title:'',siteName:'',createdAt:now,captureItemId:null},{id:id(3),url:'https://b.dev/notes',title:'',siteName:'',createdAt:now,captureItemId:null},...links];return route.fulfill({json:{added:2,existing:0,noUrl:1}})}
+    if(path.startsWith('/api/links/')&&method==='DELETE'){links=links.filter(l=>!path.endsWith(l.id));return route.fulfill({status:204})}
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/links'?links:path==='/api/folders'||path==='/api/papers'?[]:{}})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+  await page.locator('.library-nav').getByRole('button',{name:'링크 모음'}).click();await page.locator('.library-head h1',{hasText:'링크 모음'}).waitFor();
+  // 주소가 든 줄 수만큼 버튼에 보이고, 결과를 알린다.
+  await page.getByLabel('추가할 링크').fill('https://a.com/post\n메모만 있는 줄\nhttps://b.dev/notes');
+  await page.getByRole('button',{name:'2개 추가'}).click();await page.getByRole('status').filter({hasText:'2개 추가, 1줄은 주소가 없어 건너뜀'}).waitFor();
+  assert.deepEqual(calls[0],['POST','/api/links',{text:'https://a.com/post\n메모만 있는 줄\nhttps://b.dev/notes'}]);
+  // 날짜별로 묶고, 제목이 없으면 주소와 도메인을 보인다. 제목은 원본을 새 탭으로 열고, 캡처가 있으면 문서로 이어진다.
+  assert.deepEqual(await page.locator('.link-day h3').allTextContents(),['오늘','2026년 1월 2일']);
+  const first=page.locator('.link-day li').first();assert.equal(await first.locator('.link-title').innerText(),'https://a.com/post');assert.equal(await first.locator('.link-site').innerText(),'a.com');
+  assert.equal(await first.locator('.link-title').getAttribute('target'),'_blank');
+  assert.equal(await page.getByRole('link',{name:'PDF로 저장됨 ✓'}).getAttribute('href'),`/paper/${id(9)}`);
+  // 검색과 삭제
+  await page.getByLabel('링크 검색').fill('old');assert.equal(await page.locator('.link-day li').count(),1);await page.getByLabel('링크 검색').fill('');
+  await page.getByRole('button',{name:'https://b.dev/notes 링크 삭제'}).click();await page.locator('.link-title',{hasText:'b.dev'}).waitFor({state:'detached'});
+  assert.deepEqual(calls.at(-1),['DELETE',`/api/links/${id(3)}`,null]);
+});
+
 test('reader paper info uses the library details panel and keeps tags and folders on save',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
