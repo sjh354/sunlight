@@ -758,7 +758,7 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
   await page.getByRole('button',{name:'필기',exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),true);
   assert.equal(await page.getByRole('button',{name:'영역을 골라 설명'}).isDisabled(),true);
-  await page.getByRole('button',{name:'빨강 펜'}).click();await page.getByRole('button',{name:'굵기 3'}).click();
+  await page.getByRole('button',{name:'빨강 펜'}).click();await page.getByRole('button',{name:'굵기 5'}).click();
   const draw=async (a,b)=>page.locator('#page-1 .pdf-ink').evaluate((el,{a,b})=>{const r=el.getBoundingClientRect(),send=(type,p)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:1,pointerType:'pen',pressure:type==='pointerup'?0:.7,button:0,buttons:type==='pointerup'?0:1,clientX:r.left+r.width*p[0],clientY:r.top+r.height*p[1]}));el.parentElement.setPointerCapture=()=>{};send('pointerdown',a);send('pointermove',b);send('pointerup',b)},{a,b});
   await draw([.2,.2],[.3,.3]);
   await page.getByRole('button',{name:'필기 저장 재시도'}).click();await page.waitForFunction(()=>!document.body.textContent.includes('필기 저장 재시도'));assert.equal(strokes.length,1);assert.equal(strokes[0].color,'#d32f2f');assert.equal(strokes[0].width,5);assert.ok(strokes[0].points.every(p=>Math.abs(p[2]-.7)<.001));
@@ -767,6 +767,15 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
   await page.getByRole('button',{name:'필기 다시 실행'}).click();await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);assert.equal(strokes.length,2);
   await page.reload();await page.locator('#page-1 .ink-line').first().waitFor();assert.equal(await page.locator('#page-1 .ink-line[opacity="0.32"]').count(),1);
   await page.getByRole('button',{name:'필기',exact:true}).click();await page.getByRole('button',{name:'지우개',exact:true}).click();await draw([.25,.1],[.25,.5]);await page.waitForFunction(()=>!document.querySelector('#page-1 .ink-line'));assert.equal(strokes.length,0);
+  // 그은 채 멈추면 시작점부터 직선이 되고, 이후 움직임은 끝점만 옮긴다.
+  const pen=(type,p,buttons)=>page.locator('#page-1 .pdf-ink').evaluate((el,{type,p,buttons})=>{const r=el.getBoundingClientRect();el.parentElement.setPointerCapture=()=>{};el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:2,pointerType:'pen',pressure:buttons?.5:0,button:type==='pointermove'?-1:buttons&2?2:0,buttons,clientX:r.left+r.width*p[0],clientY:r.top+r.height*p[1]}))},{type,p,buttons});
+  await page.getByRole('button',{name:'펜',exact:true}).click();
+  await pen('pointerdown',[.1,.6],1);for(const p of [[.15,.65],[.2,.6],[.3,.62]])await pen('pointermove',p,1);await page.waitForTimeout(700);await pen('pointermove',[.4,.6],1);await pen('pointerup',[.4,.6],0);
+  await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===1);await page.waitForTimeout(100);
+  assert.equal(strokes.length,1);assert.equal(strokes[0].points.length,2);assert.deepEqual(strokes[0].points.map(p=>p.slice(0,2).map(v=>Math.round(v*100))),[[10,60],[40,60]]);
+  // 펜 옆 버튼(S펜)을 누른 채 그으면 펜 모드에서도 지우개로 동작하고, 저장되는 선이 없다.
+  await pen('pointerdown',[.25,.5],3);await pen('pointermove',[.25,.7],3);await pen('pointerup',[.25,.7],2);
+  await page.waitForFunction(()=>!document.querySelector('#page-1 .ink-line'));await page.waitForTimeout(100);assert.equal(strokes.length,0);
   await page.getByRole('button',{name:'필기 닫기'}).click();assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),false);
   await page.getByRole('button',{name:'배율 자동'}).click();await page.getByRole('menuitemradio',{name:'400%'}).click();await page.waitForFunction(()=>document.querySelector('#page-1').getBoundingClientRect().width>612*3.9);
 });
