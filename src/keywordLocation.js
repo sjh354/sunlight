@@ -1,0 +1,71 @@
+// 요약 키워드의 정의 위치 찾기(planning/summary-format.md).
+// pdf.js 글 조각을 페이지 순서로 이어 붙이고 글자·숫자만 소문자로 남겨 비교한다. 줄 끝 하이픈, 띄어쓰기, 합자(ﬁ) 차이를 무시하기 위해서다.
+// 1) 모델이 옮겨 온 정의 문장(anchor)을 찾고 그 안의 용어 위치로, 2) 못 찾으면 서론(introduction) 뒤 처음 나오는 곳, 3) 그래도 없으면 처음 나오는 곳으로 간다.
+const keep=/[\p{L}\p{N}]/u;
+const norm=text=>{let out='';for(const c of String(text||'').normalize('NFKC').toLowerCase())if(keep.test(c))out+=c;return out};
+const indexes=new WeakMap();
+
+// 문서 전체의 비교용 글자열. 글자마다 어느 글 조각의 몇 번째 글자(원래 글자 기준)인지와, 단어의 첫 글자인지를 함께 둔다.
+function buildIndex(pdf){
+  if(!indexes.has(pdf))indexes.set(pdf,(async()=>{
+    let text='';const owner=[],at=[],starts=[],pieces=[];
+    for(let n=1;n<=pdf.numPages;n++){
+      const page=await pdf.getPage(n),viewport=page.getViewport({scale:1}),{items}=await page.getTextContent();
+      let gap=true;
+      for(const item of items){
+        if(!item.str){gap=true;continue}
+        const chars=[...item.str.normalize('NFKC').toLowerCase()],piece={page:n,item,viewport,length:chars.length};pieces.push(piece);
+        chars.forEach((c,i)=>{
+          if(!keep.test(c)){gap=true;return}
+          text+=c;owner.push(pieces.length-1);at.push(i);starts.push(gap);gap=false;
+        });
+        if(item.hasEOL)gap=true;
+      }
+    }
+    return {text,owner,at,starts,pieces};
+  })());
+  return indexes.get(pdf);
+}
+
+// 용어는 단어 첫머리에서 시작해야 한다. 짧은 용어(4자 이하)는 뒤도 단어 끝이어야 한다(복수형 s는 허용). 'vit'가 'activity'에 걸리지 않게 하기 위해서다.
+function findTerm(index,term,from=0,until=Infinity){
+  for(let i=index.text.indexOf(term,from);i>=0&&i<=until;i=index.text.indexOf(term,i+1)){
+    if(!index.starts[i])continue;
+    const end=i+term.length;
+    if(term.length<=4&&end<index.text.length&&!index.starts[end]&&!(index.text[end]==='s'&&(end+1>=index.text.length||index.starts[end+1])))continue;
+    return i;
+  }
+  return -1;
+}
+
+// 정의 문장이 PDF 글자와 조금 다르면(인용 번호, 수식) 앞부분·뒷부분만으로 다시 찾는다.
+function findAnchor(index,anchor){
+  if(anchor.length<12)return -1;
+  for(const ratio of [1,.7,.5]){
+    const size=Math.max(12,Math.floor(anchor.length*ratio));
+    const head=index.text.indexOf(anchor.slice(0,size));if(head>=0)return head;
+    const tail=index.text.indexOf(anchor.slice(-size));if(tail>=0)return Math.max(0,tail-(anchor.length-size));
+  }
+  return -1;
+}
+
+function spotAt(index,start,length){
+  const piece=index.pieces[index.owner[start]],{item,viewport}=piece,[,,c,d,e,f]=item.transform;
+  const height=Math.hypot(c,d)||10,charWidth=item.width/Math.max(1,piece.length);
+  const [x,y]=viewport.convertToViewportPoint(e+charWidth*index.at[start],f);
+  return {page:piece.page,x,y:y-height,w:Math.max(8,Math.min(charWidth*length,item.width)),h:height*1.2};
+}
+
+// keywords: [{term, anchor}] → 같은 순서의 위치 {page,x,y,w,h}(배율 1 기준 화면 좌표) 또는 null.
+export async function locateKeywords(pdf,keywords){
+  const index=await buildIndex(pdf),intro=index.text.indexOf('introduction');
+  return keywords.map(({term,anchor})=>{
+    const t=norm(term);if(!t)return null;
+    let start=-1;
+    const a=norm(anchor),place=a?findAnchor(index,a):-1;
+    if(place>=0){const inside=findTerm(index,t,place,place+a.length+40);start=inside>=0?inside:place}
+    if(start<0&&intro>=0)start=findTerm(index,t,intro);
+    if(start<0)start=findTerm(index,t);
+    return start<0?null:spotAt(index,start,start===place&&findTerm(index,t,place,place)<0?Math.min(a.length,40):t.length);
+  });
+}

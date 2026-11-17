@@ -262,7 +262,7 @@ textarea.me-input{height:auto;min-height:76px;padding:8px 10px;resize:vertical;l
 /* 폴더 안의 하위 폴더 줄 */
 .folder-entry{cursor:pointer}.folder-entry-link{display:inline-flex;align-items:center;gap:6px;padding:0;color:var(--text);font:inherit;font-weight:600}
 /* 폴더 제안: 실제 폴더 칩과 구별되게 점선·흐린 글자로 보이고, 제안이 없으면 포인터를 올렸을 때만 `제안 받기`를 보인다. */
-.folder-suggestion{display:inline-flex;align-items:center;gap:4px;max-width:260px;padding:1px 2px 1px 7px;border:1px dashed var(--border-strong);border-radius:6px;color:var(--text-3);font-size:12px}.folder-suggestion-name{display:flex;gap:3px;min-width:0;white-space:nowrap}.folder-suggestion-part{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.folder-suggestion-sep{flex:none}
+.folder-suggestion{display:inline-flex;align-items:center;gap:4px;max-width:260px;padding:1px 2px 1px 7px;border:1px dashed var(--border-strong);border-radius:6px;color:var(--text-3);font-size:12px}.folder-path{display:flex;gap:3px;min-width:0;white-space:nowrap}.folder-path-part{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.folder-path-sep{flex:none}
 .folder-suggestion button{display:inline-flex;padding:2px;color:var(--text-2);border-radius:4px}.folder-suggestion button:hover{color:var(--text);background:var(--hover,#8882)}.folder-suggestion svg{width:13px;height:13px;flex:none}
 .folder-empty{display:inline-flex;align-items:center;gap:8px}.suggest-again{opacity:0;padding:1px 6px;font-size:12px;color:var(--text-2);border:1px solid var(--border);border-radius:6px}tr:hover .suggest-again,.suggest-again:focus-visible,.panel-suggestion .suggest-again,.suggest-again:disabled{opacity:1}@media (hover:none){.suggest-again{opacity:1}}
 .panel-suggestion{margin-top:6px}
@@ -270,7 +270,26 @@ textarea.me-input{height:auto;min-height:76px;padding:8px 10px;resize:vertical;l
 .drop-target{outline:2px dashed var(--accent);outline-offset:-2px;border-radius:8px;background:var(--hover,#8882)}tr.drop-target>td{background:var(--hover,#8882)}
 /* 링크 모음 */
 .link-collection{max-width:880px}.link-input{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}.link-input textarea{width:100%;min-height:72px;resize:vertical;padding:10px 12px;border:1px solid var(--border-strong);border-radius:10px;background:var(--surface);color:var(--text);font:inherit}
-.link-input-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px}.link-search{max-width:360px;margin-bottom:10px}
+.link-input-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px}.link-bar{display:flex;align-items:center;gap:12px;margin-bottom:12px}.link-bar .muted{margin-left:auto}.link-bar>button{margin-left:auto;flex:none}.link-bar .muted+button{margin-left:0}.link-search{flex:1;max-width:360px}
 .link-day h3{margin:18px 0 6px;font-size:12px;color:var(--text-3)}.link-day ul{list-style:none;margin:0;padding:0}.link-day li{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 8px;border-bottom:1px solid var(--border)}
 .link-title{display:flex;align-items:center;gap:6px;min-width:0;flex:1;color:var(--text);text-decoration:none;font-weight:600}.link-title span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.link-title svg{flex:none;color:var(--text-3)}
-.link-site{flex:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.link-saved{flex:none;font-size:12px;color:var(--accent);text-decoration:none}.link-day li .icon{flex:none}
+.link-site{flex:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.link-saved{flex:none;display:inline-flex;padding:2px;border-radius:6px;color:var(--primary)}.link-saved:hover{background:var(--primary-soft)}.link-day li .icon{flex:none}
+/* `나중에 볼 문서`의 문서·링크 탭: 제목 아래 작은 전환. 기본은 문서다. */
+.view-tabs{display:flex;gap:4px;margin:-6px 0 14px}.view-tabs button{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:7px;color:var(--text-3);font-size:13px;font-weight:600}.view-tabs button.active{color:var(--text);background:var(--hover,#8882)}.tab-count{font-size:11px;color:var(--text-3);font-weight:500}
+/* 표의 폴더 칩: 상위 폴더까지 경로로 보이고, 넘치면 폴더 이름들이 함께 줄어든다(.folder-path). */
+.folder-list>span{max-width:260px}.folder-list .folder-path,.folder-list .folder-path span{padding:0;border-radius:0;background:none;max-width:none;color:inherit}.folder-list .folder-path{display:flex;gap:3px}.folder-list .folder-path span{display:block}.folder-list .folder-path .folder-path-sep{color:var(--text-3)}
+/* 열 제목 `폴더` 옆의 제안 모두 받기 버튼(제안이 있을 때만) */
+th .accept-all{width:24px;height:24px;min-height:0;margin:-5px 0 -5px 6px;vertical-align:middle;border:1px solid var(--primary);border-radius:6px;background:var(--primary-soft);color:var(--primary)}th .accept-all:hover{background:var(--primary);color:var(--surface)}th .accept-all:disabled{opacity:.5}th .accept-all svg{width:15px;height:15px}
+/* 사이드바 폴더 줄의 논문 수: 오른쪽에 작고 흐리게. 포인터를 올리면 ⋯ 메뉴에 자리를 내준다. */
+.nav-count{position:absolute;top:50%;right:12px;transform:translateY(-50%);font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}.folder-row:hover .nav-count,.folder-row:focus-within .nav-count{visibility:hidden}.library-nav.collapsed .nav-count{display:none}
+@media(max-width:800px){.library-nav.collapsed .nav-count{display:inline}}
+.folder-entry .folder-entry-link{vertical-align:middle}.folder-count{margin-left:10px;vertical-align:middle;font-size:12px;font-weight:400;color:var(--text-3)}
+@media(hover:none){.nav-count{right:34px}.folder-row .folder-item{padding-right:56px}}
+/* 요약 키워드: 누르면 논문에서 처음 정의한 곳으로 이동한다(planning/summary-format.md). 본문 안에서는 점선 밑줄, 칩은 주 색 글자. */
+.markdown .keyword-link{display:inline;padding:0;font:inherit;color:inherit;text-decoration:underline dotted var(--primary);text-underline-offset:3px;cursor:pointer}.markdown .keyword-link:hover{color:var(--primary)}
+.chips .keyword-link{padding:5px 12px;border-radius:20px;background:var(--surface-2);color:var(--primary);font:inherit;cursor:pointer}.chips .keyword-link:hover{background:var(--primary-soft)}
+.keyword-mark{position:absolute;z-index:4;pointer-events:none;border-radius:4px;background:color-mix(in srgb,var(--primary) 22%,transparent);box-shadow:0 0 0 2px var(--primary);animation:keyword-mark 2.5s ease-out forwards}
+@keyframes keyword-mark{0%,60%{opacity:1}100%{opacity:0}}
+/* 요약 항목 제목(#### 배경과 문제 등)은 본문보다 조금 작고 흐리게 */
+.summary-preview .markdown h4{margin:.9em 0 .25em;font-size:12.5px;color:var(--text-2)}.summary-preview .markdown h4:first-child{margin-top:0}
+.summary-preview .markdown p+p{margin-top:.35em}

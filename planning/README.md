@@ -33,6 +33,7 @@ Sunlight의 정책·화면·흐름과 구현 방식·기술 선택을 정하는 
 | [user-page.md](user-page.md) | 사용자 페이지(프로필·AI 이용 방식·요금제·BYOK)와 사이드바 메뉴 이동, 2단계(사용 내역·내보내기·계정 삭제·프로필 항목·마지막 선택 기억)(구현). 시안: [prototypes/user-page/](prototypes/user-page/index.html) |
 | [web-capture.md](web-capture.md) | 크롬 확장으로 웹 문서를 PDF로 저장해 읽는 기능(1·2차 구현·운영 배포, 실제 브라우저 확인 남음) |
 | [auto-organize.md](auto-organize.md) | 폴더 없는 논문에 기존 폴더 하나를 제안하는 기능(하루 한 번 자동 + 운영자 명령)(구현) |
+| [summary-format.md](summary-format.md) | 논문 유형별 요약 형식(3줄 요약·항목별 요약)과 키워드를 누르면 본문에서 처음 정의한 곳으로 이동(구현) |
 | [link-collection.md](link-collection.md) | 웹 페이지 주소를 따로 모아 두고 나중에 원본을 열거나 PDF로 저장하는 `링크 모음`(구현) |
 | [flows/user-flow.drawio](flows/user-flow.drawio) | 화면 흐름 |
 | [flows/paper-identity.drawio](flows/paper-identity.drawio) | 업로드 논문 식별 흐름 |

@@ -138,6 +138,30 @@ test('a newly imported paper opens on the summary panel even when another panel 
   await page.locator('.assistant-panel h3',{hasText:'논문 정보'}).waitFor();
 });
 
+test('summary keywords jump to the sentence that first defines them in the body, not the abstract',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:800}});
+  const paper={id:'1',title:'Patch paper',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
+  const pdf=fixturePdf(['BT /F1 18 Tf 72 720 Td (Abstract) Tj 0 -30 Td (We present Patch Mixer for images.) Tj ET','BT /F1 18 Tf 72 720 Td (1 Introduction) Tj 0 -30 Td (Earlier models used convolutions.) Tj 0 -190 Td (In this work we introduce the Patch Mixer, a model.) Tj ET']);
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/file'))return route.fulfill({body:pdf,contentType:'application/pdf'});
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/me/preferences'?{'reader.panel':'ai','reader.open':true}:path==='/api/papers/1'?paper
+      :path.endsWith('/summary')?{short_summary:'**문제** 합성곱 없이 이미지를 다룸\n\n**방법** Patch Mixer를 씀',summary:'#### 방법\n- Patch Mixer는 patch를 섞음',keywords:['Patch Mixer','Unfound term'],keywordAnchors:['In this work we introduce the Patch Mixer, a model','']}
+      :path==='/api/config'?{ai:true}:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);
+  // 정의 위치를 찾은 키워드만 누를 수 있고, 요약 본문에서도 처음 나온 곳이 버튼이 된다.
+  const chip=page.locator('.chips').getByRole('button',{name:'Patch Mixer'});await chip.waitFor();
+  assert.equal(await page.locator('.chips').getByRole('button',{name:'Unfound term'}).count(),0);await page.locator('.chips span',{hasText:'Unfound term'}).waitFor();
+  assert.equal(await page.locator('.summary-preview .keyword-link',{hasText:'Patch Mixer'}).count(),2);
+  // 초록(1쪽)이 아니라 2쪽 서론의 정의 문장으로 가서 그 자리를 잠깐 강조한다.
+  await chip.click();const mark=page.locator('#page-2 .keyword-mark');await mark.waitFor();
+  const [slot,box]=await Promise.all([page.locator('#page-2').boundingBox(),mark.boundingBox()]);
+  const ratio=(box.y+box.height/2-slot.y)/slot.height;assert.ok(Math.abs(ratio-(792-500+6)/792)<.03,`mark at ${ratio}`);
+  assert.ok(box.y>0&&box.y<800,`mark scrolled into view at ${box.y}`);
+  await mark.waitFor({state:'detached',timeout:4000});
+});
+
 test('web capture translation shows a long page only after every batch succeeds',async t=>{
  const stream=Array.from({length:320},(_,i)=>`BT /F1 8 Tf ${20+(i%8)*72} ${760-Math.floor(i/8)*18} Td (Word${i}) Tj ET`).join('\n');
  const pdf=fixturePdf([stream,'BT /F1 12 Tf 72 720 Td (Other page) Tj ET']);
@@ -389,7 +413,7 @@ test('papers added while a folder is open move into that folder and keep their t
     const json=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'?[{id:folder,name:'Vision'}]:path==='/api/import/arxiv'?{id:'2'}:path==='/api/reading-list'?{id:'3'}
       :path==='/api/catalog'?[{id:'W1',title:'Catalog paper',citation_count:1,openalex_id:'https://openalex.org/W1'}]:path==='/api/papers/2'?{id:'2',title:'Imported',has_pdf:false,tags:[],folders:[folder]}:[];
     return route.fulfill({json})});
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.getByRole('button',{name:'Vision',exact:true}).click();
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);await page.locator('.library-nav').getByRole('button',{name:'Vision',exact:true}).click();
   await page.getByRole('button',{name:'논문 추가'}).click();await page.getByRole('menuitem',{name:/공용 논문 검색/}).click();
   await page.locator('#catalog-search').fill('vision');await page.getByRole('button',{name:'검색',exact:true}).click();await page.getByRole('button',{name:'읽을 목록에 추가'}).click();
   await page.getByRole('status').waitFor();assert.deepEqual(puts,[['3',{folders:[folder],tags:['kept']}]]);
@@ -413,12 +437,17 @@ test('folder tree expands, shows the path, and creates, moves, deletes and assig
   page.on('dialog',dialog=>dialog.accept());
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   const nav=page.locator('.library-nav');await nav.getByRole('button',{name:'Research',exact:true}).waitFor();
-  // 표의 폴더 칸은 논문이 든 폴더 이름만 보이고, 전체 경로는 도움말로 보인다.
-  const chip=page.locator('tbody .folder-list span').first();assert.equal(await chip.innerText(),'Vision');assert.equal(await chip.getAttribute('title'),'Research / Vision');
+  // 라이브러리는 폴더에 든 논문 대신 맨 위 폴더와 그 안의 논문 수(하위 폴더 포함)를 보인다. 사이드바 폴더 줄에도 논문 수가 보인다.
+  await page.locator('.table-wrap .folder-entry',{hasText:'Research'}).waitFor();assert.equal(await page.locator('.table-wrap .folder-entry .folder-count').innerText(),'1편');
+  assert.equal(await page.getByRole('link',{name:'Fixture'}).count(),0);assert.equal(await nav.locator('.folder-row',{hasText:'Research'}).locator('.nav-count').innerText(),'1');
+  // 검색하면 폴더 안 논문도 찾고, 폴더 줄은 숨긴다.
+  await page.locator('#search').fill('fix');await page.getByRole('link',{name:'Fixture'}).waitFor();assert.equal(await page.locator('.table-wrap .folder-entry').count(),0);await page.locator('#search').fill('');
   // 하위 폴더는 펼쳐야 보이고, 열면 제목에 상위 폴더 경로가 붙는다.
   assert.equal(await nav.getByRole('button',{name:'Vision',exact:true}).count(),0);
   await nav.getByRole('button',{name:'Research 펼치기'}).click();await nav.getByRole('button',{name:'Vision',exact:true}).click();
   assert.equal((await page.locator('.library-head h1').textContent()).replace(/\s/g,''),'Research/Vision');
+  // 표의 폴더 칸은 상위 폴더까지 경로로 보이고, 전체 경로는 도움말로도 보인다.
+  const chip=page.locator('tbody .folder-list>span').first();assert.deepEqual(await chip.locator('.folder-path-part').allInnerTexts(),['Research','Vision']);assert.equal(await chip.getAttribute('title'),'Research / Vision');
   await page.locator('.library-head h1 .crumb').waitFor();
   // 하위 폴더를 보는 중에도 상위 폴더를 접을 수 있다.
   await nav.getByRole('button',{name:'Research 접기'}).click();assert.equal(await nav.getByRole('button',{name:'Vision',exact:true}).count(),0);
@@ -464,7 +493,7 @@ test('a folder lists its child folders above its papers, and the move list grows
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   const nav=page.locator('.library-nav');await nav.getByRole('button',{name:'Research',exact:true}).click();
   // 상위 폴더에 논문이 없어도 하위 폴더 줄이 보이고, 빈 목록 안내는 보이지 않는다.
-  const child=page.locator('.table-wrap .folder-entry');await child.waitFor();assert.equal(await child.innerText(),'Agents');
+  const child=page.locator('.table-wrap .folder-entry');await child.waitFor();assert.equal((await child.innerText()).replace(/\s+/g,''),'Agents1편');
   assert.equal(await page.getByText('논문이 없습니다').count(),0);
   await child.click();await page.locator('.library-head h1',{hasText:'Agents'}).waitFor();await page.getByRole('link',{name:'Fixture'}).waitFor();
   assert.equal(await page.locator('.table-wrap .folder-entry').count(),0);
@@ -496,7 +525,7 @@ test('unfiled papers show a dashed folder suggestion that can be accepted, dismi
   const chip=row('Suggested').locator('.folder-suggestion');await chip.waitFor();
   assert.equal(await chip.getAttribute('title'),'Reinforcement Learning and Long Research Topics / Vision Transformers for Dense Prediction\nVision 논문을 인용함');
   // 칸이 좁으면 상위·하위 폴더 이름이 함께 줄어 둘 다 보인다.
-  await chip.evaluate(c=>{c.style.maxWidth='220px'});const widths=await chip.locator('.folder-suggestion-part').evaluateAll(parts=>parts.map(p=>p.getBoundingClientRect().width));
+  await chip.evaluate(c=>{c.style.maxWidth='220px'});const widths=await chip.locator('.folder-path-part').evaluateAll(parts=>parts.map(p=>p.getBoundingClientRect().width));
   assert.equal(widths.length,2);assert.ok(widths.every(w=>w>30),`part widths ${widths}`);await chip.evaluate(c=>{c.style.maxWidth=''});
   await row('Unsuggested').hover();await row('Unsuggested').getByRole('button',{name:'제안 받기'}).click();
   await row('Unsuggested').locator('.folder-suggestion').waitFor();assert.match(await row('Unsuggested').locator('.folder-suggestion').getAttribute('title'),/\n다시 받은 제안$/);
@@ -504,8 +533,29 @@ test('unfiled papers show a dashed folder suggestion that can be accepted, dismi
   // 거절과 받기
   await row('Unsuggested').getByRole('button',{name:'Unsuggested 폴더 제안 거절'}).click();await row('Unsuggested').locator('.folder-suggestion').waitFor({state:'detached'});
   assert.deepEqual(calls.at(-1),['DELETE','/api/papers/2/folder-suggestion',null]);
-  await row('Suggested').getByRole('button',{name:/^Suggested .* \/ Vision Transformers for Dense Prediction 폴더에 넣기$/}).click();await row('Suggested').locator('.folder-list',{hasText:'Vision Transformers'}).waitFor();
+  await row('Suggested').getByRole('button',{name:/^Suggested .* \/ Vision Transformers for Dense Prediction 폴더에 넣기$/}).click();await page.getByRole('link',{name:'Suggested',exact:true}).waitFor({state:'detached'});
+  // 폴더에 넣은 논문은 라이브러리 목록에서 빠지고 맨 위 폴더 줄의 논문 수에 더해진다.
+  await page.locator('.folder-entry .folder-count',{hasText:'1편'}).waitFor();
   assert.deepEqual(calls.find(c=>c[1]==='/api/papers/1/organization'),['PUT','/api/papers/1/organization',{folders:[vision],tags:['kept']}]);
+});
+
+test('the folder column header accepts every pending suggestion at once and hides when none are left',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:900}}),puts=[];
+  const research='11111111-2222-4333-8444-555555555555',vision='22222222-2222-4333-8444-555555555555',folders=[{id:research,name:'Research',parent_id:null},{id:vision,name:'Vision',parent_id:research}];
+  const paper=(id,folderSuggestion)=>({id,title:`Paper ${id}`,has_pdf:true,rating:0,tags:[`t${id}`],folders:[],note:'',created_at:'2026-01-01',folderSuggestion});
+  let papers=[paper('1',{folderId:vision,reason:''}),paper('2',{folderId:research,reason:''}),paper('3',null),paper('4',{folderId:'99999999-2222-4333-8444-555555555555',reason:''})];
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
+    if(method==='PUT'&&path.endsWith('/organization')){const id=path.split('/')[3],body=route.request().postDataJSON();puts.push([id,body]);papers=papers.map(p=>p.id===id?{...p,folders:body.folders,folderSuggestion:null}:p);return route.fulfill({json:{}})}
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'?folders:path==='/api/papers'?papers:{}})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+  // 지워진 폴더를 가리키는 제안(Paper 4)은 보이지 않으므로 세지 않는다.
+  const all=page.getByRole('columnheader',{name:/폴더/}).getByRole('button',{name:'폴더 제안 2개 모두 받기'});await all.waitFor();assert.equal((await all.innerText()).trim(),'');
+  await all.click();await page.getByRole('link',{name:'Paper 1'}).waitFor({state:'detached'});await page.getByRole('link',{name:'Paper 2'}).waitFor({state:'detached'});
+  assert.deepEqual(puts,[['1',{folders:[vision],tags:['t1']}],['2',{folders:[research],tags:['t2']}]]);
+  assert.equal(await page.getByRole('button',{name:/모두 받기/}).count(),0);
+  assert.equal(await page.locator('.folder-entry .folder-count').innerText(),'2편');
 });
 
 test('link collection adds pasted lines, groups links by day, links saved PDFs and deletes a link',async t=>{
@@ -520,20 +570,27 @@ test('link collection adds pasted lines, groups links by day, links saved PDFs a
     if(path.startsWith('/api/links/')&&method==='DELETE'){links=links.filter(l=>!path.endsWith(l.id));return route.fulfill({status:204})}
     return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/links'?links:path==='/api/folders'||path==='/api/papers'?[]:{}})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
-  await page.locator('.library-nav').getByRole('button',{name:'링크 모음'}).click();await page.locator('.library-head h1',{hasText:'링크 모음'}).waitFor();
+  // 링크는 사이드바가 아니라 `나중에 볼 문서`의 `링크` 탭에 있고, 탭에 링크 수가 보인다. 붙여 넣기 칸은 `+ 링크 추가`로 펼친다.
+  assert.equal(await page.locator('.library-nav').getByRole('button',{name:'링크 모음'}).count(),0);
+  await page.locator('.library-nav').getByRole('button',{name:'나중에 볼 문서'}).click();
+  const linkTab=page.getByRole('tab',{name:/링크/});await linkTab.locator('.tab-count',{hasText:'1'}).waitFor();assert.equal(await page.getByRole('tab',{name:'문서'}).getAttribute('aria-selected'),'true');
+  await linkTab.click();assert.equal(await page.getByLabel('추가할 링크').count(),0);await page.getByRole('button',{name:'+ 링크 추가'}).click();
   // 주소가 든 줄 수만큼 버튼에 보이고, 결과를 알린다.
   await page.getByLabel('추가할 링크').fill('https://a.com/post\n메모만 있는 줄\nhttps://b.dev/notes');
   await page.getByRole('button',{name:'2개 추가'}).click();await page.getByRole('status').filter({hasText:'2개 추가, 1줄은 주소가 없어 건너뜀'}).waitFor();
+  await linkTab.locator('.tab-count',{hasText:'3'}).waitFor();assert.equal(await page.getByLabel('추가할 링크').count(),0);
   assert.deepEqual(calls[0],['POST','/api/links',{text:'https://a.com/post\n메모만 있는 줄\nhttps://b.dev/notes'}]);
   // 날짜별로 묶고, 제목이 없으면 주소와 도메인을 보인다. 제목은 원본을 새 탭으로 열고, 캡처가 있으면 문서로 이어진다.
   assert.deepEqual(await page.locator('.link-day h3').allTextContents(),['오늘','2026년 1월 2일']);
   const first=page.locator('.link-day li').first();assert.equal(await first.locator('.link-title').innerText(),'https://a.com/post');assert.equal(await first.locator('.link-site').innerText(),'a.com');
   assert.equal(await first.locator('.link-title').getAttribute('target'),'_blank');
-  assert.equal(await page.getByRole('link',{name:'PDF로 저장됨 ✓'}).getAttribute('href'),`/paper/${id(9)}`);
+  const saved=page.getByRole('link',{name:'PDF로 저장한 문서 열기'});assert.equal(await saved.getAttribute('href'),`/paper/${id(9)}`);assert.equal((await saved.innerText()).trim(),'');
   // 검색과 삭제
   await page.getByLabel('링크 검색').fill('old');assert.equal(await page.locator('.link-day li').count(),1);await page.getByLabel('링크 검색').fill('');
   await page.getByRole('button',{name:'https://b.dev/notes 링크 삭제'}).click();await page.locator('.link-title',{hasText:'b.dev'}).waitFor({state:'detached'});
-  assert.deepEqual(calls.at(-1),['DELETE',`/api/links/${id(3)}`,null]);
+  assert.deepEqual(calls.at(-1),['DELETE',`/api/links/${id(3)}`,null]);await linkTab.locator('.tab-count',{hasText:'2'}).waitFor();
+  // 문서 탭으로 돌아가면 툴바와 `논문 추가`가 다시 보인다.
+  await page.getByRole('tab',{name:'문서'}).click();await page.getByRole('button',{name:'논문 추가'}).waitFor();
 });
 
 test('reader paper info uses the library details panel and keeps tags and folders on save',async t=>{
