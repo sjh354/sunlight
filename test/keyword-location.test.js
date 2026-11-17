@@ -25,3 +25,12 @@ test('without a usable anchor the first use after the introduction wins, and sho
   assert.deepEqual([missing.page,missing.y],[2,800-640-10]);
   assert.equal(none,null);
 });
+
+test('table of contents lines are skipped for both the introduction heading and the term',async()=>{
+  const toc=fakePdf([
+    ['Contents','1 Introduction . . . . . . . . 1','5.2 Where and how to add in-fusion capacity . . . . . . 12'],
+    ['1 Introduction','Encoders come first.','We then add in-fusion capacity inside the backbone.'],
+  ]);
+  const [infusion]=await locateKeywords(toc,[{term:'in-fusion',anchor:''}]);
+  assert.deepEqual([infusion.page,infusion.y,infusion.x],[2,800-660-10,50+5*'We then add '.length]);
+});

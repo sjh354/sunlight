@@ -159,6 +159,9 @@ test('summary keywords jump to the sentence that first defines them in the body,
   const [slot,box]=await Promise.all([page.locator('#page-2').boundingBox(),mark.boundingBox()]);
   const ratio=(box.y+box.height/2-slot.y)/slot.height;assert.ok(Math.abs(ratio-(792-500+6)/792)<.03,`mark at ${ratio}`);
   assert.ok(box.y>0&&box.y<800,`mark scrolled into view at ${box.y}`);
+  // 가로 위치는 선택용 글자 층에서 그 용어가 차지하는 자리와 맞는다(글꼴 폭으로 계산).
+  const word=await page.evaluate(()=>{const span=[...document.querySelectorAll('#page-2 .textLayer span')].find(s=>s.textContent.includes('introduce the Patch Mixer'));const node=span.firstChild,at=node.textContent.indexOf('Patch Mixer'),range=document.createRange();range.setStart(node,at);range.setEnd(node,at+'Patch Mixer'.length);const r=range.getBoundingClientRect();return {x:r.x,w:r.width}});
+  assert.ok(Math.abs(box.x+3-word.x)<4&&Math.abs(box.width-6-word.w)<6,`mark ${box.x+3}/${box.width-6} vs text ${word.x}/${word.w}`);
   await mark.waitFor({state:'detached',timeout:4000});
 });
 

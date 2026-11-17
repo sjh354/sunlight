@@ -13,9 +13,9 @@ test('bold text ending or starting with punctuation gets an invisible gap only w
   assert.equal(spaceBoldEdges('`x**(a)**b` 와\n```\ny**(b)**c\n```'),'`x**(a)**b` 와\n```\ny**(b)**c\n```');
 });
 
-test('each summary section links only the first use of each keyword, longest terms first, outside headings and code',()=>{
+test('each summary section links the first use of each keyword and bolds later uses, longest terms first, outside headings and code',()=>{
   const links=[{term:'Transformer',index:0},{term:'Vision Transformer',index:1},{term:'ViT',index:2}];
-  const text='**문제** Vision Transformer는 Transformer를 씀\n\n#### 방법\n- Transformers와 Transformer 비교, `ViT` 코드, ViTDet 아님\n\n#### ViT 결과\n- ViT가 이김';
-  assert.equal(linkKeywords(text,links),'**문제** [Vision Transformer](#keyword-1)는 [Transformer](#keyword-0)를 씀\n\n#### 방법\n- [Transformers](#keyword-0)와 Transformer 비교, `ViT` 코드, ViTDet 아님\n\n#### ViT 결과\n- [ViT](#keyword-2)가 이김');
+  const text='**문제** Vision Transformer는 Transformer를 씀\n\n#### 방법\n- Transformers와 Transformer 비교, `ViT` 코드, ViTDet 아님\n\n#### ViT 결과\n- ViT가 이김, **ViT 기반** 모델';
+  assert.equal(linkKeywords(text,links),'**문제** [Vision Transformer](#keyword-1)는 [Transformer](#keyword-0)를 씀\n\n#### 방법\n- [Transformers](#keyword-0)와 **Transformer** 비교, `ViT` 코드, ViTDet 아님\n\n#### ViT 결과\n- [ViT](#keyword-2)가 이김, **ViT 기반** 모델');
   assert.equal(linkKeywords(text,[]),text);
 });
