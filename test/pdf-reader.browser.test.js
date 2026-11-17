@@ -420,6 +420,31 @@ test('folder tree expands, shows the path, and creates, moves, deletes and assig
     ['PATCH','/api/papers/1',{title:'Fixture',note:'',rating:0}],['PUT','/api/papers/1/organization',{folders:[research],tags:[]}]]);
 });
 
+test('a folder lists its child folders above its papers, and the move list grows the dialog within a limit',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:900}});
+  const id=n=>`${String(n).padStart(8,'0')}-2222-4333-8444-555555555555`,research=id(1),agents=id(2);
+  const folders=[{id:research,name:'Research',parent_id:null},{id:agents,name:'Agents',parent_id:research},...Array.from({length:20},(_,i)=>({id:id(10+i),name:`Topic ${String(i).padStart(2,'0')}`,parent_id:null}))];
+  const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:[],folders:[agents],note:'',created_at:'2026-01-01'};
+  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/folders'?folders:path==='/api/papers'?[paper]:{}})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+  const nav=page.locator('.library-nav');await nav.getByRole('button',{name:'Research',exact:true}).click();
+  // 상위 폴더에 논문이 없어도 하위 폴더 줄이 보이고, 빈 목록 안내는 보이지 않는다.
+  const child=page.locator('.table-wrap .folder-entry');await child.waitFor();assert.equal(await child.innerText(),'Agents');
+  assert.equal(await page.getByText('논문이 없습니다').count(),0);
+  await child.click();await page.locator('.library-head h1',{hasText:'Agents'}).waitFor();await page.getByRole('link',{name:'Fixture'}).waitFor();
+  assert.equal(await page.locator('.table-wrap .folder-entry').count(),0);
+  // 옮길 위치 목록을 열면 대화상자가 늘어나고, 목록은 최대 높이 안에서 스크롤한다.
+  await nav.getByRole('button',{name:'Agents 폴더 메뉴'}).click();await page.getByRole('menuitem',{name:'옮기기'}).click();
+  const dialog=page.locator('form.dialog'),closed=(await dialog.boundingBox()).height;
+  await dialog.getByRole('button',{name:/옮길 위치/}).click();const menu=dialog.locator('.menu');await menu.waitFor();
+  const opened=(await dialog.boundingBox()).height,box=await menu.boundingBox();
+  assert.ok(opened>closed+100,`dialog ${closed} → ${opened}`);assert.ok(box.height<=242,`menu ${box.height}`);
+  assert.ok(await menu.evaluate(m=>m.scrollHeight>m.clientHeight));assert.ok(await dialog.evaluate(d=>d.scrollHeight<=d.clientHeight+1));
+});
+
 test('reader paper info uses the library details panel and keeps tags and folders on save',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
