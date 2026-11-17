@@ -96,7 +96,8 @@ test('PostgreSQL user page saves the profile and AI settings and meters AI by pl
   assert.deepEqual(await(await call(a,'/api/me/preferences')).json(),{});
   assert.deepEqual(await(await call(a,'/api/me/preferences','PUT',{'library.sort':'title','reader.penWidth':5})).json(),{'library.sort':'title','reader.penWidth':5});
   assert.deepEqual(await(await call(a,'/api/me/preferences','PUT',{'library.navWidth':300})).json(),{'library.sort':'title','reader.penWidth':5,'library.navWidth':300});
-  for(const bad of [{'library.sort':'random'},{'reader.penWidth':4},{'unknown.key':1},{}])assert.equal((await call(a,'/api/me/preferences','PUT',bad)).status,400);
+  assert.equal((await call(a,'/api/me/preferences','PUT',{'reader.paperTone':true,'reader.paperBrightness':5})).status,200);
+  for(const bad of [{'library.sort':'random'},{'reader.penWidth':4},{'reader.paperTone':'on'},{'reader.paperBrightness':0},{'reader.paperBrightness':42},{'unknown.key':1},{}])assert.equal((await call(a,'/api/me/preferences','PUT',bad)).status,400);
   assert.equal((await call(a,'/api/me/preferences','DELETE')).status,204);assert.deepEqual(await(await call(a,'/api/me/preferences')).json(),{});
   // 마지막으로 읽은 쪽: 본인 항목만 저장한다.
   assert.equal((await call(a,`/api/papers/${pa}/position`,'PUT',{page:12})).status,204);assert.equal((await pool.query('SELECT last_page FROM library_items WHERE id=$1',[pa])).rows[0].last_page,12);
