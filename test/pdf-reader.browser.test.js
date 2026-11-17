@@ -713,6 +713,35 @@ test('a saved right notes panel from before opens the AI panel instead',async t=
   assert.equal(await page.locator('.assistant-panel textarea.note').count(),0);
 });
 
+test('paper tone and brightness follow the account preference and save changes',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:800}}),saved={};
+  const paper={id:'1',title:'Reader paper',has_pdf:true,rating:0,note:'',text:'',created_at:'2026-01-01'};
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+    if(path==='/api/me/preferences'&&route.request().method()!=='GET'){Object.assign(saved,route.request().postDataJSON());return route.fulfill({json:{}})}
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/me/preferences'?{'reader.paperTone':true,'reader.paperBrightness':50}:path==='/api/papers/1'?paper
+      :path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[]})});
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);
+  await page.locator('#page-1 canvas').first().waitFor();
+  // 계산된 배경색을 1px 캔버스에 칠해 rgb 값으로 읽는다(color-mix 결과는 브라우저가 rgb가 아닌 형식으로 돌려줄 수 있음).
+  const tone=()=>page.locator('#page-1 .page').evaluate(el=>{const c=document.createElement('canvas').getContext('2d');c.fillStyle=getComputedStyle(el).backgroundColor;c.fillRect(0,0,1,1);return [...c.getImageData(0,0,1,1).data.slice(0,3)]});
+  const near=(actual,expected)=>assert.ok(actual.every((v,i)=>Math.abs(v-expected[i])<=1),`${actual} vs ${expected}`);
+  near(await tone(),[122,118,108]);
+  await page.getByRole('button',{name:'지면 색과 밝기'}).click();
+  const dialog=page.getByRole('dialog',{name:'지면 색과 밝기'});
+  await dialog.getByRole('checkbox',{name:'종이색'}).uncheck();
+  near(await tone(),[128,128,128]);
+  await dialog.getByRole('slider').fill('5');
+  near(await tone(),[13,13,13]);
+  await dialog.getByRole('slider').fill('100');
+  near(await tone(),[255,255,255]);
+  await page.keyboard.press('Escape');assert.equal(await dialog.count(),0);
+  await page.waitForTimeout(1300);
+  assert.equal(saved['reader.paperTone'],false);assert.equal(saved['reader.paperBrightness'],100);
+});
+
 test('PDF selection reader pen strokes save, survive reload, and can be erased',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
