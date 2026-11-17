@@ -290,6 +290,9 @@ th .accept-all{width:24px;height:24px;min-height:0;margin:-5px 0 -5px 6px;vertic
 .chips .keyword-link{padding:5px 12px;border-radius:20px;background:var(--surface-2);color:var(--primary);font:inherit;cursor:pointer}.chips .keyword-link:hover{background:var(--primary-soft)}
 .keyword-mark{position:absolute;z-index:4;pointer-events:none;border-radius:4px;background:color-mix(in srgb,var(--primary) 22%,transparent);box-shadow:0 0 0 2px var(--primary);animation:keyword-mark 2.5s ease-out forwards}
 @keyframes keyword-mark{0%,60%{opacity:1}100%{opacity:0}}
-/* 요약 항목 제목(#### 배경과 문제 등)은 본문보다 조금 작고 흐리게 */
-.summary-preview .markdown h4{margin:.9em 0 .25em;font-size:12.5px;color:var(--text-2)}.summary-preview .markdown h4:first-child{margin-top:0}
 .summary-preview .markdown p+p{margin-top:.35em}
+/* 요약 이름표: 3줄 요약 줄 첫머리(문제·방법·결과 등)와 요약 항목 제목(#### 배경과 문제 등)을 같은 제목으로 보인다(planning/summary-format.md).
+   이름표가 문장 첫 단어로 읽히지 않게 내용 위 줄에 두고, 본문보다 조금 큰 굵은 글씨로 구분한다. */
+.markdown.summary-lines p>strong:first-child,.summary-preview .markdown h4{display:block;margin:0 0 3px;font-size:15px;font-weight:700;line-height:1.4;color:var(--text)}
+.summary-preview .markdown h4{margin:1.1em 0 .3em}.summary-preview .markdown h4:first-child{margin-top:0}
+.summary-preview .markdown.summary-lines p+p{margin-top:.9em}
