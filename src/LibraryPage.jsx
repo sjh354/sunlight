@@ -1,6 +1,6 @@
 import React, {useEffect,useRef,useState} from 'react';
 import {Link,useNavigate} from 'react-router-dom';
-import {BookOpen,PanelLeft,Library,Search,Plus,Upload,Folder,Trash2,Star,ChevronDown,ChevronRight,RotateCcw,Network,X,Link2,Globe,ArrowUpDown,MoreHorizontal,CheckCheck} from 'lucide-react';
+import {BookOpen,PanelLeft,Library,Search,Plus,Upload,Folder,Trash2,Star,ChevronDown,ChevronRight,RotateCcw,Network,X,Link2,Globe,ArrowUpDown,MoreHorizontal,CheckCheck,SlidersHorizontal,ChevronLeft} from 'lucide-react';
 import {CatalogSearch} from './Catalog.jsx';
 import LibraryGraph from './LibraryGraph.jsx';
 import ResizeHandle from './ResizeHandle.jsx';
@@ -10,7 +10,7 @@ import useOutsideClose from './useOutsideClose.js';
 import LinkCollection from './LinkCollection.jsx';
 import UserPage from './UserPage.jsx';
 import {getPreference,savePreference,usePreference} from './preferences.js';
-import {MAX_FOLDER_DEPTH,folderAncestors,folderCounts,folderSubtree,folderTree,moveTargets} from './folders.js';
+import {MAX_FOLDER_DEPTH,folderAncestors,folderSubtree,folderTotals,folderTree,moveTargets} from './folders.js';
 
 const isFolderId=view=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(view);
 // 휴지통 항목은 30일 뒤 자동으로 영구 삭제된다(server/db/account-data.js).
@@ -24,6 +24,38 @@ function FolderMenu({folder,onAction}){
   return <div className="folder-menu" ref={box} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
     <button className="icon" aria-label={`${folder.name} 폴더 메뉴`} aria-haspopup="menu" aria-expanded={open} onClick={()=>setOpen(!open)}><MoreHorizontal/></button>
     {open&&<div className="menu" role="menu">{folder.depth+1<MAX_FOLDER_DEPTH&&item('create','하위 폴더 만들기')}{item('rename','이름 바꾸기')}{item('move','옮기기')}{item('delete','삭제')}</div>}
+  </div>;
+}
+
+// 표의 열(planning/screens.md S1). 제목·선택·관리 칸은 항상 보이고, 나머지는 `보기 설정`에서 켜고 끄며 계정에 기억한다.
+const COLUMNS=[['rating','레이팅'],['note','노트'],['summary','3줄 요약'],['tags','태그'],['folder','폴더'],['authors','저자'],['venue','학회'],['year','발행 연도'],['opened','마지막 접근']];
+const DEFAULT_COLUMNS=['rating','note','summary','tags','folder','opened'],PAGE_SIZES=[10,20,50,100];
+// 3줄 요약 칸: 줄마다 앞의 이름표(**문제** 등)를 떼고 마크다운 기호를 뺀다. 칸에는 첫 줄, 도움말에는 이름표를 붙인 세 줄을 보인다.
+const summaryLines=text=>String(text||'').split(/\n+/).map(line=>{const m=line.match(/^\*\*([^*]+)\*\*\s*(.*)$/);return {label:m?m[1]:'',text:(m?m[2]:line).replace(/[*_`]/g,'').trim()}}).filter(l=>l.text);
+
+// 툴바 `보기 설정`: 페이지당 개수와 표시할 열.
+function ViewMenu({columns,onColumns,pageSize,onPageSize}){
+  const [open,setOpen]=useState(false),box=useOutsideClose(open,()=>setOpen(false));
+  const toggle=key=>onColumns(COLUMNS.map(([k])=>k).filter(k=>k===key?!columns.includes(k):columns.includes(k)));
+  return <div className="view-menu" ref={box} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
+    <button type="button" className="filter" aria-label="보기 설정" title="보기 설정" aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(!open)}><SlidersHorizontal/></button>
+    {open&&<div className="menu view-menu-panel" role="dialog" aria-label="보기 설정">
+      <div className="view-menu-label">페이지당 개수</div>
+      <div className="page-size-choices">{PAGE_SIZES.map(n=><button key={n} type="button" aria-pressed={pageSize===n} className={pageSize===n?'active':''} onClick={()=>onPageSize(n)}>{n}</button>)}</div>
+      <div className="view-menu-label">표시할 열</div>
+      <label className="column-choice"><input type="checkbox" checked disabled/>제목</label>
+      {COLUMNS.map(([key,label])=><label key={key} className="column-choice"><input type="checkbox" checked={columns.includes(key)} onChange={()=>toggle(key)}/>{label}</label>)}
+    </div>}
+  </div>;
+}
+
+// 선택한 논문을 한꺼번에 옮길 폴더 메뉴. `폴더에서 빼기`는 폴더 밖 라이브러리로 돌려놓는다.
+function MoveMenu({folders,disabled,onMove}){
+  const [open,setOpen]=useState(false),box=useOutsideClose(open,()=>setOpen(false));
+  const item=(key,label,id)=><button key={key} role="menuitem" onClick={()=>{setOpen(false);onMove(id)}}>{label}</button>;
+  return <div className="move-menu" ref={box} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
+    <button type="button" disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={()=>setOpen(!open)}><Folder size={15}/>폴더로 옮기기<ChevronDown size={15}/></button>
+    {open&&<div className="menu" role="menu">{folderTree(folders).map(f=>item(f.id,f.path,f.id))}{item('none','폴더에서 빼기',null)}</div>}
   </div>;
 }
 
@@ -51,8 +83,15 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   const [selected,setSelected]=useState(null),[navWidth,setNavWidth]=usePreference('library.navWidth',232),[detailsWidth,setDetailsWidth]=usePreference('library.detailsWidth',320);
   const [mobileNav,setMobileNav]=useState(false);
   const [folderName,setFolderName]=useState(''),[folderDialog,setFolderDialog]=useState(null),[moveTarget,setMoveTarget]=useState(''),[openFolders,setOpenFolders]=usePreference('library.openFolders',[]),[graphRevision,setGraphRevision]=useState(0);
-  // 폴더마다 든 논문 수(하위 폴더 포함). 휴지통 화면은 휴지통 논문만 받으므로 다른 화면에서 받은 목록으로 센 값을 둔다.
-  const [counts,setCounts]=useState(()=>new Map());
+  // 목록은 서버가 걸러 정렬한 한 페이지다(/api/library). 검색어는 입력이 멈춘 뒤 250ms에 보낸다.
+  // 화면·검색·필터·정렬·페이지당 개수가 바뀌면 첫 페이지로 돌아간다(listKey가 바뀌면 page가 1).
+  const [columns,setColumns]=usePreference('library.columns',DEFAULT_COLUMNS),[pageSize,setPageSize]=usePreference('library.pageSize',20);
+  const [total,setTotal]=useState(0),[subtreeTotal,setSubtreeTotal]=useState(null),[tags,setTags]=useState([]),[searchQuery,setSearchQuery]=useState('');
+  useEffect(()=>{const timer=setTimeout(()=>setSearchQuery(query.trim()),250);return()=>clearTimeout(timer)},[query]);
+  const listKey=JSON.stringify([view,searchQuery,tagFilter,ratingFilter,sort,pageSize]);
+  const [pageState,setPageState]=useState({key:listKey,page:1}),page=pageState.key===listKey?pageState.page:1;
+  const setPage=n=>setPageState({key:listKey,page:n});
+  const loadSeq=useRef(0),mainRef=useRef();
   async function addGraphPaper(node){setBusy(true);try{const paper=await api('/api/import/arxiv',json('POST',{id:node.arxiv_id}));navigate(`/paper/${paper.id}`,{state:{imported:true}})}catch(err){setError(err.message)}finally{setBusy(false)}}
   // 읽을 목록 추가·빼기는 화면(목록·그래프 노드)에 바로 보이고, 서버 반영과 목록·그래프 다시 받기는 화면을 비우지 않고 조용히 한다. 실패하면 되돌리고 알린다.
   // readingOverrides: 그래프 노드에 덮어쓸 논문 상태. 키는 그래프 노드 id(work id) 또는 서재 항목 id.
@@ -64,7 +103,8 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
     catch(err){setOverride(node.id,null);setError(err.message)}finally{setPendingReading(null)}
   }
   async function toggleReading(p){
-    const enabled=!p.in_reading_list,mark=value=>setPapers(old=>old.map(x=>x.id===p.id?{...x,in_reading_list:value}:x));
+    // 정보 패널의 논문은 지금 페이지 목록에 없을 수 있으므로(그래프·다른 페이지) 패널 값도 함께 바꾼다.
+    const enabled=!p.in_reading_list,mark=value=>{setPapers(old=>old.map(x=>x.id===p.id?{...x,in_reading_list:value}:x));setSelected(s=>s&&!s.external&&s.id===p.id?{...s,in_reading_list:value}:s)};
     mark(enabled);setOverride(p.id,{in_reading_list:enabled});
     try{await api(`/api/papers/${p.id}/reading-list`,json('PUT',{enabled}));await load();setGraphRevision(x=>x+1)}
     catch(err){mark(p.in_reading_list);setOverride(p.id,null);setError(err.message)}
@@ -75,8 +115,19 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   useEffect(()=>{api('/api/me').then(setMe).catch(()=>{})},[]);
   const userName=me?.profile?.displayName||me?.email||me?.name||'사용자';
   async function purge(p){if(!window.confirm(`'${p.title}'을(를) 영구 삭제할까요? 하이라이트·주석·노트·대화도 함께 삭제되며 되돌릴 수 없습니다.`))return;try{await api(`/api/papers/${p.id}`,{method:'DELETE'});await load()}catch(err){setError(err.message)}}
-  async function load(){try{const [rows,dirs]=await Promise.all([api(`/api/papers${view==='trash'?'?trash=1':''}`),api('/api/folders')]);setPapers(rows);setFolders(dirs);if(view!=='trash')setCounts(folderCounts(dirs,rows));if(isFolderId(view)&&!dirs.some(f=>f.id===view))setView('all')}catch(e){setError(e.message)}}
-  useEffect(()=>{load()},[view]);
+  // 그래프·사용자 페이지는 목록 대신 태그와 폴더만 쓰므로 첫 페이지 10편만 받는다. 늦게 온 이전 응답은 버린다.
+  async function load(){
+    const seq=++loadSeq.current,listed=!['graph','me'].includes(view);
+    const params=new URLSearchParams({view:listed?view:'all',page:String(listed?page:1),pageSize:String(listed?pageSize:10),sort});
+    if(listed){if(searchQuery)params.set('q',searchQuery);for(const t of tagFilter)params.append('tag',t);if(ratingFilter)params.set('rating',String(ratingFilter))}
+    try{
+      const [result,dirs]=await Promise.all([api(`/api/library?${params}`),api('/api/folders')]);if(seq!==loadSeq.current)return;
+      setPapers(result.items);setTotal(result.total);setSubtreeTotal(result.subtreeTotal??null);setTags(result.tags);setFolders(dirs);
+      if(isFolderId(view)&&!dirs.some(f=>f.id===view))setView('all');
+      else if(listed&&page>1&&!result.items.length&&result.total)setPage(Math.ceil(result.total/pageSize));
+    }catch(e){if(seq===loadSeq.current)setError(e.message)}
+  }
+  useEffect(()=>{load()},[listKey,page]);
   // 폴더를 보는 중에 추가한 논문은 그 폴더에 넣는다. 이미 다른 폴더에 있던 논문이면 이 폴더로 옮기고, 태그는 그대로 둔다.
   async function placeInFolder(id){if(!isFolderId(view))return;const org=await api(`/api/papers/${id}/organization`);if(org.folders[0]!==view)await api(`/api/papers/${id}/organization`,json('PUT',{folders:[view],tags:org.tags}))}
   async function upload(e){if(!e.target.files[0])return;setError('');setBusy(true);try{const data=new FormData();data.append('file',e.target.files[0]);const p=await api('/api/papers',{method:'POST',body:data});await placeInFolder(p.id);navigate(`/paper/${p.id}`,{state:{imported:true}})}catch(err){setError(err.message)}finally{setBusy(false);e.target.value=''}}
@@ -99,15 +150,32 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   async function trash(p){try{await api(`/api/papers/${p.id}/${view==='trash'?'restore':'trash'}`,{method:'POST'});if(selected?.id===p.id)setSelected(null);await load()}catch(err){setError(err.message)}}
   const currentFolder=folders.find(f=>f.id===view);
   // 라이브러리는 폴더 화면처럼 폴더에 든 논문 대신 맨 위 폴더를 보인다. 검색어·필터를 쓰면 폴더 안 논문까지 모두 찾는다.
-  const searching=Boolean(query||tagFilter.length||ratingFilter);
-  const matchesFilters=p=>p.title.toLowerCase().includes(query.toLowerCase())&&(!tagFilter.length||p.tags.some(t=>tagFilter.includes(t)))&&p.rating>=ratingFilter;
-  const shown=papers.filter(p=>((view==='recent'&&p.in_reading_list)||(view==='all'&&(p.has_pdf||p.in_reading_list)&&(searching||!p.folders.length))||view==='trash'||p.folders.includes(view))&&matchesFilters(p)).sort((a,b)=>sort==='title'?a.title.localeCompare(b.title):sort==='added'?b.created_at.localeCompare(a.created_at):(b.last_opened_at||'').localeCompare(a.last_opened_at||''));
-  const tags=[...new Set(papers.flatMap(p=>p.tags))].sort(),tree=folderTree(folders);
-  // 폴더 안에 들어가면 바로 아래 하위 폴더를, 라이브러리에서는 맨 위 폴더를 논문 목록 위에 보인다.
-  // 툴바의 논문 수: 폴더 화면은 하위 폴더에 든 논문까지 합친 수(필터 적용), 다른 화면은 목록에 보이는 수.
-  const subtree=isFolderId(view)?folderSubtree(folders,view):null;
-  const resultCount=subtree?papers.filter(p=>p.folders.some(id=>subtree.has(id))&&matchesFilters(p)).length:shown.length;
-  const childFolders=isFolderId(view)?tree.filter(f=>f.parent_id===view):view==='all'&&!searching?tree.filter(f=>f.depth===0):[];
+  const searching=Boolean(searchQuery||tagFilter.length||ratingFilter);
+  const shown=papers,tree=folderTree(folders),counts=folderTotals(folders);
+  // 툴바의 논문 수: 폴더 화면은 하위 폴더에 든 논문까지 합친 수(필터 적용), 다른 화면은 조건에 맞는 전체 수.
+  const resultCount=subtreeTotal??total,pageCount=Math.max(1,Math.ceil(total/pageSize));
+  const goPage=n=>{setPage(n);mainRef.current?.scrollTo({top:0})};
+  // 첫 페이지에서만, 폴더 안이면 바로 아래 하위 폴더를, 라이브러리면 맨 위 폴더를 논문 목록 위에 보인다.
+  const childFolders=page>1?[]:isFolderId(view)?tree.filter(f=>f.parent_id===view):view==='all'&&!searching?tree.filter(f=>f.depth===0):[];
+  // 여러 논문 선택(이 페이지 안). 페이지·화면·필터가 바뀌면 선택을 푼다. 한꺼번에 처리한 뒤(중간에 실패해도) 목록을 다시 받는다.
+  const [picked,setPicked]=useState(()=>new Set()),[bulkBusy,setBulkBusy]=useState(false);
+  useEffect(()=>setPicked(new Set()),[listKey,page]);
+  const togglePick=id=>setPicked(old=>{const next=new Set(old);if(next.has(id))next.delete(id);else next.add(id);return next});
+  const allPicked=shown.length>0&&shown.every(p=>picked.has(p.id));
+  async function bulk(action,folderId){
+    const list=shown.filter(p=>picked.has(p.id));if(!list.length)return;
+    if(action==='purge'&&!window.confirm(`선택한 ${list.length}편을 영구 삭제할까요? 하이라이트·주석·노트·대화도 함께 삭제되며 되돌릴 수 없습니다.`))return;
+    setBulkBusy(true);
+    try{for(const p of list){
+      if(action==='move')await api(`/api/papers/${p.id}/organization`,json('PUT',{folders:folderId?[folderId]:[],tags:p.tags}));
+      else if(action==='reading'){if(!p.in_reading_list)await api(`/api/papers/${p.id}/reading-list`,json('PUT',{enabled:true}))}
+      else if(action==='purge')await api(`/api/papers/${p.id}`,{method:'DELETE'});
+      else await api(`/api/papers/${p.id}/${action}`,{method:'POST'});
+    }}catch(e){setError(e.message)}
+    finally{if(action!=='move'&&action!=='reading'&&list.some(p=>p.id===selected?.id))setSelected(null);setPicked(new Set());await load();setBulkBusy(false);if(action==='reading')setGraphRevision(x=>x+1)}
+  }
+  const show=key=>columns.includes(key)||(key==='opened'&&view==='trash'),colCount=3+COLUMNS.filter(([key])=>show(key)).length;
+  const pageNumbers=(()=>{const keep=new Set([1,pageCount]);for(let n=page-2;n<=page+2;n++)if(n>=1&&n<=pageCount)keep.add(n);const list=[...keep].sort((a,b)=>a-b);return list.flatMap((n,i)=>i&&n-list[i-1]>1?[-n,n]:[n])})();
   // 폴더 제안(planning/auto-organize.md): 받기는 그 폴더에 넣고, 거절은 자동 제안에서 빼며, 제안 받기는 사용자 크레딧으로 하나를 요청한다.
   const [suggesting,setSuggesting]=useState(null);
   const setSuggestion=(id,folderSuggestion)=>setPapers(old=>old.map(x=>x.id===id?{...x,folderSuggestion}:x));
@@ -146,7 +214,7 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
         {f.hasChildren&&<button className={'folder-toggle'+(open?' open':'')} aria-label={`${f.name} ${open?'접기':'펼치기'}`} aria-expanded={open} onClick={()=>toggleFolder(f.id)}><ChevronRight/></button>}
         <button className={'nav-item folder-item '+(view===f.id?'active':'')} title={f.path} onClick={()=>setView(f.id)}><Folder/><span>{f.name}</span>{counts.get(f.id)>0&&<small className="nav-count" aria-hidden="true">{counts.get(f.id)}</small>}</button><FolderMenu folder={f} onAction={folderAction}/></div>})}
     </div><div className="nav-bottom"><button aria-label="사용자 페이지" title={userName} className={'nav-item user-entry '+(view==='me'?'active':'')} onClick={()=>{setSelected(null);setView('me')}}><i className="avatar" aria-hidden="true">{[...userName][0]?.toUpperCase()}</i><span>{userName}</span></button></div>
-  </aside><ResizeHandle edge="right" label="사이드바 폭 조절" width={collapsed?65:navWidth} min={200} max={400} onWidth={w=>{setNavWidth(w);setCollapsed(false)}} onCollapse={()=>setCollapsed(true)}/><main className={'library-main'+(view==='graph'?' graph-view':'')}>
+  </aside><ResizeHandle edge="right" label="사이드바 폭 조절" width={collapsed?65:navWidth} min={200} max={400} onWidth={w=>{setNavWidth(w);setCollapsed(false)}} onCollapse={()=>setCollapsed(true)}/><main ref={mainRef} className={'library-main'+(view==='graph'?' graph-view':'')}>
     <div className="library-head"><h1>{currentFolder?<>{folderAncestors(folders,view).map(f=><React.Fragment key={f.id}><button className="crumb" onClick={()=>setView(f.id)}>{f.name}</button><span className="crumb-sep">/</span></React.Fragment>)}{currentFolder.name}</>:({'recent':'나중에 볼 문서','all':'라이브러리','trash':'휴지통','graph':'그래프','me':'사용자 페이지'}[view])}</h1>
     {!['graph','trash','me'].includes(view)&&!linksTab&&<AddMenu busy={busy} onUpload={()=>fileInput.current.click()} onArxiv={()=>setImportDialog('arxiv')} onCatalog={()=>setImportDialog('catalog')}/>}</div>
     <input ref={fileInput} type="file" accept="application/pdf,.pdf" hidden onChange={upload}/>
@@ -154,13 +222,30 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
     {!['graph','me'].includes(view)&&!linksTab&&<div className="library-toolbar"><label className="searchbox"><Search size={16}/><input id="search" aria-label="논문 검색" placeholder="제목으로 검색" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label="검색어 지우기" onClick={()=>setQuery('')}><X size={14}/></button>}</label>
       <RatingFilter value={ratingFilter} onChange={setRatingFilter}/>
       <TagFilter tags={tags} selected={tagFilter} onChange={setTagFilter}/>
-      <Dropdown className="filter" icon={<ArrowUpDown/>} label="정렬" value={sort} onChange={setSort} options={[{value:'opened',label:'마지막 조회 순'},{value:'added',label:'추가한 순'},{value:'title',label:'제목 순'}]}/><span className="result-count">{resultCount}편</span>
+      <Dropdown className="filter" icon={<ArrowUpDown/>} label="정렬" value={sort} onChange={setSort} options={[{value:'opened',label:'마지막 조회 순'},{value:'added',label:'추가한 순'},{value:'title',label:'제목 순'}]}/>
+      <ViewMenu columns={columns} onColumns={setColumns} pageSize={pageSize} onPageSize={setPageSize}/><span className="result-count">{resultCount}편</span>
     </div>}
+    {picked.size>0&&!['graph','me'].includes(view)&&!linksTab&&<div className="bulk-bar" role="toolbar" aria-label="선택한 논문 처리"><span><b>{picked.size}편</b> 선택</span>
+      {view==='trash'?<><button type="button" disabled={bulkBusy} onClick={()=>bulk('restore')}><RotateCcw size={15}/>복원</button><button type="button" className="danger" disabled={bulkBusy} onClick={()=>bulk('purge')}><X size={15}/>영구 삭제</button></>
+        :<>{folders.length>0&&<MoveMenu folders={folders} disabled={bulkBusy} onMove={id=>bulk('move',id)}/>}<button type="button" disabled={bulkBusy} onClick={()=>bulk('reading')}><BookOpen size={15}/>읽을 목록에 추가</button><button type="button" disabled={bulkBusy} onClick={()=>bulk('trash')}><Trash2 size={15}/>휴지통으로 이동</button></>}
+      <button type="button" className="bulk-clear" onClick={()=>setPicked(new Set())}>선택 해제</button></div>}
     {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')} aria-label="오류 닫기">×</button></div>}
-    {linksTab?<LinkCollection api={api} json={json} onError={setError} onCount={setLinkCount}/>:view==='me'?<UserPage api={api} json={json} onOpenTrash={()=>setView('trash')} onProfile={profile=>setMe(current=>({...current,profile}))}/>:view==='graph'?<LibraryGraph api={api} selected={selected} revision={graphRevision} overrides={readingOverrides} tags={tags} folders={folders} onSelect={node=>setSelected(node?(node.paper||{...node,external:true}):null)}/>:<div className="table-wrap"><table><thead><tr><th>제목</th><th>레이팅</th><th>노트</th><th>태그</th><th>폴더{pendingSuggestions.length>0&&<button type="button" className="icon accept-all" title={`폴더 제안 ${pendingSuggestions.length}개 모두 받기`} aria-label={`폴더 제안 ${pendingSuggestions.length}개 모두 받기`} disabled={acceptingAll} onClick={()=>acceptAllSuggestions(pendingSuggestions)}><CheckCheck/></button>}</th><th>{view==='trash'?'자동 삭제':'마지막 접근'}</th><th className="row-actions" aria-label="관리"></th></tr></thead><tbody>
-      {childFolders.map(f=><tr key={f.id} className={"folder-entry"+dropClass(f.id)} onClick={()=>setView(f.id)} {...dragProps({kind:'folder',id:f.id,name:f.name})} {...dropProps(f.id)}><td colSpan={7}><button type="button" className="folder-entry-link" onClick={e=>{e.stopPropagation();setView(f.id)}}><Folder size={16}/> {f.name}</button><span className="folder-count">{counts.get(f.id)||0}편</span></td></tr>)}
-      {shown.map(p=><tr key={p.id} className={selected?.id===p.id?'selected':''} {...(view==='trash'?{}:dragProps({kind:'paper',paper:p}))} onClick={e=>{if(!e.target.closest("a,button"))setSelected(p)}}><td>{p.has_pdf?<><Library size={16}/> <Link className="paper-title-link" to={`/paper/${p.id}`}>{p.webCapture&&<span className="muted">웹 · </span>}{p.title}</Link></>:<button className="reading-item" onClick={()=>setSelected(p)}><Library size={16}/> {p.title} <span className="muted">· PDF 없음</span></button>}</td><td data-label="레이팅"><div className="stars">{[1,2,3,4,5].map(n=><button key={n} aria-label={`${p.title} ${n}점`} onClick={()=>update(p,{rating:p.rating===n?0:n})}><Star size={16} style={{fill:n<=p.rating?'var(--accent)':'none',color:n<=p.rating?'var(--accent)':undefined}}/></button>)}</div></td><td data-label="노트" className="note-cell card-hidden">{p.note||'—'}</td><td data-label="태그">{p.tags.length?<div className="tag-list">{p.tags.map(t=><span key={t} title={t}>{t}</span>)}</div>:'—'}</td><td data-label="폴더" className="card-hidden">{p.folders.length?<div className="tag-list folder-list">{/* 상위 폴더까지 경로로 보인다. 칸이 좁으면 폴더 이름들이 함께 줄고, 전체 경로는 도움말로 보인다. */}{p.folders.map(id=>tree.find(f=>f.id===id)).filter(Boolean).map(f=><span key={f.id} title={f.path}><Folder size={12}/><FolderPath parts={folderParts(f.id)}/></span>)}</div>:view==='trash'||!folders.length?'—':<FolderSuggestion {...suggestionProps(p)}/>}</td><td data-label={view==='trash'?'자동 삭제':'마지막 접근'} className={'date-cell'+(view==='trash'?'':' card-hidden')}>{view==='trash'&&p.deleted_at?`${daysLeft(p.deleted_at)}일 후 삭제`:(p.last_opened_at||p.created_at).slice(0,10)}</td><td className="row-actions"><IconButton title={`${p.title} ${view==='trash'?'복원':'휴지통으로 이동'}`} onClick={()=>trash(p)}>{view==='trash'?<RotateCcw/>:<Trash2/>}</IconButton>{view==='trash'&&<IconButton title={`${p.title} 영구 삭제`} className="danger" onClick={()=>purge(p)}><X/></IconButton>}</td></tr>)}
-    </tbody></table>{shown.length===0&&!childFolders.length&&<div className="empty"><BookOpen size={32}/><h2>{view==='trash'?'휴지통이 비어 있습니다':'논문이 없습니다'}</h2><p>{query||tagFilter.length||ratingFilter?'검색 조건을 바꿔 보세요.':'논문 추가에서 PDF를 업로드하거나 arXiv에서 가져오세요.'}</p></div>}</div>}
+    {linksTab?<LinkCollection api={api} json={json} onError={setError} onCount={setLinkCount}/>:view==='me'?<UserPage api={api} json={json} onOpenTrash={()=>setView('trash')} onProfile={profile=>setMe(current=>({...current,profile}))}/>:view==='graph'?<LibraryGraph api={api} selected={selected} revision={graphRevision} overrides={readingOverrides} tags={tags} folders={folders} onSelect={node=>setSelected(node?(node.paper||{...node,external:true}):null)}/>:<div className="table-wrap"><table><thead><tr><th className="select-cell card-hidden"><input type="checkbox" aria-label="이 페이지 모두 선택" disabled={!shown.length} checked={allPicked} ref={el=>{if(el)el.indeterminate=picked.size>0&&!allPicked}} onChange={()=>setPicked(allPicked?new Set():new Set(shown.map(p=>p.id)))}/></th><th>제목</th>
+      {show('rating')&&<th>레이팅</th>}{show('note')&&<th>노트</th>}{show('summary')&&<th>3줄 요약</th>}{show('tags')&&<th>태그</th>}
+      {show('folder')&&<th>폴더{pendingSuggestions.length>0&&<button type="button" className="icon accept-all" title={`폴더 제안 ${pendingSuggestions.length}개 모두 받기`} aria-label={`폴더 제안 ${pendingSuggestions.length}개 모두 받기`} disabled={acceptingAll} onClick={()=>acceptAllSuggestions(pendingSuggestions)}><CheckCheck/></button>}</th>}
+      {show('authors')&&<th>저자</th>}{show('venue')&&<th>학회</th>}{show('year')&&<th>발행 연도</th>}{show('opened')&&<th>{view==='trash'?'자동 삭제':'마지막 접근'}</th>}<th className="row-actions" aria-label="관리"></th></tr></thead><tbody>
+      {childFolders.map(f=><tr key={f.id} className={"folder-entry"+dropClass(f.id)} onClick={()=>setView(f.id)} {...dragProps({kind:'folder',id:f.id,name:f.name})} {...dropProps(f.id)}><td colSpan={colCount}><button type="button" className="folder-entry-link" onClick={e=>{e.stopPropagation();setView(f.id)}}><Folder size={16}/> {f.name}</button><span className="folder-count">{counts.get(f.id)||0}편</span></td></tr>)}
+      {shown.map(p=>{const lines=show('summary')?summaryLines(p.short_summary):[];return <tr key={p.id} className={(selected?.id===p.id?'selected':'')+(picked.has(p.id)?' picked':'')} {...(view==='trash'?{}:dragProps({kind:'paper',paper:p}))} onClick={e=>{if(!e.target.closest("a,button,input,label"))setSelected(p)}}><td className="select-cell card-hidden"><input type="checkbox" aria-label={`${p.title} 선택`} checked={picked.has(p.id)} onChange={()=>togglePick(p.id)}/></td><td className="title-cell">{p.has_pdf?<><Library size={16}/> <Link className="paper-title-link" to={`/paper/${p.id}`}>{p.webCapture&&<span className="muted">웹 · </span>}{p.title}</Link></>:<button className="reading-item" onClick={()=>setSelected(p)}><Library size={16}/> {p.title} <span className="muted">· PDF 없음</span></button>}</td>{show('rating')&&<td data-label="레이팅"><div className="stars">{[1,2,3,4,5].map(n=><button key={n} aria-label={`${p.title} ${n}점`} onClick={()=>update(p,{rating:p.rating===n?0:n})}><Star size={16} style={{fill:n<=p.rating?'var(--accent)':'none',color:n<=p.rating?'var(--accent)':undefined}}/></button>)}</div></td>}{show('note')&&<td data-label="노트" className="note-cell card-hidden">{p.note||'—'}</td>}
+        {show('summary')&&<td data-label="3줄 요약" className="summary-cell card-hidden" title={lines.map(l=>l.label?`${l.label}: ${l.text}`:l.text).join('\n')}>{lines[0]?.text||'—'}</td>}
+        {show('tags')&&<td data-label="태그">{p.tags.length?<div className="tag-list">{p.tags.map(t=><span key={t} title={t}>{t}</span>)}</div>:'—'}</td>}{show('folder')&&<td data-label="폴더" className="card-hidden">{p.folders.length?<div className="tag-list folder-list">{/* 상위 폴더까지 경로로 보인다. 칸이 좁으면 폴더 이름들이 함께 줄고, 전체 경로는 도움말로 보인다. */}{p.folders.map(id=>tree.find(f=>f.id===id)).filter(Boolean).map(f=><span key={f.id} title={f.path}><Folder size={12}/><FolderPath parts={folderParts(f.id)}/></span>)}</div>:view==='trash'||!folders.length?'—':<FolderSuggestion {...suggestionProps(p)}/>}</td>}
+        {show('authors')&&<td data-label="저자" className="meta-cell card-hidden" title={p.first_author?`${p.first_author}${p.author_count>1?` 외 ${p.author_count-1}명`:''}`:undefined}>{p.first_author?`${p.first_author}${p.author_count>1?` 외 ${p.author_count-1}명`:''}`:'—'}</td>}
+        {show('venue')&&<td data-label="학회" className="meta-cell card-hidden" title={p.venue||undefined}>{p.venue||'—'}</td>}
+        {show('year')&&<td data-label="발행 연도" className="card-hidden">{p.publication_year||'—'}</td>}
+        {show('opened')&&<td data-label={view==='trash'?'자동 삭제':'마지막 접근'} className={'date-cell'+(view==='trash'?'':' card-hidden')}>{view==='trash'&&p.deleted_at?`${daysLeft(p.deleted_at)}일 후 삭제`:(p.last_opened_at||p.created_at).slice(0,10)}</td>}<td className="row-actions"><IconButton title={`${p.title} ${view==='trash'?'복원':'휴지통으로 이동'}`} onClick={()=>trash(p)}>{view==='trash'?<RotateCcw/>:<Trash2/>}</IconButton>{view==='trash'&&<IconButton title={`${p.title} 영구 삭제`} className="danger" onClick={()=>purge(p)}><X/></IconButton>}</td></tr>})}
+    </tbody></table>{shown.length===0&&!childFolders.length&&<div className="empty"><BookOpen size={32}/><h2>{view==='trash'?'휴지통이 비어 있습니다':'논문이 없습니다'}</h2><p>{query||tagFilter.length||ratingFilter?'검색 조건을 바꿔 보세요.':'논문 추가에서 PDF를 업로드하거나 arXiv에서 가져오세요.'}</p></div>}
+      {pageCount>1&&<nav className="pagination" aria-label="페이지"><button type="button" aria-label="이전 페이지" disabled={page<=1} onClick={()=>goPage(page-1)}><ChevronLeft size={16}/></button>
+        {pageNumbers.map(n=>n<0?<span key={n} className="page-gap">…</span>:<button key={n} type="button" aria-current={n===page?'page':undefined} className={n===page?'active':''} onClick={()=>goPage(n)}>{n}</button>)}
+        <button type="button" aria-label="다음 페이지" disabled={page>=pageCount} onClick={()=>goPage(page+1)}><ChevronRight size={16}/></button></nav>}</div>}
   </main>{detail&&<><ResizeHandle edge="left" label="논문 정보 폭 조절" width={detailsWidth} min={260} max={640} onWidth={setDetailsWidth} onCollapse={()=>setSelected(null)}/><aside className="library-details" style={{width:detailsWidth}}><PaperDetails key={detail.id} paper={detail} folders={folders} busy={busy||pendingReading===detail.id} api={api} json={json} onSaved={load} onClose={()=>setSelected(null)} onAddReading={addReading} onToggleReading={toggleReading} onImport={detail.external?addGraphPaper:attachPdf} onError={setError} folderSuggestion={!detail.external&&!detail.folders?.length&&folders.length&&view!=='trash'?suggestionProps(detail):null}/></aside></>}
   {folderDialog&&<div className="dialog-backdrop"><form className="dialog" onSubmit={submitFolder}><h2>{folderDialog.mode==='create'?(folderDialog.parent?`'${folderDialog.parent.name}' 안에 새 폴더`:'새 폴더'):folderDialog.mode==='rename'?'폴더 이름 바꾸기':`'${folderDialog.folder.name}' 옮기기`}</h2>
     {folderDialog.mode==='move'?<div className="field"><span className="field-label">옮길 위치</span><Dropdown className="move-target" label="옮길 위치" value={moveTarget} onChange={setMoveTarget} options={[{value:'',label:'맨 위'},...moveTargets(folders,folderDialog.folder.id).map(f=>({value:f.id,label:f.path}))]}/></div>

@@ -30,12 +30,12 @@ export function moveTargets(folders,id){
   return tree.filter(f=>!subtree.has(f.id)&&f.depth+1+height<=MAX_FOLDER_DEPTH);
 }
 
-// 폴더마다 든 논문 수. 하위 폴더에 든 논문도 상위 폴더에 센다.
-export function folderCounts(folders,papers){
-  const ids=new Set(folders.map(f=>f.id)),out=new Map();
-  for(const p of papers){
-    const under=new Set(p.folders.filter(id=>ids.has(id)).flatMap(id=>[id,...folderAncestors(folders,id).map(a=>a.id)]));
-    for(const id of under)out.set(id,(out.get(id)||0)+1);
+// 폴더마다 든 논문 수(하위 폴더 포함). 서버가 폴더마다 바로 든 논문 수(paper_count)를 주고, 여기서 상위 폴더로 더한다.
+export function folderTotals(folders){
+  const out=new Map();
+  for(const f of folders){
+    const n=f.paper_count||0;if(!n)continue;
+    for(const id of [f.id,...folderAncestors(folders,f.id).map(a=>a.id)])out.set(id,(out.get(id)||0)+n);
   }
   return out;
 }

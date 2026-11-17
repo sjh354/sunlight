@@ -8,7 +8,10 @@ const owned = (pool,req,id) => isId(id) ? pool.query('SELECT id FROM library_ite
 const checkGroups=groups=>Array.isArray(groups)&&groups.length>0&&groups.length<=50&&groups.every(g=>g&&Number.isSafeInteger(g.page)&&g.page>0&&typeof g.text==='string'&&g.text.trim()&&g.text.length<=10000&&Array.isArray(g.rects)&&g.rects.length>0&&g.rects.length<=500&&g.rects.every(r=>r&&['x','y','w','h'].every(k=>Number.isFinite(r[k])&&r[k]>=0&&r[k]<=1)&&r.w>0&&r.h>0&&r.x+r.w<=1.001&&r.y+r.h<=1.001));
 
 export function postgresLibraryRoutes(app,pool,root) {
-  app.get('/api/folders',async(req,res)=>res.json((await pool.query('SELECT id,name,parent_id,created_at FROM folders WHERE user_id=$1 ORDER BY lower(name),name',[req.userId])).rows));
+  // paper_count는 그 폴더에 바로 든 논문 수(휴지통 제외)다. 하위 폴더까지 합친 수는 화면이 폴더 트리로 더한다(src/folders.js folderTotals).
+  app.get('/api/folders',async(req,res)=>res.json((await pool.query(`SELECT f.id,f.name,f.parent_id,f.created_at,
+    (SELECT count(*)::int FROM paper_folders pf JOIN library_items i ON i.id=pf.library_item_id WHERE pf.folder_id=f.id AND i.deleted_at IS NULL) AS paper_count
+    FROM folders f WHERE f.user_id=$1 ORDER BY lower(f.name),f.name`,[req.userId])).rows));
   // 폴더 만들기·이름 바꾸기·옮기기는 같은 사용자의 폴더를 잠그고 깊이(최대 5단계)와 순환을 확인한다.
   async function folderChange(req,res,change){
     try{

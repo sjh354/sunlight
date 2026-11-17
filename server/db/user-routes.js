@@ -11,7 +11,9 @@ const choice=(value,allowed)=>value===null||value===undefined||value===''?null:a
 const int=(min,max)=>v=>Number.isInteger(v)&&v>=min&&v<=max,num=(min,max)=>v=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max,one=(...values)=>v=>values.includes(v),bool=v=>typeof v==='boolean',hex=v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v);
 export const PREFERENCES={
   'library.view':v=>['recent','all','graph'].includes(v)||(typeof v==='string'&&isId(v)),
-  'library.sort':one('opened','added','title'),'library.navCollapsed':bool,'library.navWidth':num(200,400),'library.detailsWidth':num(260,640),
+  'library.sort':one('opened','added','title'),'library.pageSize':one(10,20,50,100),
+  'library.columns':v=>Array.isArray(v)&&v.length<=9&&new Set(v).size===v.length&&v.every(key=>['rating','note','summary','tags','folder','authors','venue','year','opened'].includes(key)),
+  'library.navCollapsed':bool,'library.navWidth':num(200,400),'library.detailsWidth':num(260,640),
   'library.openFolders':v=>Array.isArray(v)&&v.length<=500&&v.every(id=>typeof id==='string'&&isId(id)),
   'graph.depth':int(0,5),'graph.priorDepth':int(0,5),'graph.minimum':int(500,2147483647),'graph.arrangement':one('free','year'),
   'reader.panel':one('ai','annotations','highlights','info'),'reader.open':bool,'reader.rightWidth':num(300,800),'reader.leftWidth':num(200,560),

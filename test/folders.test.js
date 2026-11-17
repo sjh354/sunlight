@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {folderAncestors,folderCounts,folderSubtree,folderTree,moveTargets} from '../src/folders.js';
+import {folderAncestors,folderSubtree,folderTotals,folderTree,moveTargets} from '../src/folders.js';
 
 const f=(id,name,parent_id=null)=>({id,name,parent_id});
 const folders=[f('a','A'),f('b','B'),f('a1','A1','a'),f('a2','A2','a'),f('a11','A11','a1')];
@@ -19,7 +19,7 @@ test('move targets exclude the folder, its subfolders, and places that would pas
   assert.deepEqual(moveTargets(chain,'d').map(x=>x.id),['c1','c2','c3']);
 });
 
-test('folder counts include papers in subfolders and ignore deleted folders',()=>{
-  const papers=[{folders:['a11']},{folders:['a1']},{folders:['b']},{folders:[]},{folders:['gone']}];
-  assert.deepEqual(Object.fromEntries(folderCounts(folders,papers)),{a:2,a1:2,a11:1,b:1});
+test('folder totals add each folder\'s own paper count to all of its parents',()=>{
+  const counted=folders.map(x=>({...x,paper_count:{a11:1,a1:1,b:1}[x.id]||0}));
+  assert.deepEqual(Object.fromEntries(folderTotals(counted)),{a:2,a1:2,a11:1,b:1});
 });

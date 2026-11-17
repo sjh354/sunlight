@@ -1,3 +1,5 @@
+import {presetFingerprint} from './client.js';
+
 // 요약 응답(paper-summary·web-summary 프리셋의 구조화 응답)을 화면에 보일 마크다운 문자열로 조립한다(planning/summary-format.md).
 // 논문은 유형(paper_type)마다 3줄 요약의 이름표와 요약 항목이 다르다. 웹 캡처는 한 가지 구성이다.
 const PAPER={
@@ -35,4 +37,14 @@ export function formatSummary(parsed,origin){
     summary:sections.map(([label,items])=>`#### ${label}\n${items.map(x=>`- ${x}`).join('\n')}`).join('\n\n').slice(0,30000),
     keywords:keywordList(parsed.keywords),
   };
+}
+
+// 요약 저장 칸의 mode: 실제 AI는 `openai:v6:<프리셋 지문>:<원문 해시><매크로 표시>:<모델>`, AI가 꺼져 있으면 데모 mode다.
+export const SUMMARY_AI_MODE='openai:v6',SUMMARY_DEMO_MODE='demo:v2';
+export const summaryEnabled=()=>process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY);
+// 지금 프리셋·모델로 만든 요약만 고르는 SQL LIKE 패턴(ESCAPE '\\'). 라이브러리 목록의 3줄 요약 열이 리더가 보여 줄 요약과 같게 하기 위해서다.
+export function summaryModePattern(preset){
+  if(!summaryEnabled())return SUMMARY_DEMO_MODE;
+  const like=text=>text.replace(/[\\%_]/g,'\\$&');
+  return `${like(SUMMARY_AI_MODE)}:${presetFingerprint(preset)}:%:${like(process.env.OPENAI_MODEL||'gpt-6-luna')}`;
 }
