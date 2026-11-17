@@ -28,7 +28,7 @@ function libraryRoute(route,papers=[],folders=[]){
   const order={opened:(a,b)=>(b.last_opened_at||'').localeCompare(a.last_opened_at||'')||b.created_at.localeCompare(a.created_at),added:(a,b)=>b.created_at.localeCompare(a.created_at),title:(a,b)=>a.title.toLowerCase().localeCompare(b.title.toLowerCase())}[sort];
   const items=papers.filter(p=>match(p)&&own(p)).sort(order);
   const sub=new Set([view]);if(folder)for(let grew=true;grew;){grew=false;for(const f of folders)if(sub.has(f.parent_id)&&!sub.has(f.id)){sub.add(f.id);grew=true}}
-  return route.fulfill({json:{items:items.slice((page-1)*pageSize,page*pageSize),total:items.length,page,pageSize,tags:[...new Set(papers.filter(p=>Boolean(p.deleted_at)===trash).flatMap(p=>p.tags))].sort(),
+  return route.fulfill({json:{items:items.slice((page-1)*pageSize,page*pageSize),total:items.length,page,pageSize,...(q.get('tags')==='1'?{tags:[...new Set(papers.filter(p=>Boolean(p.deleted_at)===trash).flatMap(p=>p.tags))].sort()}:{}),
     ...(folder?{subtreeTotal:papers.filter(p=>match(p)&&p.folders.some(id=>sub.has(id))).length}:{})}});
 }
 
@@ -574,13 +574,13 @@ test('the folder column header accepts every pending suggestion at once and hide
   const paper=(id,folderSuggestion)=>({id,title:`Paper ${id}`,has_pdf:true,rating:0,tags:[`t${id}`],folders:[],note:'',created_at:'2026-01-01',folderSuggestion});
   let papers=[paper('1',{folderId:vision,reason:''}),paper('2',{folderId:research,reason:''}),paper('3',null),paper('4',{folderId:'99999999-2222-4333-8444-555555555555',reason:''})];
   await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname,method=route.request().method();
-    if(method==='PUT'&&path.endsWith('/organization')){const id=path.split('/')[3],body=route.request().postDataJSON();puts.push([id,body]);papers=papers.map(p=>p.id===id?{...p,folders:body.folders,folderSuggestion:null}:p);return route.fulfill({json:{}})}
+    if(method==='POST'&&path==='/api/library/bulk'){const body=route.request().postDataJSON();puts.push(body);papers=papers.map(p=>{const item=body.items.find(i=>i.id===p.id);return item?{...p,folders:[item.folderId],folderSuggestion:null}:p});return route.fulfill({json:{changed:body.items.length}})}
     return libraryRoute(route,papers,folders)||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:{}})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   // 지워진 폴더를 가리키는 제안(Paper 4)은 보이지 않으므로 세지 않는다.
   const all=page.getByRole('columnheader',{name:/폴더/}).getByRole('button',{name:'폴더 제안 2개 모두 받기'});await all.waitFor();assert.equal((await all.innerText()).trim(),'');
   await all.click();await page.getByRole('link',{name:'Paper 1'}).waitFor({state:'detached'});await page.getByRole('link',{name:'Paper 2'}).waitFor({state:'detached'});
-  assert.deepEqual(puts,[['1',{folders:[vision],tags:['t1']}],['2',{folders:[research],tags:['t2']}]]);
+  assert.deepEqual(puts,[{action:'move',items:[{id:'1',folderId:vision},{id:'2',folderId:research}]}]);
   assert.equal(await page.getByRole('button',{name:/모두 받기/}).count(),0);
   assert.equal(await page.locator('.folder-entry .folder-count').innerText(),'2편');
 });
@@ -588,19 +588,20 @@ test('the folder column header accepts every pending suggestion at once and hide
 test('library pages through the server list, chooses columns, and moves or trashes several selected papers',async t=>{
   const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
   const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:1400,height:900}}),vision='22222222-2222-4333-8444-555555555555',folders=[{id:vision,name:'Vision',parent_id:null}],requests=[],writes=[];
+  const page=await browser.newPage({viewport:{width:1400,height:900}}),vision='22222222-2222-4333-8444-555555555555',folders=[{id:vision,name:'Vision',parent_id:null}],requests=[],writes=[],folderRequests=[];
   // 25편, 번호가 작을수록 최근에 열었다. 1번에만 3줄 요약과 서지 정보가 있다.
   let papers=Array.from({length:25},(_,i)=>({id:String(i+1),title:`Paper ${String(i+1).padStart(2,'0')}`,has_pdf:true,rating:0,tags:[],folders:[],note:'',created_at:'2026-01-01',last_opened_at:`2026-02-${String(28-i).padStart(2,'0')}`,folderSuggestion:null,
     ...(i===0?{short_summary:'**문제** 첫 줄 문장\n\n**방법** 둘째 줄 문장',first_author:'Ada Lovelace',author_count:3,venue:'NeurIPS',publication_year:2024}:{})}));
   await page.route('**/api/**',route=>{const url=new URL(route.request().url()),path=url.pathname,method=route.request().method();
-    if(path==='/api/library')requests.push(Object.fromEntries(url.searchParams));
-    if(method!=='GET'&&path.startsWith('/api/papers/')){const id=path.split('/')[3],body=route.request().postDataJSON?.();writes.push([method,path,body??null]);
-      papers=papers.map(p=>p.id!==id?p:path.endsWith('/organization')?{...p,folders:body.folders}:path.endsWith('/trash')?{...p,deleted_at:'2026-03-01T00:00:00Z'}:p);return route.fulfill({json:{}})}
+    if(path==='/api/library')requests.push(Object.fromEntries(url.searchParams));if(path==='/api/folders')folderRequests.push(1);
+    if(method==='POST'&&path==='/api/library/bulk'){const body=route.request().postDataJSON();writes.push(body);
+      papers=papers.map(p=>body.action==='move'?(body.items.some(i=>i.id===p.id)?{...p,folders:[body.items.find(i=>i.id===p.id).folderId]}:p):body.action==='trash'&&body.ids.includes(p.id)?{...p,deleted_at:'2026-03-01T00:00:00Z'}:p);return route.fulfill({json:{}})}
+    if(method==='PATCH'&&path.startsWith('/api/papers/')){writes.push(['PATCH',path,route.request().postDataJSON()]);return route.fulfill({json:{}})}
     return libraryRoute(route,papers,folders)||route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:{}})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   const rows=page.locator('tbody tr:not(.folder-entry)'),titles=()=>rows.locator('.paper-title-link').allInnerTexts();
   // 서버가 기본 20편씩 준다. 첫 페이지에만 폴더 줄이 있고, 아래에 페이지 번호가 있다.
-  await page.getByRole('link',{name:'Paper 20'}).waitFor();assert.equal(await rows.count(),20);assert.deepEqual(requests.at(-1),{view:'all',page:'1',pageSize:'20',sort:'opened'});
+  await page.getByRole('link',{name:'Paper 20'}).waitFor();assert.equal(await rows.count(),20);assert.deepEqual(requests.at(-1),{view:'all',page:'1',pageSize:'20',sort:'opened',tags:'1'});
   assert.equal(await page.locator('.result-count').innerText(),'25편');await page.locator('.folder-entry',{hasText:'Vision'}).waitFor();
   await page.getByRole('navigation',{name:'페이지'}).getByRole('button',{name:'2',exact:true}).click();await page.getByRole('link',{name:'Paper 25'}).waitFor();
   assert.deepEqual(await titles(),['Paper 21','Paper 22','Paper 23','Paper 24','Paper 25']);assert.equal(await page.locator('.folder-entry').count(),0);
@@ -623,12 +624,18 @@ test('library pages through the server list, chooses columns, and moves or trash
   const bar=page.getByRole('toolbar',{name:'선택한 논문 처리'});assert.match(await bar.innerText(),/2편 선택/);
   await bar.getByRole('button',{name:/폴더로 옮기기/}).click();await bar.getByRole('menuitem',{name:'Vision'}).click();
   await page.getByRole('link',{name:'Paper 01'}).waitFor({state:'detached'});await bar.waitFor({state:'detached'});
-  assert.deepEqual(writes,[['PUT','/api/papers/1/organization',{folders:[vision],tags:[]}],['PUT','/api/papers/2/organization',{folders:[vision],tags:[]}]]);
+  assert.deepEqual(writes,[{action:'move',items:[{id:'1',folderId:vision},{id:'2',folderId:vision}]}]);
   assert.equal(await page.locator('.folder-entry .folder-count').innerText(),'2편');
   // 이 페이지 모두 선택 뒤 휴지통으로 보낸다.
   await page.getByLabel('이 페이지 모두 선택').check();assert.match(await bar.innerText(),/10편 선택/);
   await bar.getByRole('button',{name:'휴지통으로 이동'}).click();await page.getByRole('link',{name:'Paper 03'}).waitFor({state:'detached'});
-  assert.equal(writes.filter(([m,p])=>m==='POST'&&p.endsWith('/trash')).length,10);assert.equal(await page.locator('.result-count').innerText(),'13편');
+  assert.deepEqual(writes.at(-1),{action:'trash',ids:['3','4','5','6','7','8','9','10','11','12']});assert.equal(await page.locator('.result-count').innerText(),'13편');
+  // 별점은 그 줄만 바꾸고 목록을 다시 받지 않는다. 페이지를 넘겨도 폴더 목록과 태그 목록은 다시 받지 않는다.
+  const listCalls=requests.length;await rows.filter({hasText:'Paper 13'}).getByRole('button',{name:'Paper 13 3점'}).click();
+  await page.waitForFunction(()=>[...document.querySelectorAll('tbody tr')].find(r=>r.textContent.includes('Paper 13'))?.querySelectorAll('.stars svg[style*="fill: var(--accent)"]').length===3);
+  assert.deepEqual(writes.at(-1),['PATCH','/api/papers/13',{rating:3}]);assert.equal(requests.length,listCalls);
+  const folderCalls=folderRequests.length;await page.getByRole('navigation',{name:'페이지'}).getByRole('button',{name:'2',exact:true}).click();await page.getByRole('link',{name:'Paper 23'}).waitFor();
+  assert.equal(folderRequests.length,folderCalls);assert.equal(requests.at(-1).tags,undefined);
 });
 
 test('link collection adds pasted lines, groups links by day, links saved PDFs and deletes a link',async t=>{
@@ -642,7 +649,7 @@ test('link collection adds pasted lines, groups links by day, links saved PDFs a
     if(path==='/api/links'&&method==='POST'){links=[{id:id(2),url:'https://a.com/post',title:'',siteName:'',createdAt:now,captureItemId:null},{id:id(3),url:'https://b.dev/notes',title:'',siteName:'',createdAt:now,captureItemId:null},...links];return route.fulfill({json:{added:2,existing:0,noUrl:1}})}
     if(path.startsWith('/api/links/')&&method==='DELETE'){links=links.filter(l=>!path.endsWith(l.id));return route.fulfill({status:204})}
     const listed=libraryRoute(route);if(listed)return listed;
-    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/links'?links:{}})});
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/links'?links:path==='/api/links/count'?{count:links.length}:{}})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   // 링크는 사이드바가 아니라 `나중에 볼 문서`의 `링크` 탭에 있고, 탭에 링크 수가 보인다. 붙여 넣기 칸은 `+ 링크 추가`로 펼친다.
   assert.equal(await page.locator('.library-nav').getByRole('button',{name:'링크 모음'}).count(),0);

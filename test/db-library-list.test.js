@@ -45,16 +45,16 @@ test('PostgreSQL library list filters, sorts and pages in the database, and fold
     await pool.query("INSERT INTO library_items(id,user_id,version_id,title) VALUES($1,$2,$3,'Paper other')",[randomUUID(),other,otherVersion]);
 
     const app=express();app.use(express.json());app.use((req,res,next)=>{req.userId=user;next()});
-    postgresPaperRoutes(app,pool,root);postgresLibraryRoutes(app,pool);
+    postgresPaperRoutes(app,pool,root);postgresLibraryRoutes(app,pool,root);
     server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
     const list=async query=>{const res=await fetch(`http://127.0.0.1:${server.address().port}/api/library?${query}`);assert.equal(res.status,200);return res.json()};
     const titles=r=>r.items.map(p=>p.title.slice(0,8));
 
     // 라이브러리: 폴더 밖 논문 19편(휴지통 제외)을 최근 연 순으로 10편씩 나눈다.
-    let r=await list('view=all&pageSize=10');
+    let r=await list('view=all&pageSize=10&tags=1');
     assert.deepEqual([r.total,r.page,r.pageSize,r.items.length],[19,1,10,10]);assert.deepEqual(titles(r).slice(0,2),['Paper 23','Paper 22']);
     assert.deepEqual(r.tags,['nlp','vision']);
-    r=await list('view=all&pageSize=10&page=2');assert.equal(r.items.length,9);assert.equal(r.items.at(-1).title,'Paper 05');
+    r=await list('view=all&pageSize=10&page=2');assert.equal(r.items.length,9);assert.equal(r.tags,undefined);assert.equal(r.items.at(-1).title,'Paper 05');
     // 검색·필터 중에는 폴더 안 논문도 찾는다. %·_는 글자 그대로 찾는다.
     r=await list('view=all&q=paper%200');assert.deepEqual(titles(r).sort(),['Paper 00','Paper 01','Paper 02','Paper 03','Paper 04','Paper 05','Paper 06','Paper 07','Paper 08','Paper 09']);
     r=await list(`view=all&q=${encodeURIComponent('100%_')}`);assert.deepEqual(titles(r),['Paper 07']);
@@ -71,8 +71,26 @@ test('PostgreSQL library list filters, sorts and pages in the database, and fold
     assert.equal((await list('view=all&q=Paper%2011')).items[0].short_summary,null);
     assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/library?view=nope`)).status,400);
     // 폴더 목록의 paper_count는 바로 든 논문 수다.
-    const folders=await(await fetch(`http://127.0.0.1:${server.address().port}/api/folders`)).json();
-    assert.deepEqual(Object.fromEntries(folders.map(f=>[f.name,f.paper_count])),{Research:3,Vision:2});
+    const base=`http://127.0.0.1:${server.address().port}`,folderCounts=async()=>Object.fromEntries((await(await fetch(`${base}/api/folders`)).json()).map(f=>[f.name,f.paper_count]));
+    assert.deepEqual(await folderCounts(),{Research:3,Vision:2});
+    // 여러 편 처리는 한 요청·한 트랜잭션이다. 남의 논문이나 없는 폴더가 섞이면 아무것도 바꾸지 않는다.
+    const bulk=body=>fetch(`${base}/api/library/bulk`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    await pool.query('INSERT INTO folder_suggestions(library_item_id,folder_id,reason) VALUES($1,$2,$3)',[ids[5],vision,'제안']);
+    const foreign=(await pool.query('SELECT id FROM library_items WHERE user_id=$1',[other])).rows[0].id;
+    assert.equal((await bulk({action:'move',items:[{id:ids[5],folderId:vision},{id:foreign,folderId:vision}]})).status,404);
+    assert.equal((await bulk({action:'move',items:[{id:ids[5],folderId:randomUUID()}]})).status,404);
+    assert.equal((await bulk({action:'move',items:[{id:ids[5],folderId:vision},{id:ids[5],folderId:vision}]})).status,400);
+    assert.deepEqual(await folderCounts(),{Research:3,Vision:2});
+    assert.deepEqual(await(await bulk({action:'move',items:[{id:ids[5],folderId:vision},{id:ids[6],folderId:vision},{id:ids[0],folderId:null}]})).json(),{changed:3});
+    assert.deepEqual(await folderCounts(),{Research:2,Vision:4});
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM folder_suggestions WHERE library_item_id=$1',[ids[5]])).rows[0].n,0);
+    assert.deepEqual(await(await bulk({action:'reading',ids:[ids[8],ids[9]]})).json(),{changed:2});
+    assert.deepEqual(titles(await list('view=recent&sort=title')),['Paper 08','Paper 09']);
+    assert.deepEqual(await(await bulk({action:'trash',ids:[ids[8],ids[9]]})).json(),{changed:2});
+    assert.deepEqual(await(await bulk({action:'restore',ids:[ids[9]]})).json(),{changed:1});
+    // 영구 삭제는 휴지통에 있는 것만 지운다(9번은 복원돼서 남는다).
+    assert.deepEqual(await(await bulk({action:'purge',ids:[ids[8],ids[9],ids[24]]})).json(),{changed:2});
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM library_items WHERE id=ANY($1::uuid[])',[[ids[8],ids[9],ids[24]]])).rows[0].n,1);
   }finally{
     for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;
     server?.close();await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});rmSync(root,{recursive:true,force:true});

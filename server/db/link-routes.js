@@ -26,6 +26,8 @@ export function parseLinks(text){
 
 export function linkRoutes(app,pool){
   // 같은 주소를 PDF로 저장한 웹 캡처(휴지통 밖)가 있으면 그 서재 항목을 함께 돌려준다.
+  // `나중에 볼 문서`의 `링크 n` 숫자용. 목록 전체를 받지 않고 개수만 센다.
+  app.get('/api/links/count',async(req,res)=>res.json({count:(await pool.query('SELECT count(*)::int AS n FROM saved_links WHERE user_id=$1',[req.userId])).rows[0].n}));
   app.get('/api/links',async(req,res)=>{
     res.json((await pool.query(`SELECT l.id,l.url,l.title,l.site_name AS "siteName",l.created_at AS "createdAt",
       (SELECT i.id FROM web_captures w JOIN library_items i ON i.id=w.library_item_id WHERE i.user_id=l.user_id AND i.deleted_at IS NULL AND w.url=l.url ORDER BY i.created_at DESC LIMIT 1) AS "captureItemId"

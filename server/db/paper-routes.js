@@ -97,7 +97,8 @@ export function postgresPaperRoutes(app,pool,root) {
   });
   // 라이브러리 화면의 목록(planning/screens.md S1). 화면 종류·검색·태그·별점·정렬 조건을 DB에서 걸고 한 페이지만 꺼낸다.
   // view: all(폴더에 넣지 않은 논문, 검색·필터 중이면 전체), recent(읽을 목록), trash, 폴더 id(그 폴더에 바로 든 논문).
-  // 응답: items, total(조건에 맞는 전체 수), page, pageSize, tags(같은 휴지통 여부의 모든 태그), subtreeTotal(폴더 화면만, 하위 폴더 포함 수).
+  // 응답: items, total(조건에 맞는 전체 수), page, pageSize, subtreeTotal(폴더 화면만, 하위 폴더 포함 수), tags(tags=1일 때만, 같은 휴지통 여부의 모든 태그).
+  // 태그 목록은 페이지를 넘겨도 바뀌지 않으므로 화면이 처음과 논문을 고친 뒤에만 요청한다.
   app.get('/api/library',async(req,res)=>{
     const q=req.query,view=String(q.view||'all'),folder=isId(view)?view:null;
     if(!folder&&!['all','recent','trash'].includes(view))return res.status(400).json({error:'목록 종류를 확인해 주세요.'});
@@ -130,11 +131,11 @@ export function postgresPaperRoutes(app,pool,root) {
         FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN work_metadata m ON m.work_id=COALESCE(v.work_id,i.work_id) AND m.status='ok'
         WHERE ${where} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`,params),
       pool.query(`SELECT count(*)::int AS n FROM library_items i WHERE ${where}`,countParams),
-      pool.query(`SELECT DISTINCT t.tag FROM paper_tags t JOIN library_items i ON i.id=t.library_item_id WHERE i.user_id=$1 AND (i.deleted_at IS NOT NULL)=$2 ORDER BY t.tag`,[req.userId,view==='trash']),
+      q.tags==='1'?pool.query(`SELECT DISTINCT t.tag FROM paper_tags t JOIN library_items i ON i.id=t.library_item_id WHERE i.user_id=$1 AND (i.deleted_at IS NOT NULL)=$2 ORDER BY t.tag`,[req.userId,view==='trash']):null,
       folder?pool.query(`WITH RECURSIVE sub(id) AS (SELECT id FROM folders WHERE id=${folderArg} AND user_id=$1 UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id=sub.id WHERE f.user_id=$1)
         SELECT count(*)::int AS n FROM library_items i WHERE ${base.join(' AND ')} AND EXISTS(SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id AND f.folder_id IN (SELECT id FROM sub))`,countParams):null,
     ]);
-    res.json({items:items.rows,total:count.rows[0].n,page,pageSize,tags:tagRows.rows.map(r=>r.tag),...(subtree?{subtreeTotal:subtree.rows[0].n}:{})});
+    res.json({items:items.rows,total:count.rows[0].n,page,pageSize,...(tagRows?{tags:tagRows.rows.map(r=>r.tag)}:{}),...(subtree?{subtreeTotal:subtree.rows[0].n}:{})});
   });
   app.post('/api/papers',upload.single('file'),async(req,res)=>{
     try {if(!req.file)throw new Error('PDF 파일이 필요합니다.');res.status(201).json(await addPdf(req.userId,req.file.path,req.file.originalname.replace(/\.pdf$/i,'')));}

@@ -21,7 +21,8 @@ export default function UserPage({api,json,onOpenTrash,onProfile}){
   const [usage,setUsage]=useState(null),[deleting,setDeleting]=useState(false),[confirmEmail,setConfirmEmail]=useState(''),[notice,setNotice]=useState('');
   useEffect(()=>{
     api('/api/me').then(data=>{setMe(data);setDraft(data.profile)}).catch(err=>setError(err.message));
-    api('/api/papers?trash=1').then(rows=>setTrashCount(rows.length)).catch(()=>{});
+    // 휴지통 개수만 쓰므로 목록 대신 라이브러리 목록의 전체 수를 받는다.
+    api('/api/library?view=trash&pageSize=10').then(r=>setTrashCount(r.total)).catch(()=>{});
   },[]);
   if(!me)return error?<div className="error" role="alert">{error}</div>:<p className="muted">불러오는 중…</p>;
   const dirty=JSON.stringify(draft)!==JSON.stringify(me.profile);

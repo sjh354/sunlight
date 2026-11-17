@@ -16,6 +16,11 @@ async function purgeRows(c,store,userId,where,params=[]){
   return rows.length;
 }
 
+// 휴지통에 있는 항목 여러 개를 한 트랜잭션에서 영구 삭제한다. 지운 수를 돌려준다(휴지통 밖 항목은 건너뜀).
+export async function purgeTrashedItems(pool,root,userId,itemIds){
+  return withPdfStore(pool,root,(c,store)=>purgeRows(c,store,userId,'i.id=ANY($2::uuid[]) AND i.deleted_at IS NOT NULL',[itemIds]));
+}
+
 // 휴지통에 있는 항목 하나를 영구 삭제한다. 없으면 0.
 export async function purgeTrashedItem(pool,root,userId,itemId){
   return withPdfStore(pool,root,(c,store)=>purgeRows(c,store,userId,'i.id=$2 AND i.deleted_at IS NOT NULL',[itemId]));

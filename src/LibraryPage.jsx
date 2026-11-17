@@ -75,7 +75,7 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   // 링크 모음은 `나중에 볼 문서` 안의 `링크` 탭에 둔다(planning/link-collection.md). 예전에 링크 모음 화면을 시작 화면으로 기억했으면 링크 탭으로 연다.
   const [recentTab,setRecentTab]=useState(()=>!initialView&&getPreference('library.view','all')==='links'?'links':'docs'),[linkCount,setLinkCount]=useState(null);
   const linksTab=view==='recent'&&recentTab==='links';
-  useEffect(()=>{if(view==='recent')api('/api/links').then(rows=>setLinkCount(rows.length)).catch(()=>{})},[view]);
+  useEffect(()=>{if(view==='recent')api('/api/links/count').then(r=>setLinkCount(r.count)).catch(()=>{})},[view]);
   useEffect(()=>{if(!viewShown.current){viewShown.current=true;return}if(view!=='trash'&&view!=='me')savePreference('library.view',view)},[view]);
   const [sort,setSort]=usePreference('library.sort','opened');
   const [query,setQuery]=useState(''),[tagFilter,setTagFilter]=useState([]),[ratingFilter,setRatingFilter]=useState(0),[arxiv,setArxiv]=useState('');
@@ -91,7 +91,7 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   const listKey=JSON.stringify([view,searchQuery,tagFilter,ratingFilter,sort,pageSize]);
   const [pageState,setPageState]=useState({key:listKey,page:1}),page=pageState.key===listKey?pageState.page:1;
   const setPage=n=>setPageState({key:listKey,page:n});
-  const loadSeq=useRef(0),mainRef=useRef();
+  const loadSeq=useRef(0),tagsFor=useRef(null),mainRef=useRef();
   async function addGraphPaper(node){setBusy(true);try{const paper=await api('/api/import/arxiv',json('POST',{id:node.arxiv_id}));navigate(`/paper/${paper.id}`,{state:{imported:true}})}catch(err){setError(err.message)}finally{setBusy(false)}}
   // 읽을 목록 추가·빼기는 화면(목록·그래프 노드)에 바로 보이고, 서버 반영과 목록·그래프 다시 받기는 화면을 비우지 않고 조용히 한다. 실패하면 되돌리고 알린다.
   // readingOverrides: 그래프 노드에 덮어쓸 논문 상태. 키는 그래프 노드 id(work id) 또는 서재 항목 id.
@@ -106,7 +106,7 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
     // 정보 패널의 논문은 지금 페이지 목록에 없을 수 있으므로(그래프·다른 페이지) 패널 값도 함께 바꾼다.
     const enabled=!p.in_reading_list,mark=value=>{setPapers(old=>old.map(x=>x.id===p.id?{...x,in_reading_list:value}:x));setSelected(s=>s&&!s.external&&s.id===p.id?{...s,in_reading_list:value}:s)};
     mark(enabled);setOverride(p.id,{in_reading_list:enabled});
-    try{await api(`/api/papers/${p.id}/reading-list`,json('PUT',{enabled}));await load();setGraphRevision(x=>x+1)}
+    try{await api(`/api/papers/${p.id}/reading-list`,json('PUT',{enabled}));await loadList();setGraphRevision(x=>x+1)}
     catch(err){mark(p.in_reading_list);setOverride(p.id,null);setError(err.message)}
   }
   async function attachPdf(p){setBusy(true);setError('');try{const paper=await api('/api/import/arxiv',json('POST',{id:p.arxiv_id}));navigate(`/paper/${paper.id}`,{state:{imported:true}})}catch(err){setError(err.message)}finally{setBusy(false)}}
@@ -115,19 +115,29 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   useEffect(()=>{api('/api/me').then(setMe).catch(()=>{})},[]);
   const userName=me?.profile?.displayName||me?.email||me?.name||'사용자';
   async function purge(p){if(!window.confirm(`'${p.title}'을(를) 영구 삭제할까요? 하이라이트·주석·노트·대화도 함께 삭제되며 되돌릴 수 없습니다.`))return;try{await api(`/api/papers/${p.id}`,{method:'DELETE'});await load()}catch(err){setError(err.message)}}
-  // 그래프·사용자 페이지는 목록 대신 태그와 폴더만 쓰므로 첫 페이지 10편만 받는다. 늦게 온 이전 응답은 버린다.
-  async function load(){
-    const seq=++loadSeq.current,listed=!['graph','me'].includes(view);
-    const params=new URLSearchParams({view:listed?view:'all',page:String(listed?page:1),pageSize:String(listed?pageSize:10),sort});
+  // 목록(한 페이지)만 받는다. 페이지·검색·필터·정렬이 바뀔 때는 이것만 부른다. 늦게 온 이전 응답은 버린다.
+  // 태그 목록은 처음, 휴지통 안팎을 오갈 때, withTags일 때(논문을 고친 뒤)만 함께 받는다.
+  // 그래프·사용자 페이지는 목록 대신 태그만 쓰므로 태그가 이미 있으면 부르지 않고, 없으면 첫 페이지 10편과 함께 받는다.
+  async function loadList({withTags=false}={}){
+    const listed=!['graph','me'].includes(view),trash=view==='trash',wantTags=withTags||tagsFor.current!==trash;
+    if(!listed&&!wantTags)return;
+    const seq=++loadSeq.current,params=new URLSearchParams({view:listed?view:'all',page:String(listed?page:1),pageSize:String(listed?pageSize:10),sort});
     if(listed){if(searchQuery)params.set('q',searchQuery);for(const t of tagFilter)params.append('tag',t);if(ratingFilter)params.set('rating',String(ratingFilter))}
+    if(wantTags)params.set('tags','1');
     try{
-      const [result,dirs]=await Promise.all([api(`/api/library?${params}`),api('/api/folders')]);if(seq!==loadSeq.current)return;
-      setPapers(result.items);setTotal(result.total);setSubtreeTotal(result.subtreeTotal??null);setTags(result.tags);setFolders(dirs);
-      if(isFolderId(view)&&!dirs.some(f=>f.id===view))setView('all');
-      else if(listed&&page>1&&!result.items.length&&result.total)setPage(Math.ceil(result.total/pageSize));
+      const result=await api(`/api/library?${params}`);if(seq!==loadSeq.current)return;
+      if(result.tags){setTags(result.tags);tagsFor.current=trash}
+      if(!listed)return;
+      setPapers(result.items);setTotal(result.total);setSubtreeTotal(result.subtreeTotal??null);
+      if(page>1&&!result.items.length&&result.total)setPage(Math.ceil(result.total/pageSize));
     }catch(e){if(seq===loadSeq.current)setError(e.message)}
   }
-  useEffect(()=>{load()},[listKey,page]);
+  // 폴더 목록(폴더별 논문 수 포함)은 처음과 폴더·논문 정리를 바꾼 뒤에만 받는다.
+  async function loadFolders(){try{const dirs=await api('/api/folders');setFolders(dirs);if(isFolderId(view)&&!dirs.some(f=>f.id===view))setView('all')}catch(e){setError(e.message)}}
+  // 논문·폴더를 바꾼 뒤: 목록·태그·폴더를 모두 다시 받는다.
+  async function load(){await Promise.all([loadList({withTags:true}),loadFolders()])}
+  useEffect(()=>{loadList()},[listKey,page]);
+  useEffect(()=>{loadFolders()},[]);
   // 폴더를 보는 중에 추가한 논문은 그 폴더에 넣는다. 이미 다른 폴더에 있던 논문이면 이 폴더로 옮기고, 태그는 그대로 둔다.
   async function placeInFolder(id){if(!isFolderId(view))return;const org=await api(`/api/papers/${id}/organization`);if(org.folders[0]!==view)await api(`/api/papers/${id}/organization`,json('PUT',{folders:[view],tags:org.tags}))}
   async function upload(e){if(!e.target.files[0])return;setError('');setBusy(true);try{const data=new FormData();data.append('file',e.target.files[0]);const p=await api('/api/papers',{method:'POST',body:data});await placeInFolder(p.id);navigate(`/paper/${p.id}`,{state:{imported:true}})}catch(err){setError(err.message)}finally{setBusy(false);e.target.value=''}}
@@ -146,7 +156,8 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
     if(!window.confirm(`'${folder.name}' 폴더${inner?`와 하위 폴더 ${inner}개`:''}를 삭제할까요? 안에 있던 논문은 라이브러리에 남습니다.`))return;
     try{await api(`/api/folders/${folder.id}`,{method:'DELETE'});await load()}catch(err){setError(err.message)}
   }
-  async function update(p,data){try{await api(`/api/papers/${p.id}`,json('PATCH',data));await load()}catch(err){setError(err.message)}}
+  // 별점은 그 줄만 바꾼다. 별점 필터를 쓰는 중이면 목록 구성이 바뀔 수 있어 목록을 다시 받는다.
+  async function update(p,data){try{await api(`/api/papers/${p.id}`,json('PATCH',data));if(ratingFilter)await loadList();else setPapers(old=>old.map(x=>x.id===p.id?{...x,...data}:x))}catch(err){setError(err.message)}}
   async function trash(p){try{await api(`/api/papers/${p.id}/${view==='trash'?'restore':'trash'}`,{method:'POST'});if(selected?.id===p.id)setSelected(null);await load()}catch(err){setError(err.message)}}
   const currentFolder=folders.find(f=>f.id===view);
   // 라이브러리는 폴더 화면처럼 폴더에 든 논문 대신 맨 위 폴더를 보인다. 검색어·필터를 쓰면 폴더 안 논문까지 모두 찾는다.
@@ -157,7 +168,7 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   const goPage=n=>{setPage(n);mainRef.current?.scrollTo({top:0})};
   // 첫 페이지에서만, 폴더 안이면 바로 아래 하위 폴더를, 라이브러리면 맨 위 폴더를 논문 목록 위에 보인다.
   const childFolders=page>1?[]:isFolderId(view)?tree.filter(f=>f.parent_id===view):view==='all'&&!searching?tree.filter(f=>f.depth===0):[];
-  // 여러 논문 선택(이 페이지 안). 페이지·화면·필터가 바뀌면 선택을 푼다. 한꺼번에 처리한 뒤(중간에 실패해도) 목록을 다시 받는다.
+  // 여러 논문 선택(이 페이지 안). 페이지·화면·필터가 바뀌면 선택을 푼다. 서버가 한 요청·한 트랜잭션으로 처리한다(/api/library/bulk).
   const [picked,setPicked]=useState(()=>new Set()),[bulkBusy,setBulkBusy]=useState(false);
   useEffect(()=>setPicked(new Set()),[listKey,page]);
   const togglePick=id=>setPicked(old=>{const next=new Set(old);if(next.has(id))next.delete(id);else next.add(id);return next});
@@ -166,13 +177,8 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
     const list=shown.filter(p=>picked.has(p.id));if(!list.length)return;
     if(action==='purge'&&!window.confirm(`선택한 ${list.length}편을 영구 삭제할까요? 하이라이트·주석·노트·대화도 함께 삭제되며 되돌릴 수 없습니다.`))return;
     setBulkBusy(true);
-    try{for(const p of list){
-      if(action==='move')await api(`/api/papers/${p.id}/organization`,json('PUT',{folders:folderId?[folderId]:[],tags:p.tags}));
-      else if(action==='reading'){if(!p.in_reading_list)await api(`/api/papers/${p.id}/reading-list`,json('PUT',{enabled:true}))}
-      else if(action==='purge')await api(`/api/papers/${p.id}`,{method:'DELETE'});
-      else await api(`/api/papers/${p.id}/${action}`,{method:'POST'});
-    }}catch(e){setError(e.message)}
-    finally{if(action!=='move'&&action!=='reading'&&list.some(p=>p.id===selected?.id))setSelected(null);setPicked(new Set());await load();setBulkBusy(false);if(action==='reading')setGraphRevision(x=>x+1)}
+    try{await api('/api/library/bulk',json('POST',action==='move'?{action,items:list.map(p=>({id:p.id,folderId:folderId||null}))}:{action,ids:list.map(p=>p.id)}))}catch(e){setError(e.message)}
+    finally{if(action!=='move'&&action!=='reading'&&list.some(p=>p.id===selected?.id))setSelected(null);setPicked(new Set());await(action==='reading'?loadList():load());setBulkBusy(false);if(action==='reading')setGraphRevision(x=>x+1)}
   }
   const show=key=>columns.includes(key)||(key==='opened'&&view==='trash'),colCount=3+COLUMNS.filter(([key])=>show(key)).length;
   const pageNumbers=(()=>{const keep=new Set([1,pageCount]);for(let n=page-2;n<=page+2;n++)if(n>=1&&n<=pageCount)keep.add(n);const list=[...keep].sort((a,b)=>a-b);return list.flatMap((n,i)=>i&&n-list[i-1]>1?[-n,n]:[n])})();
@@ -180,9 +186,9 @@ export default function LibraryPage({api,json,IconButton,initialView}) {
   const [suggesting,setSuggesting]=useState(null);
   const setSuggestion=(id,folderSuggestion)=>setPapers(old=>old.map(x=>x.id===id?{...x,folderSuggestion}:x));
   async function acceptSuggestion(p,folderId){try{await api(`/api/papers/${p.id}/organization`,json('PUT',{folders:[folderId],tags:p.tags}));await load()}catch(e){setError(e.message)}}
-  // 열 제목 `폴더` 옆 버튼: 목록에 보이는 제안을 모두 받는다. 하나씩 넣고 끝나면(중간에 실패해도) 목록을 다시 받는다.
+  // 열 제목 `폴더` 옆 버튼: 목록에 보이는 제안을 한 요청으로 모두 받고(논문마다 제안된 폴더로), 끝나면(실패해도) 목록을 다시 받는다.
   const [acceptingAll,setAcceptingAll]=useState(false);
-  async function acceptAllSuggestions(list){setAcceptingAll(true);try{for(const p of list)await api(`/api/papers/${p.id}/organization`,json('PUT',{folders:[p.folderSuggestion.folderId],tags:p.tags}))}catch(e){setError(e.message)}finally{await load();setAcceptingAll(false)}}
+  async function acceptAllSuggestions(list){setAcceptingAll(true);try{await api('/api/library/bulk',json('POST',{action:'move',items:list.map(p=>({id:p.id,folderId:p.folderSuggestion.folderId}))}))}catch(e){setError(e.message)}finally{await load();setAcceptingAll(false)}}
   async function dismissSuggestion(p){try{await api(`/api/papers/${p.id}/folder-suggestion`,{method:'DELETE'});setSuggestion(p.id,null)}catch(e){setError(e.message)}}
   async function requestSuggestion(p){setSuggesting(p.id);try{const r=await api(`/api/papers/${p.id}/folder-suggestion`,json('POST',{}));setSuggestion(p.id,r.folderId?r:null);if(!r.folderId)setError(`맞는 폴더를 찾지 못했습니다. ${r.reason||''}`.trim())}catch(e){setError(e.message)}finally{setSuggesting(null)}}
   // 끌어서 폴더에 넣기: 논문 줄은 그 폴더로 옮기고, 폴더(사이드바·표의 하위 폴더 줄)는 그 폴더 아래로 옮긴다. 사이드바 `폴더` 머리글에 놓은 폴더는 맨 위로 간다.
