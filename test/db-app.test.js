@@ -128,6 +128,11 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   const carol=await login('carol'),c=await upload(carol,samplePdf('Another private note.'));
   const privateWork=(await pool.query('SELECT work_id FROM versions WHERE id=$1',[c.shared_version_id])).rows[0].work_id;
   assert.equal((await call(carol,'/api/reading-list','POST',{workId:privateWork})).status,404);
+  // 공유 링크는 공용 arXiv 판본만 가리킨다. 받은 사람은 제목을 보고 자기 서재에 추가하고, 업로드 판본은 열리지 않는다.
+  assert.deepEqual(await(await call(carol,`/api/shared/${attached.shared_version_id}`)).json(),{title:'Second level',arxivId:'2101.00001',itemId:null});
+  const received=await call(carol,`/api/shared/${attached.shared_version_id}`,'POST');assert.equal(received.status,201);const receivedItem=await received.json();
+  assert.equal(receivedItem.shared_version_id,attached.shared_version_id);assert.equal((await(await call(carol,`/api/shared/${attached.shared_version_id}`)).json()).itemId,receivedItem.id);
+  assert.equal((await call(alice,`/api/shared/${c.shared_version_id}`)).status,404);assert.equal((await call(alice,`/api/shared/${c.shared_version_id}`,'POST')).status,404);
   assert.equal(await runEnrichmentOnce(pool,{fetcher:async()=>{throw Error('no lookup expected')}}),true);
   assert.equal((await(await call(carol,'/api/library/graph')).json()).unmatched[0].status,'no_identifier');
   // PDFs are streamed to temporary files, which are removed on every outcome.

@@ -317,3 +317,4 @@ tbody tr.picked td{background:var(--primary-soft)}
 .pagination button:hover:not(:disabled){background:var(--surface-2)}.pagination button.active{background:var(--primary);color:var(--surface)}.pagination button:disabled{opacity:.35}.pagination .page-gap{padding:0 4px;color:var(--text-3)}
 /* 열을 많이 켜도 제목은 260px 아래로 줄이지 않고, 넘치면 표를 가로로 스크롤한다(.table-wrap). */
 td.title-cell{min-width:260px}
+.shared-paper{max-width:560px;margin:15vh auto;padding:0 16px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}.shared-paper h1{margin:0;font-size:22px;line-height:1.35}.shared-paper .primary{display:inline-flex;align-items:center;gap:6px}.share-link{display:flex;flex-direction:column;gap:4px}.share-link button{display:inline-flex;align-items:center;justify-content:center;gap:6px}

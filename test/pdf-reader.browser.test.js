@@ -930,3 +930,23 @@ test('PDF selection delayed summary does not replace the newly opened paper summ
  await page.getByText('새로운 B 요약',{exact:false}).first().waitFor();release();
  await page.waitForTimeout(200);assert.equal(await page.getByText('오래된 A 요약',{exact:false}).count(),0);assert.ok(await page.getByText('새로운 B 요약',{exact:false}).count());
 });
+
+test('shared paper link is copied only for public arXiv papers and lets the receiver add it to their library',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const context=await browser.newContext({viewport:{width:1280,height:800}}),base=`http://127.0.0.1:${server.httpServer.address().port}`;await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:base});
+  const page=await context.newPage(),version='22222222-3333-4444-8555-666666666666',papers={1:{origin:'arxiv',shared_version_id:version},2:{origin:'upload',shared_version_id:'33333333-3333-4444-8555-666666666666'}},adds=[];
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname,method=route.request().method(),id=path.split('/')[3];
+    if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+    if(path===`/api/shared/${version}`){if(method==='POST'){adds.push(version);return route.fulfill({status:201,json:{id:'7',title:'Shared title',has_pdf:true}})}return route.fulfill({json:{title:'Shared title',arxivId:'2101.00001',itemId:null}})}
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/me/preferences'?{'reader.panel':'info','reader.open':true}:/^\/api\/papers\/\d$/.test(path)?{id,title:`Paper ${id}`,has_pdf:true,rating:0,note:'',text:'',created_at:'2026-01-01',...papers[id]}
+      :path.endsWith('/organization')?{folders:[],tags:[]}:path.endsWith('/summary')?{short_summary:'',summary:'',keywords:[]}:path==='/api/config'?{ai:false}:[]})});
+  // 공용 arXiv 논문은 공유 링크를 복사하고, 직접 올린 PDF에는 버튼이 없다.
+  await page.goto(`${base}/paper/1`);const panel=page.locator('.assistant-panel .paper-details');await panel.waitFor();
+  await panel.getByRole('button',{name:'공유 링크 복사'}).click();await panel.getByRole('button',{name:'링크를 복사했습니다'}).waitFor();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),`${base}/shared/${version}`);
+  await page.goto(`${base}/paper/2`);await panel.waitFor();await panel.getByRole('textbox',{name:'제목'}).waitFor();assert.equal(await panel.getByRole('button',{name:'공유 링크 복사'}).count(),0);
+  // 받은 사람은 제목을 보고 자기 서재에 추가한 뒤 바로 연다.
+  await page.goto(`${base}/shared/${version}`);await page.getByRole('heading',{name:'Shared title'}).waitFor();
+  await page.getByRole('button',{name:'내 서재에 추가하고 열기'}).click();await page.waitForURL(`${base}/paper/7`);assert.deepEqual(adds,[version]);
+});
