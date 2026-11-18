@@ -57,6 +57,7 @@ function findAnchor(index,anchor){
 // 글 조각 안에서 from~to 글자가 차지하는 폭의 비율. 잴 수 없으면(브라우저 밖) 글자 수 비율로 어림한다.
 // PDF에 들어 있는 글꼴을 pdf.js가 document.fonts에 올려 두었으면(페이지 연산 목록을 받을 때 올림) 그 글꼴로 재고, 조각 폭과의 차이는 띄어쓰기에 나눠 준다.
 // 양쪽 정렬로 늘어난 띄어쓰기를 글자에 고루 나누면 줄 뒤쪽 용어의 상자가 글자보다 짧아지기 때문이다. 글꼴이 없으면 pdf.js 선택용 글자 층처럼 대체 글꼴 폭에 비례해 나눈다.
+// 함께 그 글자들이 기준선 위아래로 실제 차지하는 높이(글자 크기 대비)를 돌려준다. 상자 위아래 여백을 글자 모양에 맞추기 위해서다.
 let canvas;
 const loaded=name=>{try{for(const f of document.fonts)if(f.family.replace(/["']/g,'')===name&&f.status==='loaded')return true}catch{}return false};
 function spanRatio(piece,from,to){
@@ -68,15 +69,17 @@ function spanRatio(piece,from,to){
   const width=part=>canvas.measureText(part.join('')).width,total=width(text)||1,spaces=part=>part.filter(c=>/\s/.test(c)).length;
   const scale=Math.hypot(item.transform[0],item.transform[1])/100,gaps=spaces(text),extra=real&&gaps?(item.width-total*scale)/gaps:0;
   const at=i=>real&&gaps?(width(text.slice(0,i))*scale+spaces(text.slice(0,i))*extra)/(item.width||1):width(text.slice(0,i))/total;
-  return [at(from),at(to)-at(from)];
+  const ink=canvas.measureText(text.slice(from,to).join(''));
+  return [at(from),at(to)-at(from),ink.actualBoundingBoxAscent/100,ink.actualBoundingBoxDescent/100];
 }
 
 // 글 조각 안 from~to 글자의 상자(배율 1 화면 좌표).
 function rectOf(piece,from,to){
   const {item,viewport}=piece,[,,c,d,e,f]=item.transform;
-  const [left,width]=spanRatio(piece,from,to),height=Math.hypot(c,d)||10;
+  const [left,width,up,down]=spanRatio(piece,from,to),height=Math.hypot(c,d)||10;
   const [x,y]=viewport.convertToViewportPoint(e+item.width*left,f);
-  return {page:piece.page,x,y:y-height,w:item.width*width,h:height*1.2};
+  // 글자 높이를 잴 수 없으면(브라우저 밖) 기준선 위로 글자 크기만큼, 아래로 0.2만큼 잡는다.
+  return up+down>0?{page:piece.page,x,y:y-up*height,w:item.width*width,h:(up+down)*height}:{page:piece.page,x,y:y-height,w:item.width*width,h:height*1.2};
 }
 // start부터 비교용 글자 length개의 위치. 글꼴이 바뀌어(기울임 등) 나뉜 글 조각은 같은 줄 상자 하나로 합치고, 줄이 바뀌면 줄마다 상자를 둔다.
 // 첫 줄 상자를 {x,y,w,h}로, 같은 페이지의 줄 상자 전부를 lines로 돌려준다. 다음 페이지로 넘어간 부분은 표시하지 않는다.
