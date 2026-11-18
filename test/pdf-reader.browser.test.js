@@ -764,11 +764,14 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
   await page.getByRole('button',{name:'필기 저장 재시도'}).click();await page.waitForFunction(()=>!document.body.textContent.includes('필기 저장 재시도'));assert.equal(strokes.length,1);assert.equal(strokes[0].color,'#d32f2f');assert.equal(strokes[0].width,5);assert.ok(strokes[0].points.every(p=>Math.abs(p[2]-.7)<.001));
   // PDF에 펜을 대면 도구 창이 접히고, 툴바의 필기 버튼으로 다시 펼친다.
   assert.equal(await page.getByRole('group',{name:'필기 도구'}).count(),0);await page.getByRole('button',{name:'필기 도구 펼치기'}).click();
+  // 필압을 끄면 같은 선(압력 0.7)이 기준 굵기로 다시 그려진다.
+  const penLine=page.locator('#page-1 .pdf-ink .ink-line').first(),withPressure=await penLine.getAttribute('d');
+  await page.getByRole('button',{name:'필압'}).click();assert.notEqual(await penLine.getAttribute('d'),withPressure);await page.getByRole('button',{name:'필압'}).click();assert.equal(await penLine.getAttribute('d'),withPressure);
   await page.getByRole('button',{name:'형광펜',exact:true}).click();await page.getByRole('button',{name:'분홍 형광펜'}).click();await draw([.2,.4],[.3,.4]);await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);await page.waitForTimeout(100);assert.equal(strokes.length,2);assert.equal(strokes[1].tool,'highlighter');
   await page.keyboard.press('Control+z');await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===1);assert.equal(strokes.length,1);
   await page.keyboard.press('Control+Shift+z');await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);assert.equal(strokes.length,2);
   await page.reload();await page.locator('#page-1 .ink-line').first().waitFor({state:'attached'});// 형광펜은 텍스트 하이라이트와 같은 색으로 글자 뒤 층(.pdf-ink-marker)에 그린다.
-  assert.equal(await page.locator('#page-1 .pdf-ink-marker .ink-line').count(),1);assert.equal(await page.locator('#page-1 .pdf-ink-marker .ink-line').getAttribute('stroke'),'#f3a4cf');
+  assert.equal(await page.locator('#page-1 .pdf-ink-marker .ink-line').count(),1);assert.equal(await page.locator('#page-1 .pdf-ink-marker .ink-line').getAttribute('fill'),'#f3a4cf');
   await page.getByRole('button',{name:'필기',exact:true}).click();await page.getByRole('button',{name:'지우개',exact:true}).click();await draw([.25,.1],[.25,.5]);await page.waitForFunction(()=>!document.querySelector('#page-1 .ink-line'));assert.equal(strokes.length,0);
   // 그은 채 멈추면 시작점부터 직선이 되고, 이후 움직임은 끝점만 옮긴다.
   const pen=(type,p,buttons)=>page.locator('#page-1 .pdf-ink').evaluate((el,{type,p,buttons})=>{const r=el.getBoundingClientRect();el.parentElement.setPointerCapture=()=>{};el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:2,pointerType:'pen',pressure:buttons?.5:0,button:type==='pointermove'?-1:buttons&2?2:0,buttons,clientX:r.left+r.width*p[0],clientY:r.top+r.height*p[1]}))},{type,p,buttons});

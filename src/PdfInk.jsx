@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {getStroke} from 'perfect-freehand';
 import {pagePoint} from './pdfCoordinates.js';
 
 function distance(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)}
@@ -21,18 +22,27 @@ export const MARKER_COLORS=[['노랑','#ffdd4a'],['분홍','#f3a4cf'],['초록',
 const OLD_MARKER={'#ffdc00':'#ffdd4a','#ff70b4':'#f3a4cf','#54d68a':'#7ee2a2','#59b8ff':'#82b9ff','#b995ff':'#c3a3f7'};
 export const markerColor=color=>OLD_MARKER[String(color).toLowerCase()]||color;
 
+// 선 테두리(perfect-freehand): 손떨림을 보정(smoothing·streamline)하고, 필압을 켜면 펜 선 굵기를 펜 압력에 따라 바꾼다.
+// 형광펜, 마우스처럼 압력이 없는 선, 필압을 끈 경우에는 굵기가 일정하다. 굵기 기준(width)은 압력 0.5일 때의 지름이다.
+function outline(points,{tool,width},pressure,last=true){
+  const varying=pressure&&tool!=='highlighter'&&points.some(p=>p.length>2);
+  const shape=getStroke(points.map(([x,y,p])=>[x*1000,y*1000,varying?p:.5]),{size:width||3,thinning:varying?.6:0,smoothing:.5,streamline:.4,simulatePressure:false,last});
+  if(!shape.length)return '';
+  return shape.reduce((d,[x0,y0],i,a)=>{const [x1,y1]=a[(i+1)%a.length];return d+` ${x0.toFixed(2)} ${y0.toFixed(2)} ${((x0+x1)/2).toFixed(2)} ${((y0+y1)/2).toFixed(2)}`},`M${shape[0][0].toFixed(2)} ${shape[0][1].toFixed(2)} Q`)+' Z';
+}
+
 export default function PdfInk({page,strokes,mode,style,onSave,onErase}){
   const [draft,setDraft]=useState(null),[cursor,setCursor]=useState(null),active=useRef(null),draftPath=useRef(null),frame=useRef(0),svg=useRef(null);
   useEffect(()=>()=>{if(frame.current)cancelAnimationFrame(frame.current)},[]);
   const point=e=>{const {x,y}=pagePoint(e.currentTarget,e.clientX,e.clientY),p=[x,y];if(e.pointerType==='pen'&&e.pressure>0)p.push(Math.min(1,e.pressure));return p};
-  const path=points=>points.map(([x,y],i)=>`${i?'L':'M'}${x*1000} ${y*1000}`).join(' ')+(points.length===1?' l .01 .01':'');
+  const pressure=style.pressure!==false;
   function erase(from,to,el){const rect=el.getBoundingClientRect(),px=p=>({x:p[0]*rect.width,y:p[1]*rect.height}),a=px(from),b=px(to);for(const stroke of strokes){if(stroke.page!==page)continue;const pts=stroke.points.map(px),radius=10+(stroke.width||3)*rect.width/2000;for(let i=0;i<pts.length;i++){if(hits(a,b,pts[Math.max(0,i-1)],pts[i],radius)){onErase(stroke.id);break}}}}
   function down(e){
     if(e.pointerType==='touch'||e.target.closest?.('button'))return;
     const eraser=penEraser(e);if(e.button!==0&&!eraser)return;
     const strokeMode=eraser?'erase':mode,points=[point(e)];active.current={id:e.pointerId,points,mode:strokeMode,style,start:{x:e.clientX,y:e.clientY}};if(strokeMode==='erase')erase(points[0],points[0],e.currentTarget);else{setDraft({points:[...points],style});hold(e)}e.currentTarget.setPointerCapture(e.pointerId);e.preventDefault();
   }
-  function redraw(){if(!frame.current)frame.current=requestAnimationFrame(()=>{frame.current=0;if(active.current&&draftPath.current)draftPath.current.setAttribute('d',path(active.current.points))})}
+  function redraw(){if(!frame.current)frame.current=requestAnimationFrame(()=>{frame.current=0;if(active.current&&draftPath.current)draftPath.current.setAttribute('d',outline(active.current.points,active.current.style,pressure,false))})}
   function hold(e){const s=active.current;s.anchor={x:e.clientX,y:e.clientY};clearTimeout(s.timer);s.timer=setTimeout(()=>{if(active.current!==s||s.points.length<2||Math.hypot(s.anchor.x-s.start.x,s.anchor.y-s.start.y)<HOLD_SLOP*3)return;s.straight=true;s.points=[s.points[0],s.points.at(-1)];redraw()},HOLD_MS)}
   function move(e){
     const own=active.current?.id===e.pointerId;
@@ -42,11 +52,11 @@ export default function PdfInk({page,strokes,mode,style,onSave,onErase}){
     for(const event of events?.length?events:[e]){const {x,y}=pagePoint(e.currentTarget,event.clientX,event.clientY),p=[x,y];if(event.pointerType==='pen'&&event.pressure>0)p.push(Math.min(1,event.pressure));if(active.current.mode==='erase')erase(active.current.points.at(-1),p,e.currentTarget);if(active.current.straight)active.current.points[1]=p;else active.current.points.push(p)}
     const s=active.current;if(s.mode==='erase')return;redraw();if(!s.straight&&Math.hypot(e.clientX-s.anchor.x,e.clientY-s.anchor.y)>HOLD_SLOP)hold(e);
   }
-  function end(e){if(active.current?.id!==e.pointerId)return;const stroke=active.current;active.current=null;clearTimeout(stroke.timer);if(frame.current)cancelAnimationFrame(frame.current);frame.current=0;setDraft(null);if(stroke.mode!=='erase')onSave(page,stroke.points,stroke.style)}
+  function end(e){if(active.current?.id!==e.pointerId)return;const stroke=active.current;active.current=null;clearTimeout(stroke.timer);if(frame.current)cancelAnimationFrame(frame.current);frame.current=0;setDraft(null);if(stroke.mode!=='erase'){const {pressure:_,...saved}=stroke.style;onSave(page,stroke.points,saved)}}
   function leave(){setCursor(null)}
   useEffect(()=>{const el=svg.current?.parentElement;if(!el||!mode)return;el.style.setProperty('--ink-cursor',inkCursor(mode,style.color));el.addEventListener('pointerdown',down);el.addEventListener('pointermove',move);el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);el.addEventListener('pointerleave',leave);return()=>{el.removeEventListener('pointerdown',down);el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',end);el.removeEventListener('pointercancel',end);el.removeEventListener('pointerleave',leave);el.style.removeProperty('--ink-cursor')}},[mode,style,strokes,onSave,onErase]);
-  const marker=s=>s.tool==='highlighter',line=(points,style,ref)=> <path ref={ref} className="ink-line" d={path(points)} stroke={marker(style)?markerColor(style.color):style.color||'#17365d'} strokeWidth={style.width||3}/>;
-  const own=strokes.filter(s=>s.page===page),layer=highlighter=><>{own.filter(s=>marker(s)===highlighter).map(s=><g key={s.id}>{line(s.points,s)}</g>)}{draft&&marker(draft.style)===highlighter&&line(draft.points,draft.style,draftPath)}</>;
+  const marker=s=>s.tool==='highlighter',line=(points,style,ref,last)=> <path ref={ref} className="ink-line" d={outline(points,style,pressure,last)} fill={marker(style)?markerColor(style.color):style.color||'#17365d'}/>;
+  const own=strokes.filter(s=>s.page===page),layer=highlighter=><>{own.filter(s=>marker(s)===highlighter).map(s=><g key={s.id}>{line(s.points,s)}</g>)}{draft&&marker(draft.style)===highlighter&&line(draft.points,draft.style,draftPath,false)}</>;
   // 형광펜은 텍스트 하이라이트처럼 글자 뒤 층에 곱하기로 섞어 칠하고, 층 전체에 투명도를 줘서 겹쳐도 진해지지 않게 한다.
   return <><svg className="pdf-ink-marker" viewBox="0 0 1000 1000" preserveAspectRatio="none">{layer(true)}</svg>
   <svg ref={svg} className={'pdf-ink'+(mode?' editing':'')} viewBox="0 0 1000 1000" preserveAspectRatio="none">
