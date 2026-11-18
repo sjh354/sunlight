@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {purgeTrashedItem,purgeTrashedItems} from './account-data.js';
 
 export const MAX_FOLDER_DEPTH=5;
+const validStroke=({id,page,points,color,width,tool})=>/^#[0-9a-f]{6}$/i.test(color)&&Number.isFinite(width)&&width>=.5&&width<=40&&['pen','highlighter'].includes(tool)&&isId(id)&&Number.isSafeInteger(page)&&page>=1&&Array.isArray(points)&&points.length>=1&&points.length<=10000&&points.every(p=>Array.isArray(p)&&(p.length===2||p.length===3)&&p.every(n=>Number.isFinite(n)&&n>=0&&n<=1));
 const owned = (pool,req,id) => isId(id) ? pool.query('SELECT id FROM library_items WHERE id=$1 AND user_id=$2',[id,req.userId]).then(r=>!!r.rowCount) : false;
 const checkGroups=groups=>Array.isArray(groups)&&groups.length>0&&groups.length<=50&&groups.every(g=>g&&Number.isSafeInteger(g.page)&&g.page>0&&typeof g.text==='string'&&g.text.trim()&&g.text.length<=10000&&Array.isArray(g.rects)&&g.rects.length>0&&g.rects.length<=500&&g.rects.every(r=>r&&['x','y','w','h'].every(k=>Number.isFinite(r[k])&&r[k]>=0&&r[k]<=1)&&r.w>0&&r.h>0&&r.x+r.w<=1.001&&r.y+r.h<=1.001));
 
@@ -157,10 +158,25 @@ export function postgresLibraryRoutes(app,pool,root) {
   app.post('/api/papers/:id/ink',async(req,res)=>{
     if(!await owned(pool,req,req.params.id))return res.sendStatus(404);
     const {id,page,points,color='#17365d',width=3,tool='pen'}=req.body;
-    if(!/^#[0-9a-f]{6}$/i.test(color)||!Number.isFinite(width)||width<1||width>40||!['pen','highlighter'].includes(tool)||!isId(id)||!Number.isSafeInteger(page)||page<1||!Array.isArray(points)||points.length<1||points.length>10000||!points.every(p=>Array.isArray(p)&&(p.length===2||p.length===3)&&p.every(n=>Number.isFinite(n)&&n>=0&&n<=1)))return res.status(400).json({error:'필기 데이터가 올바르지 않습니다.'});
+    if(!validStroke({id,page,points,color,width,tool}))return res.status(400).json({error:'필기 데이터가 올바르지 않습니다.'});
     const result=await pool.query('INSERT INTO ink_strokes(id,library_item_id,page,points,color,width,tool) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING RETURNING id,page,points,color,width,tool',[id,req.params.id,page,JSON.stringify(points),color,width,tool]);
     if(!result.rowCount){const existing=await pool.query('SELECT id,page,points,color,width,tool FROM ink_strokes WHERE id=$1 AND library_item_id=$2',[id,req.params.id]);return existing.rowCount?res.json(existing.rows[0]):res.sendStatus(409)}
     res.status(201).json(result.rows[0]);
+  });
+  // 올가미로 옮기기·크기 조절·색 바꾸기·붙여 넣기와 그 실행 취소: 이 논문의 선 remove를 지우고 add를 넣는 일을 한 트랜잭션으로 한다.
+  // 지울 선이 하나라도 없거나 넣을 선 id가 이미 있으면 아무것도 바꾸지 않고 409를 돌려준다.
+  app.post('/api/papers/:id/ink/replace',async(req,res)=>{
+    if(!await owned(pool,req,req.params.id))return res.sendStatus(404);
+    const {remove=[],add=[]}=req.body||{};
+    if(!Array.isArray(remove)||!Array.isArray(add)||!remove.length&&!add.length||remove.length>2000||add.length>2000||new Set(remove).size!==remove.length||!remove.every(isId)||!add.every(s=>s&&validStroke({color:'#17365d',width:3,tool:'pen',...s})))return res.status(400).json({error:'필기 데이터가 올바르지 않습니다.'});
+    try{
+      await inTransaction(pool,async c=>{
+        if(remove.length&&(await c.query('DELETE FROM ink_strokes WHERE library_item_id=$1 AND id=ANY($2::uuid[])',[req.params.id,remove])).rowCount!==remove.length)throw Object.assign(new Error('conflict'),{conflict:true});
+        for(const {id,page,points,color='#17365d',width=3,tool='pen'} of add)
+          if(!(await c.query('INSERT INTO ink_strokes(id,library_item_id,page,points,color,width,tool) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING',[id,req.params.id,page,JSON.stringify(points),color,width,tool])).rowCount)throw Object.assign(new Error('conflict'),{conflict:true});
+      });
+    }catch(error){if(error.conflict)return res.status(409).json({error:'필기가 그사이 바뀌었습니다. 다시 열어 주세요.'});throw error}
+    res.sendStatus(204);
   });
   app.delete('/api/ink/:id',async(req,res)=>{
     if(!isId(req.params.id))return res.sendStatus(404);

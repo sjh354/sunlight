@@ -17,7 +17,7 @@ export const PREFERENCES={
   'library.openFolders':v=>Array.isArray(v)&&v.length<=500&&v.every(id=>typeof id==='string'&&isId(id)),
   'graph.depth':int(0,5),'graph.priorDepth':int(0,5),'graph.minimum':int(500,2147483647),'graph.arrangement':one('free','year'),
   'reader.panel':one('ai','annotations','highlights','info'),'reader.open':bool,'reader.rightWidth':num(300,800),'reader.leftWidth':num(200,560),
-  'reader.penColor':hex,'reader.penWidth':one(2,3,5,8),'reader.markerColor':hex,'reader.markerWidth':one(12,20,28),'reader.paperTone':bool,'reader.paperBrightness':v=>int(5,100)(v)&&v%5===0
+  'reader.penColor':hex,'reader.penWidth':one(.5,1,2,3,5,8),'reader.penPressure':bool,'reader.favoritePens':v=>Array.isArray(v)&&v.length<=3&&v.every(p=>p&&typeof p==='object'&&Object.keys(p).length===3&&hex(p.color)&&(p.tool==='pen'?one(.5,1,2,3,5,8):p.tool==='highlighter'?one(12,20,28):()=>false)(p.width)),'reader.markerColor':hex,'reader.markerWidth':one(12,20,28),'reader.paperTone':bool,'reader.paperBrightness':v=>int(5,100)(v)&&v%5===0
 };
 const profileOf=row=>({displayName:row?.display_name||'',birthYear:row?.birth_year??null,researchField:row?.research_field||'',careerStage:row?.career_stage||null,answerLevel:row?.answer_level||null,bio:row?.bio||'',currentWork:row?.current_work||'',interests:row?.interests||[],systemPrompt:row?.system_prompt||''});
 

@@ -54,24 +54,47 @@ function findAnchor(index,anchor){
   return -1;
 }
 
-// 글 조각 안에서 from~to 글자가 차지하는 폭의 비율. pdf.js 선택용 글자 층처럼 그 조각의 글꼴로 재고, 잴 수 없으면(브라우저 밖) 글자 수 비율로 어림한다.
+// 글 조각 안에서 from~to 글자가 차지하는 폭의 비율. 잴 수 없으면(브라우저 밖) 글자 수 비율로 어림한다.
+// PDF에 들어 있는 글꼴을 pdf.js가 document.fonts에 올려 두었으면(페이지 연산 목록을 받을 때 올림) 그 글꼴로 재고, 조각 폭과의 차이는 띄어쓰기에 나눠 준다.
+// 양쪽 정렬로 늘어난 띄어쓰기를 글자에 고루 나누면 줄 뒤쪽 용어의 상자가 글자보다 짧아지기 때문이다. 글꼴이 없으면 pdf.js 선택용 글자 층처럼 대체 글꼴 폭에 비례해 나눈다.
+// 함께 그 글자들이 기준선 위아래로 실제 차지하는 높이(글자 크기 대비)를 돌려준다. 상자 위아래 여백을 글자 모양에 맞추기 위해서다.
 let canvas;
+const loaded=name=>{try{for(const f of document.fonts)if(f.family.replace(/["']/g,'')===name&&f.status==='loaded')return true}catch{}return false};
 function spanRatio(piece,from,to){
   const text=[...piece.item.str.normalize('NFKC')];
   try{canvas??=document.createElement('canvas').getContext('2d')}catch{canvas=null}
   if(!canvas||text.length!==piece.length)return [from/piece.length,(to-from)/piece.length];
-  canvas.font=`100px ${piece.font}`;
-  const width=part=>canvas.measureText(part.join('')).width,total=width(text)||1;
-  return [width(text.slice(0,from))/total,width(text.slice(from,to))/total];
+  const {item}=piece,real=loaded(item.fontName);
+  canvas.font=real?`100px "${item.fontName}"`:`100px ${piece.font}`;
+  const width=part=>canvas.measureText(part.join('')).width,total=width(text)||1,spaces=part=>part.filter(c=>/\s/.test(c)).length;
+  const scale=Math.hypot(item.transform[0],item.transform[1])/100,gaps=spaces(text),extra=real&&gaps?(item.width-total*scale)/gaps:0;
+  const at=i=>real&&gaps?(width(text.slice(0,i))*scale+spaces(text.slice(0,i))*extra)/(item.width||1):width(text.slice(0,i))/total;
+  const ink=canvas.measureText(text.slice(from,to).join(''));
+  return [at(from),at(to)-at(from),ink.actualBoundingBoxAscent/100,ink.actualBoundingBoxDescent/100];
 }
 
-// start부터 비교용 글자 length개의 위치. 줄이 바뀌어 다른 글 조각으로 이어지면 첫 조각 끝까지만 표시한다.
-function spotAt(index,start,length){
-  const piece=index.pieces[index.owner[start]],{item,viewport}=piece,[,,c,d,e,f]=item.transform;
-  const last=Math.min(start+length,index.text.length)-1,to=index.owner[last]===index.owner[start]?index.at[last]+1:piece.length;
-  const [left,width]=spanRatio(piece,index.at[start],to),height=Math.hypot(c,d)||10;
+// 글 조각 안 from~to 글자의 상자(배율 1 화면 좌표).
+function rectOf(piece,from,to){
+  const {item,viewport}=piece,[,,c,d,e,f]=item.transform;
+  const [left,width,up,down]=spanRatio(piece,from,to),height=Math.hypot(c,d)||10;
   const [x,y]=viewport.convertToViewportPoint(e+item.width*left,f);
-  return {page:piece.page,x,y:y-height,w:Math.max(8,item.width*width),h:height*1.2};
+  // 글자 높이를 잴 수 없으면(브라우저 밖) 기준선 위로 글자 크기만큼, 아래로 0.2만큼 잡는다.
+  return up+down>0?{page:piece.page,x,y:y-up*height,w:item.width*width,h:(up+down)*height}:{page:piece.page,x,y:y-height,w:item.width*width,h:height*1.2};
+}
+// start부터 비교용 글자 length개의 위치. 글꼴이 바뀌어(기울임 등) 나뉜 글 조각은 같은 줄 상자 하나로 합치고, 줄이 바뀌면 줄마다 상자를 둔다.
+// 첫 줄 상자를 {x,y,w,h}로, 같은 페이지의 줄 상자 전부를 lines로 돌려준다. 다음 페이지로 넘어간 부분은 표시하지 않는다.
+function spotAt(index,start,length){
+  const last=Math.min(start+length,index.text.length)-1,lines=[];
+  for(let i=start;i<=last;){
+    const owner=index.owner[i];let j=i;while(j<last&&index.owner[j+1]===owner)j++;
+    const r=rectOf(index.pieces[owner],index.at[i],index.at[j]+1),prev=lines.at(-1);
+    if(prev&&prev.page===r.page&&Math.abs(prev.y-r.y)<r.h/2&&r.x>=prev.x&&r.x-(prev.x+prev.w)<r.h*2){
+      const top=Math.min(prev.y,r.y);prev.w=Math.max(prev.x+prev.w,r.x+r.w)-prev.x;prev.h=Math.max(prev.y+prev.h,r.y+r.h)-top;prev.y=top;
+    }else lines.push(r);
+    i=j+1;
+  }
+  const page=lines[0].page,boxes=lines.filter(r=>r.page===page).map(({x,y,w,h})=>({x,y,w:Math.max(8,w),h}));
+  return {page,...boxes[0],lines:boxes};
 }
 // 목차 밖 본문에서 절 번호(예: 5.2)로 시작하는 제목의 위치. 번호와 제목이 한 조각이면 번호 뒤에 글자가 이어지고, 따로 나뉘면 번호만 있는 조각 뒤에 제목 조각이 온다.
 // 본문 문장 속 `Section 5.2`나 `5.2%`는 조각 첫머리가 번호가 아니거나 뒤에 글자가 없어서 걸리지 않는다.
@@ -93,10 +116,10 @@ function introStart(index){
   return -1;
 }
 
-// keywords: [{term, anchor, section}] → 같은 순서의 위치 {page,x,y,w,h}(배율 1 기준 화면 좌표) 또는 null.
+// keywords: [{term, anchor, section}] → 같은 순서의 위치 {page,x,y,w,h,lines}(배율 1 기준 화면 좌표, lines는 줄마다의 상자) 또는 null.
 export async function locateKeywords(pdf,keywords){
   const index=await buildIndex(pdf),intro=introStart(index);
-  return keywords.map(({term,anchor,section})=>{
+  const found=keywords.map(({term,anchor,section})=>{
     const t=norm(term);if(!t)return null;
     let start=-1;
     const a=norm(anchor),place=a?findAnchor(index,a):-1;
@@ -105,6 +128,10 @@ export async function locateKeywords(pdf,keywords){
     if(start<0&&heading>=0)start=findTerm(index,t,heading);
     if(start<0&&intro>=0)start=findTerm(index,t,intro);
     if(start<0)start=findTerm(index,t);
-    return start<0?null:spotAt(index,start,start===place&&findTerm(index,t,place,place)<0?Math.min(a.length,40):t.length);
+    return start<0?null:[start,start===place&&findTerm(index,t,place,place)<0?Math.min(a.length,40):t.length];
   });
+  // 상자 폭을 실제 글꼴로 재도록, 용어가 있는 페이지의 연산 목록을 받아 pdf.js가 그 페이지 글꼴을 올리게 한다(그리기와 같은 연산 목록이라 다시 계산하지 않는다).
+  const pages=[...new Set(found.filter(Boolean).map(([start])=>index.pieces[index.owner[start]].page))];
+  try{await Promise.all(pages.map(async n=>(await pdf.getPage(n)).getOperatorList?.()));await document.fonts?.ready}catch{}
+  return found.map(f=>f&&spotAt(index,...f));
 }

@@ -167,6 +167,20 @@ export function postgresPaperRoutes(app,pool,root) {
       res.status(201).json(await addPdf(req.userId,temp,`arXiv ${id}`,id,metadata,source));
     }catch(error){res.status(400).json({error:error.message});}
   });
+  // 공유 링크(/shared/:versionId): 공용 DB의 arXiv 판본을 가리킬 뿐이다. 받은 사람은 제목을 보고 자기 서재에 추가하며, PDF와 공용 요약·번역은 그 판본에서 그대로 쓴다.
+  // 업로드·웹 캡처 판본은 개인 데이터라 열지 않는다(404). 공유한 사람의 필기·하이라이트·메모·대화는 판본이 아니라 그 사람의 서재 항목에 있으므로 따라가지 않는다.
+  const sharedVersion=(c,id)=>isId(id)?c.query(`SELECT v.id,v.work_id,w.title,(SELECT wi.value FROM work_identifiers wi WHERE wi.work_id=v.work_id AND wi.kind='arxiv' ORDER BY wi.value LIMIT 1) AS arxiv_id
+    FROM versions v JOIN works w ON w.id=v.work_id WHERE v.id=$1 AND v.origin='arxiv'`,[id]).then(r=>r.rows[0]):null;
+  app.get('/api/shared/:versionId',async(req,res)=>{
+    const v=await sharedVersion(pool,req.params.versionId);if(!v)return res.sendStatus(404);
+    const mine=(await pool.query('SELECT id FROM library_items WHERE user_id=$1 AND version_id=$2 AND deleted_at IS NULL ORDER BY created_at LIMIT 1',[req.userId,v.id])).rows[0];
+    res.json({title:v.title,arxivId:v.arxiv_id,itemId:mine?.id||null});
+  });
+  app.post('/api/shared/:versionId',async(req,res)=>{
+    const itemId=await inTransaction(pool,async c=>{await lockCatalog(c);const v=await sharedVersion(c,req.params.versionId);return v&&addToLibrary(c,req.userId,v,{arxivId:v.arxiv_id,metaTitle:v.title,title:v.arxiv_id?`arXiv ${v.arxiv_id}`:'공유받은 논문'})});
+    if(!itemId)return res.sendStatus(404);
+    res.status(201).json(withoutSource(await getPaper(pool,req.userId,itemId)));
+  });
   app.post('/api/reading-list',async(req,res)=>{
     const workId=String(req.body.workId||'');if(!isId(workId))return res.status(400).json({error:'논문을 확인해 주세요.'});
     // Only registry works with OpenAlex metadata are public.

@@ -751,6 +751,7 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
     if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
     if(path.endsWith('/ink')){if(method==='GET')return route.fulfill({json:strokes});if(fail){fail=false;return route.fulfill({status:500,json:{error:'failed'}})}const {id,page,points,color,width,tool}=route.request().postDataJSON(),stroke={id,page,points,color,width,tool};strokes.push(stroke);return route.fulfill({json:stroke})}
     if(path.startsWith('/api/ink/')&&method==='DELETE'){const i=strokes.findIndex(s=>s.id===path.split('/').pop());if(i>=0)strokes.splice(i,1);return route.fulfill({status:204})}
+    if(path.endsWith('/ink/replace')){const {remove,add}=route.request().postDataJSON();for(const id of remove)strokes.splice(strokes.findIndex(s=>s.id===id),1);strokes.push(...add);return route.fulfill({status:204})}
     const paper={id:'1',title:'Fixture',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
     return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1'?paper:path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[]});
   });
@@ -758,16 +759,56 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
   await page.getByRole('button',{name:'필기',exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),true);
   assert.equal(await page.getByRole('button',{name:'영역을 골라 설명'}).isDisabled(),true);
-  await page.getByRole('button',{name:'빨강 펜'}).click();await page.getByRole('button',{name:'굵기 3'}).click();
+  await page.getByRole('button',{name:'빨강 펜'}).click();await page.getByRole('button',{name:'굵기 5'}).click();
   const draw=async (a,b)=>page.locator('#page-1 .pdf-ink').evaluate((el,{a,b})=>{const r=el.getBoundingClientRect(),send=(type,p)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:1,pointerType:'pen',pressure:type==='pointerup'?0:.7,button:0,buttons:type==='pointerup'?0:1,clientX:r.left+r.width*p[0],clientY:r.top+r.height*p[1]}));el.parentElement.setPointerCapture=()=>{};send('pointerdown',a);send('pointermove',b);send('pointerup',b)},{a,b});
   await draw([.2,.2],[.3,.3]);
   await page.getByRole('button',{name:'필기 저장 재시도'}).click();await page.waitForFunction(()=>!document.body.textContent.includes('필기 저장 재시도'));assert.equal(strokes.length,1);assert.equal(strokes[0].color,'#d32f2f');assert.equal(strokes[0].width,5);assert.ok(strokes[0].points.every(p=>Math.abs(p[2]-.7)<.001));
+  // PDF에 펜을 대면 도구 창이 접히고, 툴바의 필기 버튼으로 다시 펼친다.
+  assert.equal(await page.getByRole('group',{name:'필기 도구'}).count(),0);await page.getByRole('button',{name:'필기 도구 펼치기'}).click();
+  // 필압을 끄면 같은 선(압력 0.7)이 기준 굵기로 다시 그려진다.
+  const penLine=page.locator('#page-1 .pdf-ink .ink-line').first(),withPressure=await penLine.getAttribute('d');
+  await page.getByRole('button',{name:'필압'}).click();assert.notEqual(await penLine.getAttribute('d'),withPressure);await page.getByRole('button',{name:'필압'}).click();assert.equal(await penLine.getAttribute('d'),withPressure);
+  // 즐겨 쓰는 펜: 현재 펜(빨강, 굵기 5)을 저장하면 툴바에 생기고, 다른 도구에서 누르면 그 펜으로 돌아온다. 오른쪽 클릭하면 지운다.
+  await page.getByRole('button',{name:'현재 펜 저장'}).click();assert.equal(await page.getByRole('button',{name:'현재 펜 저장'}).isDisabled(),true);
+  const favorite=page.getByRole('button',{name:'즐겨 쓰는 펜 1, 굵기 5'});assert.equal(await favorite.getAttribute('aria-pressed'),'true');
+  await page.getByRole('button',{name:'형광펜',exact:true}).click();assert.equal(await favorite.getAttribute('aria-pressed'),'false');
+  await favorite.click();assert.equal(await page.getByRole('button',{name:'빨강 펜'}).getAttribute('aria-pressed'),'true');assert.equal(await page.getByRole('button',{name:'굵기 5',exact:true}).getAttribute('aria-pressed'),'true');
+  await favorite.click({button:'right'});await favorite.waitFor({state:'detached'});
   await page.getByRole('button',{name:'형광펜',exact:true}).click();await page.getByRole('button',{name:'분홍 형광펜'}).click();await draw([.2,.4],[.3,.4]);await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);await page.waitForTimeout(100);assert.equal(strokes.length,2);assert.equal(strokes[1].tool,'highlighter');
-  await page.getByRole('button',{name:'필기 실행 취소'}).click();await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===1);assert.equal(strokes.length,1);
-  await page.getByRole('button',{name:'필기 다시 실행'}).click();await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);assert.equal(strokes.length,2);
-  await page.reload();await page.locator('#page-1 .ink-line').first().waitFor();assert.equal(await page.locator('#page-1 .ink-line[opacity="0.32"]').count(),1);
+  await page.keyboard.press('Control+z');await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===1);assert.equal(strokes.length,1);
+  await page.keyboard.press('Control+Shift+z');await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);assert.equal(strokes.length,2);
+  await page.reload();await page.locator('#page-1 .ink-line').first().waitFor({state:'attached'});// 형광펜은 텍스트 하이라이트와 같은 색으로 글자 뒤 층(.pdf-ink-marker)에 그린다.
+  assert.equal(await page.locator('#page-1 .pdf-ink-marker .ink-line').count(),1);assert.equal(await page.locator('#page-1 .pdf-ink-marker .ink-line').getAttribute('fill'),'#f3a4cf');
   await page.getByRole('button',{name:'필기',exact:true}).click();await page.getByRole('button',{name:'지우개',exact:true}).click();await draw([.25,.1],[.25,.5]);await page.waitForFunction(()=>!document.querySelector('#page-1 .ink-line'));assert.equal(strokes.length,0);
-  await page.getByRole('button',{name:'필기 닫기'}).click();assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),false);
+  // 그은 채 멈추면 시작점부터 직선이 되고, 이후 움직임은 끝점만 옮긴다.
+  const pen=(type,p,buttons)=>page.locator('#page-1 .pdf-ink').evaluate((el,{type,p,buttons})=>{const r=el.getBoundingClientRect();el.parentElement.setPointerCapture=()=>{};el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:2,pointerType:'pen',pressure:buttons?.5:0,button:type==='pointermove'?-1:buttons&2?2:0,buttons,clientX:r.left+r.width*p[0],clientY:r.top+r.height*p[1]}))},{type,p,buttons});
+  await page.getByRole('button',{name:'필기 도구 펼치기'}).click();await page.getByRole('button',{name:'펜',exact:true}).click();
+  await pen('pointerdown',[.1,.6],1);for(const p of [[.15,.65],[.2,.6],[.3,.62]])await pen('pointermove',p,1);await page.waitForTimeout(700);await pen('pointermove',[.4,.6],1);await pen('pointerup',[.4,.6],0);
+  await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===1);await page.waitForTimeout(100);
+  assert.equal(strokes.length,1);assert.equal(strokes[0].points.length,2);assert.deepEqual(strokes[0].points.map(p=>p.slice(0,2).map(v=>Math.round(v*100))),[[10,60],[40,60]]);
+  // 펜 옆 버튼(S펜)을 누른 채 그으면 펜 모드에서도 지우개로 동작하고, 저장되는 선이 없다.
+  await pen('pointerdown',[.25,.5],3);await pen('pointermove',[.25,.7],3);await pen('pointerup',[.25,.7],2);
+  await page.waitForFunction(()=>!document.querySelector('#page-1 .ink-line'));await page.waitForTimeout(100);assert.equal(strokes.length,0);
+  // 올가미: 선 하나를 둘러 고르고, 색 바꾸기·옮기기·크기 조절·복사·붙여 넣기·지우기를 하고 실행 취소로 되돌린다.
+  const drawPen=async(...pts)=>{await pen('pointerdown',pts[0],1);for(const p of pts.slice(1))await pen('pointermove',p,1);await pen('pointerup',pts.at(-1),0)};
+  const ink=()=>page.waitForTimeout(150),stroke=()=>strokes.find(s=>s.tool==='pen'&&s.points[0][1]<.5),box=s=>[Math.min(...s.points.map(p=>p[0])),Math.min(...s.points.map(p=>p[1])),Math.max(...s.points.map(p=>p[0])),Math.max(...s.points.map(p=>p[1]))];
+  await drawPen([.1,.2],[.15,.22],[.2,.25]);await drawPen([.6,.6],[.65,.62],[.7,.65]);await ink();assert.equal(strokes.length,2);
+  await page.getByRole('button',{name:'필기 도구 펼치기'}).click();await page.getByRole('button',{name:'올가미'}).click();
+  await drawPen([.05,.15],[.3,.15],[.3,.3],[.05,.3]);const bar=page.getByRole('toolbar',{name:'고른 필기'});await bar.waitFor();
+  await bar.getByRole('button',{name:'고른 펜 선 초록'}).click();await ink();assert.equal(strokes.length,2);assert.equal(stroke().color,'#15803d');
+  const before=box(stroke());await drawPen([.15,.22],[.2,.27],[.25,.32]);await ink();const after=box(stroke());
+  assert.ok(Math.abs(after[0]-before[0]-.1)<.002&&Math.abs(after[1]-before[1]-.1)<.002,`${before} → ${after}`);
+  const width=stroke().width;await drawPen([after[2],after[3]],[after[2]+.05,after[3]+.04],[after[2]+.1,after[3]+.08]);await ink();assert.ok(stroke().width>width*1.3,`${width} → ${stroke().width}`);assert.ok(Math.abs(box(stroke())[0]-after[0])<.002);
+  // Esc는 먼저 선택만 푼다(필기 모드는 유지).
+  await page.keyboard.press('Escape');await bar.waitFor({state:'detached'});assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),true);
+  await drawPen([.02,.02],[.5,.02],[.5,.5],[.02,.5]);await bar.waitFor();
+  await page.keyboard.press('Control+c');await page.keyboard.press('Control+v');await ink();assert.equal(strokes.length,3);
+  await page.keyboard.press('Delete');await ink();assert.equal(strokes.length,2);
+  await page.keyboard.press('Control+z');await ink();assert.equal(strokes.length,3);await page.keyboard.press('Control+z');await ink();assert.equal(strokes.length,2);
+  // Esc: 도구 창이 열려 있으면 접고, 접힌 상태에서 한 번 더 누르면 필기 모드를 끝낸다.
+  await page.getByRole('button',{name:'필기 도구 펼치기'}).click();await page.getByRole('group',{name:'필기 도구'}).waitFor();
+  await page.keyboard.press('Escape');await page.getByRole('group',{name:'필기 도구'}).waitFor({state:'detached'});assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),true);
+  await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('.pdf-ink.editing'));assert.equal(await page.getByRole('button',{name:'문서 검색'}).isDisabled(),false);
   await page.getByRole('button',{name:'배율 자동'}).click();await page.getByRole('menuitemradio',{name:'400%'}).click();await page.waitForFunction(()=>document.querySelector('#page-1').getBoundingClientRect().width>612*3.9);
 });
 
@@ -888,4 +929,24 @@ test('PDF selection delayed summary does not replace the newly opened paper summ
  await page.evaluate(()=>{history.pushState({},'', '/paper/2');dispatchEvent(new PopStateEvent('popstate'))});
  await page.getByText('새로운 B 요약',{exact:false}).first().waitFor();release();
  await page.waitForTimeout(200);assert.equal(await page.getByText('오래된 A 요약',{exact:false}).count(),0);assert.ok(await page.getByText('새로운 B 요약',{exact:false}).count());
+});
+
+test('shared paper link is copied only for public arXiv papers and lets the receiver add it to their library',async t=>{
+  const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());
+  const context=await browser.newContext({viewport:{width:1280,height:800}}),base=`http://127.0.0.1:${server.httpServer.address().port}`;await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:base});
+  const page=await context.newPage(),version='22222222-3333-4444-8555-666666666666',papers={1:{origin:'arxiv',shared_version_id:version},2:{origin:'upload',shared_version_id:'33333333-3333-4444-8555-666666666666'}},adds=[];
+  await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname,method=route.request().method(),id=path.split('/')[3];
+    if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
+    if(path===`/api/shared/${version}`){if(method==='POST'){adds.push(version);return route.fulfill({status:201,json:{id:'7',title:'Shared title',has_pdf:true}})}return route.fulfill({json:{title:'Shared title',arxivId:'2101.00001',itemId:null}})}
+    return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/me/preferences'?{'reader.panel':'info','reader.open':true}:/^\/api\/papers\/\d$/.test(path)?{id,title:`Paper ${id}`,has_pdf:true,rating:0,note:'',text:'',created_at:'2026-01-01',...papers[id]}
+      :path.endsWith('/organization')?{folders:[],tags:[]}:path.endsWith('/summary')?{short_summary:'',summary:'',keywords:[]}:path==='/api/config'?{ai:false}:[]})});
+  // 공용 arXiv 논문은 공유 링크를 복사하고, 직접 올린 PDF에는 버튼이 없다.
+  await page.goto(`${base}/paper/1`);const panel=page.locator('.assistant-panel .paper-details');await panel.waitFor();
+  await panel.getByRole('button',{name:'공유 링크 복사'}).click();await panel.getByRole('button',{name:'링크를 복사했습니다'}).waitFor();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),`${base}/shared/${version}`);
+  await page.goto(`${base}/paper/2`);await panel.waitFor();await panel.getByRole('textbox',{name:'제목'}).waitFor();assert.equal(await panel.getByRole('button',{name:'공유 링크 복사'}).count(),0);
+  // 받은 사람은 제목을 보고 자기 서재에 추가한 뒤 바로 연다.
+  await page.goto(`${base}/shared/${version}`);await page.getByRole('heading',{name:'Shared title'}).waitFor();
+  await page.getByRole('button',{name:'내 서재에 추가하고 열기'}).click();await page.waitForURL(`${base}/paper/7`);assert.deepEqual(adds,[version]);
 });
