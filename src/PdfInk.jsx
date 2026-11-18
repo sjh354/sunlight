@@ -16,6 +16,11 @@ function inkCursor(mode,color){const [paths,x,y]=CURSORS[mode]||CURSORS.pen,draw
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="-2 -2 28 28">${draw('#fff',4.5)}${draw('#1f2937',1.6,mode==='erase'?'':color)}</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${x} ${y}, crosshair`}
 
+// 형광펜 색은 텍스트 하이라이트(style.css의 .highlight-group 색)와 같다. 예전 형광펜 색으로 저장된 선은 짝이 되는 새 색으로 그린다.
+export const MARKER_COLORS=[['노랑','#ffdd4a'],['분홍','#f3a4cf'],['초록','#7ee2a2'],['파랑','#82b9ff'],['보라','#c3a3f7']];
+const OLD_MARKER={'#ffdc00':'#ffdd4a','#ff70b4':'#f3a4cf','#54d68a':'#7ee2a2','#59b8ff':'#82b9ff','#b995ff':'#c3a3f7'};
+export const markerColor=color=>OLD_MARKER[String(color).toLowerCase()]||color;
+
 export default function PdfInk({page,strokes,mode,style,onSave,onErase}){
   const [draft,setDraft]=useState(null),[cursor,setCursor]=useState(null),active=useRef(null),draftPath=useRef(null),frame=useRef(0),svg=useRef(null);
   useEffect(()=>()=>{if(frame.current)cancelAnimationFrame(frame.current)},[]);
@@ -40,10 +45,12 @@ export default function PdfInk({page,strokes,mode,style,onSave,onErase}){
   function end(e){if(active.current?.id!==e.pointerId)return;const stroke=active.current;active.current=null;clearTimeout(stroke.timer);if(frame.current)cancelAnimationFrame(frame.current);frame.current=0;setDraft(null);if(stroke.mode!=='erase')onSave(page,stroke.points,stroke.style)}
   function leave(){setCursor(null)}
   useEffect(()=>{const el=svg.current?.parentElement;if(!el||!mode)return;el.style.setProperty('--ink-cursor',inkCursor(mode,style.color));el.addEventListener('pointerdown',down);el.addEventListener('pointermove',move);el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);el.addEventListener('pointerleave',leave);return()=>{el.removeEventListener('pointerdown',down);el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',end);el.removeEventListener('pointercancel',end);el.removeEventListener('pointerleave',leave);el.style.removeProperty('--ink-cursor')}},[mode,style,strokes,onSave,onErase]);
-  const line=(points,style,ref)=> <path ref={ref} className="ink-line" d={path(points)} stroke={style.color||'#17365d'} strokeWidth={style.width||3} opacity={style.tool==='highlighter'?.32:1}/>;
-  return <svg ref={svg} className={'pdf-ink'+(mode?' editing':'')} viewBox="0 0 1000 1000" preserveAspectRatio="none">
-    {strokes.filter(s=>s.page===page).map(s=><g key={s.id}>{line(s.points,s)}</g>)}
-    {draft&&line(draft.points,draft.style,draftPath)}
+  const marker=s=>s.tool==='highlighter',line=(points,style,ref)=> <path ref={ref} className="ink-line" d={path(points)} stroke={marker(style)?markerColor(style.color):style.color||'#17365d'} strokeWidth={style.width||3}/>;
+  const own=strokes.filter(s=>s.page===page),layer=highlighter=><>{own.filter(s=>marker(s)===highlighter).map(s=><g key={s.id}>{line(s.points,s)}</g>)}{draft&&marker(draft.style)===highlighter&&line(draft.points,draft.style,draftPath)}</>;
+  // 형광펜은 텍스트 하이라이트처럼 글자 뒤 층에 곱하기로 섞어 칠하고, 층 전체에 투명도를 줘서 겹쳐도 진해지지 않게 한다.
+  return <><svg className="pdf-ink-marker" viewBox="0 0 1000 1000" preserveAspectRatio="none">{layer(true)}</svg>
+  <svg ref={svg} className={'pdf-ink'+(mode?' editing':'')} viewBox="0 0 1000 1000" preserveAspectRatio="none">
+    {layer(false)}
     {cursor&&<ellipse cx={cursor.x} cy={cursor.y} rx={cursor.rx} ry={cursor.ry} fill="#64748b55" stroke="#64748b" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
-  </svg>;
+  </svg></>;
 }
