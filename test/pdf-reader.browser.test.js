@@ -767,6 +767,12 @@ test('PDF selection reader pen strokes save, survive reload, and can be erased',
   // 필압을 끄면 같은 선(압력 0.7)이 기준 굵기로 다시 그려진다.
   const penLine=page.locator('#page-1 .pdf-ink .ink-line').first(),withPressure=await penLine.getAttribute('d');
   await page.getByRole('button',{name:'필압'}).click();assert.notEqual(await penLine.getAttribute('d'),withPressure);await page.getByRole('button',{name:'필압'}).click();assert.equal(await penLine.getAttribute('d'),withPressure);
+  // 즐겨 쓰는 펜: 현재 펜(빨강, 굵기 5)을 저장하면 툴바에 생기고, 다른 도구에서 누르면 그 펜으로 돌아온다. 오른쪽 클릭하면 지운다.
+  await page.getByRole('button',{name:'현재 펜 저장'}).click();assert.equal(await page.getByRole('button',{name:'현재 펜 저장'}).isDisabled(),true);
+  const favorite=page.getByRole('button',{name:'즐겨 쓰는 펜 1, 굵기 5'});assert.equal(await favorite.getAttribute('aria-pressed'),'true');
+  await page.getByRole('button',{name:'형광펜',exact:true}).click();assert.equal(await favorite.getAttribute('aria-pressed'),'false');
+  await favorite.click();assert.equal(await page.getByRole('button',{name:'빨강 펜'}).getAttribute('aria-pressed'),'true');assert.equal(await page.getByRole('button',{name:'굵기 5',exact:true}).getAttribute('aria-pressed'),'true');
+  await favorite.click({button:'right'});await favorite.waitFor({state:'detached'});
   await page.getByRole('button',{name:'형광펜',exact:true}).click();await page.getByRole('button',{name:'분홍 형광펜'}).click();await draw([.2,.4],[.3,.4]);await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);await page.waitForTimeout(100);assert.equal(strokes.length,2);assert.equal(strokes[1].tool,'highlighter');
   await page.keyboard.press('Control+z');await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===1);assert.equal(strokes.length,1);
   await page.keyboard.press('Control+Shift+z');await page.waitForFunction(()=>document.querySelectorAll('#page-1 .ink-line').length===2);assert.equal(strokes.length,2);
