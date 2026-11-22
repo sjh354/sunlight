@@ -82,7 +82,7 @@ API 키 없이 피인용 500회 이상의 arXiv 논문과 그중 5편 이상이 
 
 처음 설정할 때 `./scripts/ci.sh init-key`로 이 PC의 서명 키를 만들고 공개 키 파일을 커밋합니다. 개인 키는 `~/.config/sunlight/local-ci/`에만 보관합니다. 검사 컨테이너에는 개인 키와 GitHub 인증을 전달하지 않습니다. 기록은 PC의 실행 결과 선언이며 독립적인 실행 증명은 아닙니다.
 
-GitHub Actions는 PR의 병합 결과와 서명된 기록을 비교합니다. `main`에서는 같은 이미지를 재빌드하지 않고 커밋 SHA 태그로 연결한 뒤 기존 infra에 배포를 요청합니다. 소스·권한·정책·이미지 digest가 다르면 검증이 실패합니다. main에 다른 변경이 들어와 PR의 병합 결과가 바뀌었다면 작업 브랜치에 반영하고 로컬 CI를 다시 실행합니다. 게시만 실패한 경우 `./scripts/ci.sh publish`로 재시도합니다. 검사 기록과 로그는 Git에서 제외된 `build/local-ci/`에 남습니다. `.github/ci-policy.json`의 `source_exclude`에 지정한 `planning/`만 바뀐 변경은 소스 해시에 포함되지 않으며 Actions 검증·배포도 실행되지 않으므로 로컬 CI가 필요 없습니다.
+GitHub Actions는 PR의 병합 결과와 서명된 기록을 비교합니다. `main`에서는 같은 이미지를 재빌드하지 않고 커밋 SHA 태그로 연결한 뒤 기존 infra에 배포를 요청합니다. 소스·권한·정책·이미지 digest가 다르면 검증이 실패합니다. main에 다른 변경이 들어와 PR의 병합 결과가 바뀌었다면 작업 브랜치에 반영하고 로컬 CI를 다시 실행합니다. 게시만 실패한 경우 `./scripts/ci.sh publish`로 재시도합니다. 검사 기록과 로그는 Git에서 제외된 `build/local-ci/`에 남습니다. `source_exclude`의 `planning/`는 기존 소스 해시 제외 설정입니다. CI 생략 여부는 아래 문서 전용 변경 규칙으로 판별합니다.
 
 ## Docker 배포
 
@@ -91,3 +91,13 @@ GitHub Actions는 PR의 병합 결과와 서명된 기록을 비교합니다. `m
 저장된 전체 수집 파일로 arXiv 대조나 원문 요청 없이 OpenAlex 인용 관계와 공통 인용 대상 메타데이터를 적재하려면 DB 마이그레이션 후 `node scripts/load-openalex-graph.mjs`를 실행합니다. 수집 파일의 DOI도 공용 식별자로 저장되어, DOI로 확인된 업로드 논문이 같은 OpenAlex 논문과 합쳐집니다.
 
 기존 DB는 `node server/db/migrate.js catalog-migration.sql registry-migration.sql`로 공용 논문 레지스트리로 이관합니다. 자동 배포는 백업 후 이 명령을 한 번 실행합니다. 수집 작업이 실행 중이면 이관을 거부하므로 먼저 중지하세요. 이관은 한 트랜잭션으로 실행되며, 운영 규모의 합성 데이터(논문 약 6만 편, 인용 관계 약 148만 건)로 개발 환경에서 측정했을 때 약 30초가 걸렸습니다. 그동안 논문·서재 테이블이 잠겨 요청이 대기합니다. 이전 `catalog_*` 테이블은 이관 후 사용하지 않지만 삭제하지 않고 남겨 둡니다. 전체 기존 수집에서 원문만 생략하려면 `node scripts/run-catalog-keyless.mjs --skip-sources`를 사용합니다. 식별 확인 큐 테이블은 `node server/db/migrate.js identity-migration.sql`로 추가하며 자동 배포가 같은 백업 뒤 한 번 실행합니다. 이미 식별자 없이 저장된 업로드는 이때 큐에 들어갑니다.
+
+## 문서만 변경한 경우의 CI
+
+문서 전용 변경은 `.github/ci-docs.json`에 지정한 안내 파일과 문서 디렉터리의
+`.md`, `.txt`, `.rst`, `.adoc` 파일만 바뀐 경우입니다. `scripts/ci_changes.py`가
+변경 범위를 먼저 확인하며, 문서만 바뀌면 로컬 CI·이미지 게시·자동 배포를 생략합니다.
+GitHub에서는 가벼운 변경 분류만 실행합니다. 코드와 섞인 변경, 실행 권한·심볼릭 링크 변경,
+기준 커밋을 확인할 수 없는 변경은 전체 CI를 실행합니다. 정책 게시 원고·블로그 글·
+`requirements.txt`·`robots.txt` 등 실행·게시 입력은 문서 제외 목록에 넣지 않습니다.
+수동 workflow 실행과 정기 보안 검사는 그대로 실행합니다.
