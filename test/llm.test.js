@@ -37,3 +37,17 @@ test('structured responses parse only the final message and failures log the out
   output=[{type:'reasoning',summary:[]},message(summary('본문')+'추가','final_answer')];await assert.rejects(call(),/not JSON.*output=\[reasoning, message:final_answer:\d+\]/);
  }finally{if(previous.key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=previous.key;if(previous.url===undefined)delete process.env.OPENAI_BASE_URL;else process.env.OPENAI_BASE_URL=previous.url;await new Promise(r=>server.close(r))}
 });
+
+test('only folder background submissions request the eight hour Standard window and retrieval parses final output',async()=>{
+ const {submitFolderBackground,retrieveFolderBackground,readLlmResponse}=await import('../server/llm/client.js');
+ const requests=[];
+ const server=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;requests.push({method:req.method,url:req.url,body:body&&JSON.parse(body)});res.setHeader('content-type','application/json');res.end(JSON.stringify(req.method==='POST'?{id:'resp_bg',status:'queued'}:{id:'resp_bg',status:'completed',output:[{type:'message',content:[{type:'output_text',text:'{"results":[]}'}]}]}))});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const before={OPENAI_API_KEY:process.env.OPENAI_API_KEY,OPENAI_BASE_URL:process.env.OPENAI_BASE_URL};
+ Object.assign(process.env,{OPENAI_API_KEY:'test',OPENAI_BASE_URL:`http://127.0.0.1:${server.address().port}/v1`});
+ try{
+  assert.equal((await submitFolderBackground({input:'논문',format:{type:'json_object'},maxOutputTokens:100})).id,'resp_bg');
+  assert.equal(requests[0].body.background,true);assert.deepEqual(requests[0].body.background_options,{completion_window:'8h'});assert.equal(requests[0].body.service_tier,'default');assert.equal(requests[0].body.store,false);
+  assert.deepEqual(readLlmResponse(await retrieveFolderBackground('resp_bg'),true),{results:[]});assert.equal(requests[1].method,'GET');assert.equal(requests[1].url,'/v1/responses/resp_bg');
+ }finally{for(const [k,v] of Object.entries(before))if(v===undefined)delete process.env[k];else process.env[k]=v;await new Promise(r=>server.close(r))}
+});

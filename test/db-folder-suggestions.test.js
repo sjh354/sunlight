@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import express from 'express';
@@ -10,7 +10,7 @@ import pg from 'pg';
 import {applySchema} from '../server/db/schema.js';
 import {postgresLibraryRoutes} from '../server/db/library-routes.js';
 import {postgresPaperRoutes} from '../server/db/paper-routes.js';
-import {buildRequest,folderSuggestionRoutes,runFolderSuggestions} from '../server/db/folder-suggestions.js';
+import {buildRequest,folderSuggestionRoutes,runFolderSuggestions,collectFolderSuggestions} from '../server/db/folder-suggestions.js';
 
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
 
@@ -47,9 +47,9 @@ test('PostgreSQL folder suggestions run once per unfiled paper and follow accept
   // 하루 한 번 작업: 폴더가 있는 사용자의 휴지통 밖 미분류 논문(읽을 목록 포함)만 보낸다. 폴더가 없는 다른 계정은 건너뛴다.
   const requests=[];const answer=parsed=>request=>{requests.push(request);return parsed(request)};
   let result=await runFolderSuggestions(pool,{call:answer(()=>({results:[{paper:'p1',folder:'f2',reason:'Vision 논문을 인용함'},{paper:'p2',folder:'none',reason:'맞는 폴더 없음'}]}))});
-  assert.deepEqual(result,{users:1,papers:2});assert.equal(requests.length,1);
+  assert.deepEqual(result,{users:1,papers:2});assert.equal(requests.length,1);assert.match(requests[0].input,/기존 분류 예시 f2:.*Filed paper/);
   assert.match(requests[0].input,/p1 제목: Cites filed paper\n  내용: A study of image models\n  인용 힌트: f2 폴더 논문 1편과 인용 관계\np2 제목: Reading list paper/);
-  assert.doesNotMatch(requests[0].input,/Trashed|Other account|Filed paper\n/);
+  assert.doesNotMatch(requests[0].input,/Trashed|Other account/);
   // 기록이 생긴 논문은 다시 보내지 않는다("맞는 폴더 없음" 포함).
   result=await runFolderSuggestions(pool,{call:answer(()=>{throw Error('should not be called')})});assert.deepEqual(result,{users:0,papers:0});
 
@@ -86,12 +86,14 @@ test('PostgreSQL folder suggestions run once per unfiled paper and follow accept
   assert.deepEqual(await runFolderSuggestions(pool,{call:never,dryRun:true,redo:['none','pending','dismissed'],userId:other}),{users:0,papers:0,perUser:[]});
 
   // 다시 제안 받기: 사용자 한도로 그 논문 하나만 요청하고, 거절했던 논문이나 "맞는 폴더 없음"이던 논문도 받을 수 있다.
-  openai=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;const sent=JSON.parse(body);assert.match(sent.input,/p1 제목: Reading list paper/);assert.deepEqual(sent.text.format.schema.properties.results.items.properties.folder.enum,['f1','f2','none']);
+  openai=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;const sent=JSON.parse(body);assert.match(sent.input,/p1 제목: Reading list paper/);assert.equal(sent.background,undefined);assert.deepEqual(sent.text.format.schema.properties.results.items.properties.folder.enum,['f1','f2','none']);
    res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'r',object:'response',status:'completed',usage:{input_tokens:1000,output_tokens:100},output:[{id:'m',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',annotations:[],text:JSON.stringify({results:[{paper:'p1',folder:'f1',reason:'연구 일반'}]})}]}]}))});
   await new Promise(r=>openai.listen(0,'127.0.0.1',r));
   Object.assign(process.env,{SUNLIGHT_AI:'true',OPENAI_API_KEY:'sk-server',OPENAI_BASE_URL:`http://127.0.0.1:${openai.address().port}/v1`});
+  const pendingJob=randomUUID();await pool.query('INSERT INTO folder_suggestion_jobs(id,user_id,folder_ids,item_ids,response_id) VALUES($1,$2,$3,$4,$5)',[pendingJob,user,[research,vision],[reading],'resp_pending']);
   const paid=await call(`/api/papers/${reading}/folder-suggestion`,'POST',{});assert.equal(paid.status,200);assert.deepEqual(await paid.json(),{folderId:research,reason:'연구 일반'});
   assert.deepEqual(await suggestion(reading),{folderId:research,reason:'연구 일반'});
+  await pool.query('DELETE FROM folder_suggestion_jobs WHERE id=$1',[pendingJob]);
   assert.ok((await pool.query('SELECT credits FROM ai_daily_usage WHERE user_id=$1',[user])).rows[0].credits>0);
   // 폴더가 있는 논문은 다시 제안 받을 수 없다.
   assert.equal((await call(`/api/papers/${filed}/folder-suggestion`,'POST',{})).status,404);
@@ -102,4 +104,42 @@ test('PostgreSQL folder suggestions run once per unfiled paper and follow accept
   for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;
   server?.close();openai?.close();await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});rmSync(root,{recursive:true,force:true});
  }
+});
+
+test('background folder jobs survive restart, reserve papers and preserve manual decisions',{skip:!url},async()=>{
+ const name=`sunlight_folder_background_${process.pid}`,admin=new pg.Client({connectionString:url}),target=new URL(url);target.pathname=`/${name}`;
+ let pool;
+ try{
+  await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);await pool.query(readFileSync(new URL('../server/db/folder-background-migration.sql',import.meta.url),'utf8'));
+  const [user,other,folder,otherFolder]=Array.from({length:4},()=>randomUUID());
+  await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2),($3,$4)',[user,'a'.repeat(64),other,'b'.repeat(64)]);
+  await pool.query('INSERT INTO folders(id,user_id,name) VALUES($1,$2,$3),($4,$5,$6)',[folder,user,'Project A',otherFolder,other,'Private']);
+  const add=async(title,owner=user)=>{const work=randomUUID(),item=randomUUID();await pool.query('INSERT INTO works(id,title) VALUES($1,$2)',[work,title]);await pool.query('INSERT INTO library_items(id,user_id,work_id,title,in_reading_list) VALUES($1,$2,$3,$4,true)',[item,owner,work,title]);return item};
+  const example=await add('Learning robot control'),privateExample=await add('Other user secret',other),trash=await add('Trashed example');
+  for(const [item,fid,owner] of [[example,folder,user],[privateExample,otherFolder,other],[trash,folder,user]])await pool.query('INSERT INTO paper_folders(library_item_id,folder_id,user_id) VALUES($1,$2,$3)',[item,fid,owner]);
+  await pool.query('UPDATE library_items SET deleted_at=now() WHERE id=$1',[trash]);
+  for(let i=0;i<6;i++){const item=await add(`Old example ${i}`);await pool.query('UPDATE library_items SET created_at=$2 WHERE id=$1',[item,new Date(Date.UTC(2000,0,i+1))]);await pool.query('INSERT INTO paper_folders(library_item_id,folder_id,user_id) VALUES($1,$2,$3)',[item,folder,user]);}
+  const items=[];for(let i=0;i<5;i++)items.push(await add(`Unfiled ${i}`));
+  let calls=0;
+  const submit=async request=>{calls++;assert.match(request.input,/Learning robot control/);assert.doesNotMatch(request.input,/Other user secret|Trashed example|Old example [01]/);assert.equal((request.input.match(/기존 분류 예시/g)||[]).length,5);return {id:'resp_saved',status:'queued'}};
+  await runFolderSuggestions(pool,{background:true,submit});assert.equal(calls,1);
+  await runFolderSuggestions(pool,{background:true,submit});assert.equal(calls,1);
+  const job=(await pool.query('SELECT * FROM folder_suggestion_jobs')).rows[0];assert.equal(job.response_id,'resp_saved');assert.equal(job.item_ids.length,5);
+  await pool.end();pool=new pg.Pool({connectionString:target.href});
+  await collectFolderSuggestions(pool,{retrieve:async id=>{assert.equal(id,'resp_saved');return {status:'in_progress'}}});assert.equal((await pool.query('SELECT * FROM folder_suggestion_jobs')).rowCount,1);
+  await pool.query('INSERT INTO folder_suggestions(library_item_id,dismissed,reason) VALUES($1,true,$2),($3,false,$4)',[items[1],'manual dismissal',items[2],'manual suggestion']);
+  await pool.query('INSERT INTO paper_folders(library_item_id,folder_id,user_id) VALUES($1,$2,$3)',[items[3],folder,user]);
+  await pool.query('UPDATE library_items SET deleted_at=now() WHERE id=$1',[items[4]]);
+  const completed=async()=>({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({results:job.item_ids.map((id,i)=>({paper:`p${i+1}`,folder:'f1',reason:'background recommendation'}))})}]}]});
+  await collectFolderSuggestions({query:async(sql,args)=>{if(sql.startsWith('INSERT INTO folder_suggestions'))throw Error('temporary database error');return pool.query(sql,args)}},{retrieve:completed});
+  assert.equal((await pool.query('SELECT * FROM folder_suggestion_jobs')).rowCount,1);
+  await collectFolderSuggestions(pool,{retrieve:completed});
+  const saved=(await pool.query('SELECT * FROM folder_suggestions')).rows;assert.equal(saved.length,3);
+  assert.equal(saved.find(r=>r.library_item_id===items[0]).folder_id,folder);assert.equal(saved.find(r=>r.library_item_id===items[1]).dismissed,true);assert.equal(saved.find(r=>r.library_item_id===items[2]).reason,'manual suggestion');
+  assert.equal((await pool.query('SELECT * FROM folder_suggestion_jobs')).rowCount,0);
+  await pool.query('DELETE FROM folder_suggestions WHERE library_item_id=$1',[items[0]]);
+  await runFolderSuggestions(pool,{background:true,submit:async()=>({id:'resp_failed'})});
+  await collectFolderSuggestions(pool,{retrieve:async()=>({status:'failed'})});assert.equal((await pool.query('SELECT * FROM folder_suggestion_jobs')).rowCount,0);
+  await runFolderSuggestions(pool,{background:true,submit:async()=>({id:'resp_delete'})});await pool.query('DELETE FROM library_items WHERE user_id=$1',[user]);await pool.query('DELETE FROM folders WHERE user_id=$1',[user]);await pool.query('DELETE FROM users WHERE id=$1',[user]);assert.equal((await pool.query('SELECT * FROM folder_suggestion_jobs')).rowCount,0);
+ }finally{await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{})}
 });
