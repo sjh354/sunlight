@@ -19,8 +19,8 @@ test('catalogue migration backs up before migration and runs once',{skip:process
   const env={...process.env,PATH:`${bin}:${process.env.PATH}`,SRV_ROOT:srv,INFRA_ROOT:infra,ACTION_LOG:log};
   const run=()=>spawnSync('bash',[resolve('server/deploy/install.sh'),'a'.repeat(40)],{env,encoding:'utf8'});
   const result=run();assert.equal(result.status,0,result.stderr);assert.doesNotMatch(result.stdout+result.stderr,/test-secret/);
-  // Catalogue, identity, metadata, web, ink, ink style, reading list, user settings, folder tree, folder suggestion and saved link migrations share one backup and each runs once.
-  const first='backup\n'+'migrate\n'.repeat(11);
+  // Catalogue, identity, metadata, web, ink, ink style, reading list, user settings, folder tree, folder suggestion, saved link and folder background migrations share one backup and each runs once.
+  const first='backup\n'+'migrate\n'.repeat(12);
   assert.equal(readFileSync(log,'utf8'),first);assert.equal(run().status,0);
   assert.equal(readFileSync(log,'utf8'),first);
   rmSync(join(srv,'state/releases/sunlight/metadata-v1'));assert.equal(run().status,0);
