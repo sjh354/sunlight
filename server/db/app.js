@@ -9,6 +9,7 @@ import {emailHash} from './ai-access.js';
 import {postgresLibraryRoutes} from './library-routes.js';
 import {postgresPaperRoutes} from './paper-routes.js';
 import {postgresSummaryRoute} from './summary-route.js';
+import {readingRoutes} from './reading-routes.js';
 import {postgresAiRoutes} from './ai-routes.js';
 import {catalogRoutes} from './catalog-routes.js';
 import {libraryGraphRoutes} from './library-graph.js';
@@ -48,6 +49,7 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   linkRoutes(app,pool);
   postgresSummaryRoute(app,pool);
   postgresAiRoutes(app,pool);
+  readingRoutes(app,pool,dataRoot);
   userRoutes(app,pool,{dataRoot,onAccountDeleted:subHash=>userIds.delete(subHash)});
   app.use((err,req,res,next)=>{console.error('request failed:',err.code||err.name);res.status(err.code==='LIMIT_FILE_SIZE'?413:400).json({error:err.code==='LIMIT_FILE_SIZE'?'파일 크기는 100MB 이하여야 합니다.':'요청을 처리하지 못했습니다.'});});
   // 계정을 지우면 이 프로세스의 계정 ID 캐시에서도 뺀다. 같은 Google 계정으로 다시 로그인하면 새 계정을 만든다.

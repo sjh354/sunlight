@@ -93,7 +93,6 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   await pool.query("INSERT INTO private_summaries(library_item_id,mode,short_summary,summary) VALUES($1,'demo:v2','private','private summary')",[a.id]);
   assert.equal((await(await call(alice,`/api/papers/${a.id}/summary`,'POST')).json()).summary,'private summary');
   assert.notEqual((await(await call(bob,`/api/papers/${b.id}/summary`,'POST')).json()).summary,'private summary');
-  const translation=await(await call(alice,`/api/papers/${a.id}/layout-translation`,'POST',{page:1,segments:[{id:'s0',text:'A test paper about science.'}]})).json();assert.equal(translation.demo,true);
   const folder=await(await call(alice,'/api/folders','POST',{name:'reading'})).json();
   assert.equal((await call(alice,`/api/papers/${a.id}/organization`,'PUT',{folders:[folder.id],tags:['b','a']})).status,200);
   const [listed]=await(await call(alice,'/api/papers')).json();

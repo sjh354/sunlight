@@ -1,8 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {describeError,presetFingerprint} from '../llm/client.js';
-import {relevantContext,latexSourceContext,figureSourceContext} from '../context.js';
+import {relevantContext,figureSourceContext} from '../context.js';
 import {flattenLatex,prepareLatex} from '../latex.js';
-import {shouldTranslate,protectText,restoreText} from '../../shared/layout.js';
 import {getPaper} from './paper-routes.js';
 import {askModel,accessFailure} from './ai-access.js';
 import {inTransaction} from './transaction.js';
@@ -55,49 +54,5 @@ export function postgresAiRoutes(app,pool) {
       const key=hash({model,version:1,action:'image',image,context,title:p.title,preset:presetFingerprint('image-explanation')});
       const result=await cached(p,key,()=>askModel(pool,{user:req.user,userId:req.userId,feature:'image'},{preset:'image-explanation',maxOutputTokens:1000,input:[{role:'user',content:[{type:'input_text',text:`논문: ${p.title}\n본문 맥락: ${context}`},{type:'input_image',image_url:image,detail:'auto'}]}]}));res.json({demo:false,...result});
     }catch(error){console.error('image explanation failed:',p.id,describeError(error));const failure=accessFailure(error,'이미지 설명을 생성하지 못했습니다.');res.status(failure.status).json({error:failure.error});}
-  });
-  app.post('/api/papers/:id/layout-translation',async(req,res)=>{
-    const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
-    const page=Number(req.body.page),segments=req.body.segments;
-    if(!Number.isSafeInteger(page)||page<1||page>10000||!Array.isArray(segments)||!segments.length||segments.length>300)return res.status(400).json({error:'페이지 또는 번역 영역이 올바르지 않습니다.'});
-    const ids=new Set();let total=0;
-    for(const item of segments){if(!item||typeof item.id!=='string'||!/^s\d+$/.test(item.id)||ids.has(item.id)||typeof item.text!=='string'||!item.text.trim()||item.text.length>1000)return res.status(400).json({error:'번역 영역이 올바르지 않습니다.'});ids.add(item.id);total+=item.text.length;}
-    if(total>12000)return res.status(400).json({error:'페이지의 텍스트가 너무 많아 한 번에 번역할 수 없습니다.'});
-    const safe=segments.map(({id,text})=>({id,text})),sourceHash=hash(enabled?[safe,p.source_text||'']:safe);
-    const mode=enabled?`openai:v3:${presetFingerprint('layout-translation')}:${model}`:'demo:v1';
-    const legacy=await pool.query('SELECT translations FROM private_translations WHERE library_item_id=$1 AND page=$2 AND source_hash=$3 AND mode=$4',[p.id,page,sourceHash,mode]);
-    if(legacy.rowCount)return res.json({translations:legacy.rows[0].translations,demo:!enabled,cached:true});
-    const normalize=x=>String(x||'').replace(/\s+/g,' ').trim(),text=normalize(p.text);
-    const shared=p.origin!=='web'&&Boolean(text&&safe.every(item=>text.includes(normalize(item.text))));
-    const key=`translation:${shared?p.shared_version_id:p.id}:${page}:${mode}:${sourceHash}`;
-    try {
-      if(!pending.has(key))pending.set(key,(async()=>{
-        const existing=shared?await pool.query('SELECT translations FROM shared_translations WHERE version_id=$1 AND page=$2 AND source_hash=$3 AND mode=$4',[p.shared_version_id,page,sourceHash,mode]):{rows:[]};
-        if(existing.rows.length)return {translations:existing.rows[0].translations,demo:!enabled,cached:true};
-        let translations=safe.map(s=>({id:s.id,text:s.text})),partial=false;
-        const translatable=safe.filter(s=>shouldTranslate(s.text));
-        if(enabled&&translatable.length){
-          const unique=new Map();for(const item of translatable)if(!unique.has(item.text))unique.set(item.text,item);
-          const protectedItems=[...unique.values()].map(s=>({id:s.id,source:s.text,...protectText(s.text)})),input=protectedItems.map(({id,text})=>({id,text}));
-          const latex=p.source_text?flattenLatex({'main.tex':p.source_text}):'';
-          const requestInput=JSON.stringify({segments:input,latex_context:latex?latexSourceContext(prepareLatex(latex),input):''});
-          const parsed=await askModel(pool,{user:req.user,userId:req.userId,feature:'layout-translation'},{preset:'layout-translation',maxOutputTokens:4096,input:requestInput});
-          if(!Array.isArray(parsed.segments))throw new Error('invalid translation');
-          const output=new Map();for(const segment of parsed.segments){if(typeof segment?.id!=='string'||typeof segment.text!=='string'||segment.text.length>4000||output.has(segment.id))throw new Error('invalid translation');output.set(segment.id,segment.text);}
-          // 빈·누락·보존 항목이 깨진 조각은 원문을 유지한다. 이런 결과는 캐시하지 않아 다음 요청에서 다시 번역한다.
-          const bySource=new Map(),kept=[];
-          for(const item of protectedItems){const text=output.get(item.id);if(!text?.trim()){kept.push(`${item.id}:${text===undefined?'missing':'empty'}`);continue;}try{bySource.set(item.source,restoreText(text,item.values));}catch{kept.push(`${item.id}:placeholder`);}}
-          if(kept.length)console.error('layout translation kept originals:',p.id,page,kept.join(','));
-          if(!bySource.size)throw new Error('no segment translated');
-          partial=kept.length>0;
-          translations=safe.map(s=>({id:s.id,text:bySource.get(s.text)||s.text}));
-        }
-        if(partial)return {translations,demo:false,cached:false,complete:false};
-        if(shared)await pool.query('INSERT INTO shared_translations(version_id,page,source_hash,mode,translations) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[p.shared_version_id,page,sourceHash,mode,JSON.stringify(translations)]);
-        else await pool.query('INSERT INTO private_translations(library_item_id,page,source_hash,mode,translations) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[p.id,page,sourceHash,mode,JSON.stringify(translations)]);
-        return {translations,demo:!enabled,cached:false,complete:true};
-      })().finally(()=>pending.delete(key)));
-      res.json(await pending.get(key));
-    }catch(error){console.error('layout translation failed:',p.id,describeError(error));const failure=accessFailure(error,'번역 결과의 형식이나 보존 항목을 확인하지 못했습니다. 원본은 변경되지 않았습니다.');res.status(failure.status).json({error:failure.error});}
   });
 }

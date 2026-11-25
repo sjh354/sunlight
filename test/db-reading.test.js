@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import express from 'express';
+import pg from 'pg';
+import {readingRoutes} from '../server/db/reading-routes.js';
+import {exportData} from '../server/db/export.js';
+import {applySchema} from '../server/db/schema.js';
+import {readingPdf} from './reading-fixture.js';
+const url=process.env.SUNLIGHT_TEST_POSTGRES;
+test('reading requests validate ownership, ignore client text, resume cached units and expose only complete explanations',{skip:!url},async()=>{
+ const name=`sunlight_reading_${process.pid}`,admin=new pg.Client({connectionString:url}),target=new URL(url),before={};target.pathname=`/${name}`;
+ const root=await mkdtemp(join(tmpdir(),'sunlight-reading-'));let pool,server,mock,calls=0,fail=false;
+ const inputs=[];for(const k of ['SUNLIGHT_AI','OPENAI_API_KEY','OPENAI_BASE_URL','OPENAI_MODEL'])before[k]=process.env[k];
+ try{
+  await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
+  await mkdir(join(root,'shared'));await writeFile(join(root,'shared','paper.pdf'),readingPdf());
+  mock=createServer(async(req,res)=>{let body='';for await(const c of req)body+=c;calls++;const input=JSON.parse(body).input;inputs.push(input);await new Promise(r=>setTimeout(r,20));res.setHeader('content-type','application/json');
+   res.end(JSON.stringify({id:'resp_test',object:'response',status:fail?'incomplete':'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:input.includes('번역 대상')?'번역 '+input.split(/대상 원문[^\n]*:\n/).at(-1):'전체 논지의 설명입니다. [근거](#reading-p1)'}]}]}));
+  });await new Promise(r=>mock.listen(0,'127.0.0.1',r));
+  Object.assign(process.env,{SUNLIGHT_AI:'true',OPENAI_API_KEY:'mock-only',OPENAI_MODEL:'gpt-6-luna',OPENAI_BASE_URL:`http://127.0.0.1:${mock.address().port}/v1`});
+  const [a,b,w,v,p,q]=Array.from({length:6},()=>randomUUID());
+  await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2),($3,$4)',[a,'a'.repeat(64),b,'b'.repeat(64)]);await pool.query('INSERT INTO works(id,title) VALUES($1,$2)',[w,'Paper']);await pool.query('INSERT INTO versions(id,work_id,pdf_hash,filename,extracted_text) VALUES($1,$2,$3,$4,$5)',[v,w,'hash','paper.pdf','Original']);await pool.query('INSERT INTO library_items(id,user_id,version_id,title) VALUES($1,$2,$3,$4),($5,$6,$3,$4)',[p,a,v,'Paper',q,b]);
+  const app=express();app.use(express.json());app.use((req,res,next)=>{req.userId=req.get('x-user')||a;next()});readingRoutes(app,pool,root);server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+  const base=`http://127.0.0.1:${server.address().port}/api/papers/`,get=(id=p,query='',user=a)=>fetch(base+id+'/reading'+query,{headers:{'x-user':user}}),post=(body,id=p,user=a)=>fetch(base+id+'/reading',{method:'POST',headers:{'content-type':'application/json','x-user':user},body:JSON.stringify(body)});
+  const s=await(await get()).json();assert.deepEqual(s.sections.map(x=>x.title),['Abstract','1 Introduction','1.1 Details','2 Results']);assert.equal(calls,0);
+  assert.equal((await get(p,'',b)).status,404);assert.equal((await post({target:'p0',action:'translate',version:s.version},p,b)).status,404);
+  assert.equal((await post({target:'p0',action:'translate',version:'old'})).status,409);assert.equal((await post({target:'p999',action:'translate',version:s.version})).status,400);assert.equal(calls,0);
+  const body={target:'p1',action:'translate',version:s.version,selection:'MALICIOUS CLIENT TEXT'};
+  const two=await Promise.all([post(body),post(body)]);for(const response of two)assert.equal((await response.json()).complete,true);assert.equal(calls,1);assert.ok(!inputs[0].includes('MALICIOUS'));
+  const lookup=await(await get(p,'?target=s1&action=translate')).json();assert.equal(lookup.done,1);assert.equal(calls,1);
+  let state=lookup;while(!state.complete){state=await(await post({...body,target:'s1'})).json();assert.ok(state.total)}assert.equal(state.results.length,3);assert.equal(calls,3);
+  await post(body);assert.equal(calls,3);const other=await(await get(q,'?target=p1&action=translate',b)).json();assert.equal(other.done,0);
+  fail=true;const failed=await post({...body,action:'explain'});assert.equal(failed.status,502);fail=false;
+  assert.equal((await(await get(p,'?target=p1&action=explain')).json()).done,0);
+  state=await(await post({...body,target:'s1',action:'explain'})).json();assert.equal(state.text,'');assert.equal(state.complete,false);
+  while(!state.complete){state=await(await post({...body,target:'s1',action:'explain'})).json();assert.ok(state.total)}assert.match(state.text,/전체 논지/);
+  assert.equal((await(await get(p,'?target=s1&action=explain')).json()).complete,true);
+  const exported=JSON.parse((await exportData(pool,a,'json')).body);assert.ok(exported.items[0].readingResults.length>=3);
+  const privateExport=JSON.parse((await exportData(pool,b,'json')).body);assert.equal(privateExport.items[0].readingResults.length,0);
+  await pool.query('DELETE FROM library_items WHERE id=$1',[p]);assert.equal(Number((await pool.query('SELECT count(*) FROM ai_responses WHERE library_item_id=$1',[p])).rows[0].count),0);
+ }finally{
+  for(const [k,v] of Object.entries(before))if(v===undefined)delete process.env[k];else process.env[k]=v;
+  await new Promise(r=>server?server.close(r):r());await new Promise(r=>mock?mock.close(r):r());await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});await rm(root,{recursive:true,force:true});
+ }
+});
