@@ -34,3 +34,9 @@ test('LaTeX headings are hints only when their text is present in the PDF',()=>{
  const xml=page(block('Our Approach',20)+block('Our approach describes the details of the method and its evaluation.',30));
  assert.equal(parseReadingLayout(xml).sections.length,0);assert.equal(parseReadingLayout(xml,'\\section{Our Approach}').sections[0].title,'Our Approach');assert.equal(parseReadingLayout(xml,'\\section{Other Title}').sections.length,0);
 });
+
+test('inline Abstract label becomes a section without losing its first sentence',()=>{
+ const inline='<block><line xMin="10" yMin="15" xMax="90" yMax="18"><word xMin="10" yMin="15" xMax="22" yMax="18">Abstract:</word><word xMin="23" yMin="15" xMax="90" yMax="18">This abstract introduces the method and reports the experimental outcome.</word></line>'+line('The next line completes the abstract with its supporting observations.',19)+'</block>';
+ const s=parseReadingLayout(page(inline+block('1 Introduction',30)+block('The introduction begins here and explains the research problem in detail.',35)));
+ assert.deepEqual(s.sections.map(x=>[x.title,x.start,x.end]),[['Abstract',0,1],['1 Introduction',1,2]]);assert.match(s.paragraphs[0].text,/^This abstract/);assert.match(s.paragraphs[0].text,/supporting observations\.$/);assert.ok(s.sections[0].rects[0].w<.2);
+});
