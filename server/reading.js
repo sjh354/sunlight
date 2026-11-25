@@ -20,7 +20,11 @@ export function parseReadingLayout(xml,source=''){
       const lines=[];
       for(const l of b[1].matchAll(/<line\b([^>]*)>([\s\S]*?)<\/line>/g)){
         const words=[...l[2].matchAll(/<word\b[^>]*>([\s\S]*?)<\/word>/g)].map(w=>decode(w[1]));
-        const a=attrs(l[1]);if(words.length)lines.push({text:clean(words.join(' ')),x:a.xMin/width,y:a.yMin/height,w:(a.xMax-a.xMin)/width,h:(a.yMax-a.yMin)/height,page});
+        const a=attrs(l[1]),make=(text,b)=>({text:clean(text),x:b.xMin/width,y:b.yMin/height,w:(b.xMax-b.xMin)/width,h:(b.yMax-b.yMin)/height,page});
+        const wordNodes=[...l[2].matchAll(/<word\b([^>]*)>[\s\S]*?<\/word>/g)];
+        if(words.length>1&&/^abstract[:.—–-]$/i.test(words[0])){
+          lines.push(make('Abstract',attrs(wordNodes[0][1])),make(words.slice(1).join(' '),{...a,xMin:attrs(wordNodes[1][1]).xMin}));
+        }else if(words.length)lines.push(make(words.join(' '),a));
       }
       if(lines.length)blocks.push({lines});
     }
@@ -54,11 +58,11 @@ export function parseReadingLayout(xml,source=''){
       if(!lines.length)continue;
       const groups=[];
       for(const line of lines){const prev=groups.at(-1)?.at(-1),first=groups.at(-1)?.[0];
-        if(!prev||(heading(line.text)||sourceHeadings.has(line.text.toLowerCase()))||line.y-(prev.y+prev.h)>prev.h*.65||line.x>Math.min(...groups.at(-1).map(l=>l.x))+.012&&/[.!?][)”\'\]]?$/.test(prev.text))groups.push([line]);else groups.at(-1).push(line);
+        if(!prev||heading(prev.text)||(heading(line.text)||sourceHeadings.has(line.text.toLowerCase()))||line.y-(prev.y+prev.h)>prev.h*.65||line.x>Math.min(...groups.at(-1).map(l=>l.x))+.012&&/[.!?][)”\'\]]?$/.test(prev.text))groups.push([line]);else groups.at(-1).push(line);
       }
       for(const group of groups){
         const text=clean(group.map(l=>l.text).join('\n').replace(/([a-z])-\n(?=[a-z])/g,'$1'));
-        const head=group[0].h*height>=body*.96?(heading(text)||(sourceHeadings.has(text.toLowerCase())?{level:sourceHeadings.get(text.toLowerCase())}:null)):null;
+        const head=(/^abstract$/i.test(text)||group[0].h*height>=body*.96)?(heading(text)||(sourceHeadings.has(text.toLowerCase())?{level:sourceHeadings.get(text.toLowerCase())}:null)):null;
         if(head&&group.length<=3){
           started=true;stopped=Boolean(head.stop);last=null;
           current={id:`s${sections.length}`,title:text,level:head.level,stop:stopped,start:paragraphs.length,end:paragraphs.length,rects:group};sections.push(current);continue;
