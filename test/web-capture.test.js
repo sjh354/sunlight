@@ -58,7 +58,6 @@ test('web captures isolate duplicate PDFs and personal data',{skip:!url},async()
   assert.equal((await fetch(`${base}/api/papers/${a.itemId}`,{headers:{'test-user':'1'}})).status,404);
   const info=await(await fetch(`${base}/api/papers/${a.itemId}`)).json();assert.equal(info.webCapture.url,'https://example.com/post');
   const summaries=await fetch(`${base}/api/papers/${a.itemId}/summary`,{method:'POST'});assert.equal(summaries.status,200);assert.equal(Number((await pool.query('SELECT count(*) FROM shared_summaries')).rows[0].count),0);assert.equal(Number((await pool.query('SELECT count(*) FROM private_summaries')).rows[0].count),1);
-  const translation=await fetch(`${base}/api/papers/${a.itemId}/layout-translation`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({page:1,segments:[{id:'s0',text:'An example paragraph'}]})});assert.equal(translation.status,200);assert.equal(Number((await pool.query('SELECT count(*) FROM private_translations')).rows[0].count),1);assert.equal(Number((await pool.query('SELECT count(*) FROM shared_translations')).rows[0].count),0);
   // 웹 캡처의 인용 미리보기는 외부에 묻지 않고, 다른 사용자의 항목은 404다.
   const preview=body=>({method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
   assert.deepEqual(await(await fetch(`${base}/api/papers/${a.itemId}/reference-preview`,preview({arxiv:'2309.10668',title:'Private page link target'}))).json(),{found:false});

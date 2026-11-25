@@ -114,7 +114,7 @@ AI 요청마다 서버가 다음 순서로 방식을 정한다.
 | `PUT /api/me/ai/key` | `{key}`를 OpenAI에 확인한 뒤 암호화해 저장 |
 | `DELETE /api/me/ai/key` | 키 삭제 |
 
-- AI 요청 경로(`/api/ai`, `/api/image-explanation`, `/api/papers/:id/layout-translation`)는 캐시를 확인한 뒤, 모델을 부르기 직전에 방식을 정하고 한도·잔액을 확인한다. 요약 경로는 바꾸지 않는다.
+- AI 요청 경로(`/api/ai`, `/api/image-explanation`, `/api/papers/:id/reading`)는 캐시를 확인한 뒤, 모델을 부르기 직전에 방식을 정하고 한도·잔액을 확인한다. 요약 경로는 바꾸지 않는다.
 - 동시에 보낸 요청은 모두 남은 한도가 있다고 보고 통과할 수 있다. 그 비용은 응답 뒤 모두 기록된다.
 - 공통 호출 함수는 사용할 키를 받고 토큰 사용량을 돌려주도록 바꾼다.
 

@@ -1,3 +1,4 @@
+import {readingPdf} from './reading-fixture.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
@@ -87,10 +88,7 @@ test('PDF selection saves and displays highlights and annotations',async t=>{
   assert.equal(highlights.length,0);await page.getByRole('button',{name:'하이라이트',exact:true}).click();assert.equal(await page.locator('.note-card .note-delete:disabled').count(),2);releaseHighlight();await page.waitForFunction(()=>document.querySelectorAll('.note-card .note-delete:not(:disabled)').length===2);await page.getByRole('button',{name:'하이라이트',exact:true}).click();
   assert.equal(await page.locator('#page-1 .highlight-group').count(),1);assert.equal(await page.locator('#page-1 .highlight-group').evaluate(el=>getComputedStyle(el).mixBlendMode),'multiply');
   failHighlight=true;await selectPdf(1,0);await page.getByRole('button',{name:'하이라이트 H'}).click();await page.getByRole('alert').waitFor();assert.equal(await page.locator('#page-1 .highlight-group').count(),1);failHighlight=false;await page.getByRole('alert').locator('button').click();
-  await page.locator('#page-1 .page-translate').click();await page.waitForFunction(()=>document.querySelector('#page-1 .page-translate.on'));assert.deepEqual(translations,[1]);
-  await page.locator('#page-1 .page-translate').click();assert.equal(await page.locator('#page-1 .page-translate.on').count(),0);assert.deepEqual(translations,[1]);
-  await page.getByRole('button',{name:'전체 페이지 번역'}).click();await page.waitForFunction(()=>document.querySelector('#page-2 .page-translate.on'));assert.deepEqual(translations.sort(),[1,2]);
-  await page.getByRole('button',{name:'전체 번역 끄기'}).click();assert.equal(await page.locator('.page-translate.on').count(),0);
+  assert.equal(await page.locator('.page-translate').count(),0);assert.equal(await page.getByRole('button',{name:'전체 페이지 번역'}).count(),0);assert.deepEqual(translations,[]);
   assert.deepEqual(posts[0].groups.map(g=>[g.page,g.text]),[[1,'Repeated wordsFigure 1: Experimental results'],[2,'Another page']]);
   assert.equal(aiRequests,0);
   const overlap=await page.evaluate(()=>{const span=document.querySelectorAll('#page-1 .textLayer span')[1],mark=document.querySelector('#page-1 .highlight'),r=document.createRange();r.selectNodeContents(span);const a=r.getBoundingClientRect(),b=mark.getBoundingClientRect();return Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))/a.width});
@@ -185,25 +183,7 @@ test('summary keywords jump to the sentence that first defines them in the body,
   await mark.waitFor({state:'detached',timeout:4000});
 });
 
-test('web capture translation shows a long page only after every batch succeeds',async t=>{
- const stream=Array.from({length:320},(_,i)=>`BT /F1 8 Tf ${20+(i%8)*72} ${760-Math.floor(i/8)*18} Td (Word${i}) Tj ET`).join('\n');
- const pdf=fixturePdf([stream,'BT /F1 12 Tf 72 720 Td (Other page) Tj ET']);
- const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
- const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());const page=await browser.newPage({viewport:{width:1200,height:900}});const batches=[];let fail=true;
- await page.route('**/api/**',async route=>{
-  const path=new URL(route.request().url()).pathname;
-  if(path.endsWith('/file'))return route.fulfill({body:pdf,contentType:'application/pdf'});
-  if(path.endsWith('/layout-translation')){const req=route.request().postDataJSON();batches.push(req.segments.length);return route.fulfill({json:{demo:false,complete:!(fail&&batches.length===2),translations:req.segments.map(x=>({id:x.id,text:'번역 '+x.text}))}})}
-  const paper={id:'1',title:'Web',has_pdf:true,webCapture:{url:'https://example.com/',siteName:'Example',capturedAt:'2026-11-12T12:00:00Z'},rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
-  const data=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1'?paper:path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[];return route.fulfill({json:data});
- });
- await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);await page.locator('#page-1 .textLayer span').first().waitFor();
- await page.locator('#page-1 .page-translate').click();await page.getByRole('alert').waitFor();assert.deepEqual(batches,[300,20]);assert.equal(await page.locator('#page-1 .translated-fragment').count(),0);
- fail=false;await page.locator('#page-1 .page-translate').click();await page.waitForFunction(()=>document.querySelectorAll('#page-1 .translated-fragment').length===320);assert.deepEqual(batches,[300,20,300,20]);
- assert.equal(await page.getByRole('button',{name:'인용 관계'}).count(),0);
-});
-
-test('web capture structure areas replace PDF detection and keep code out of translation',async t=>{
+test('web capture structure areas replace PDF detection for image explanation',async t=>{
  // PDF 좌표(pt)로 글줄을 놓고, 확장이 보냈을 법한 문서 좌표(CSS px)를 페이지 이동량(ox, oy)으로 거꾸로 만든다.
  const ox=28.8,oy=-900,lines=[['Opening paragraph alpha line explains the fixture',72,740],['Second paragraph bravo line continues the text',72,700],['Third paragraph charlie line before the code',72,660]];
  const code=Array.from({length:6},(_,i)=>[`codeline${i} prints step ${i} value`,90,600-i*16]),equation=['Energy equals mass times light speed squared',150,400],after=[['Closing paragraph delta line after the figure',72,120],['Final paragraph echo line ends the page',72,90]],caption=['Figure 1: Fixture diagram drawn as a box',100,180];
@@ -233,8 +213,7 @@ test('web capture structure areas replace PDF detection and keep code out of tra
  assert.equal(explained[0].caption,caption[0]);assert.equal(explained[0].kind,'figure');
  await page.locator('#page-1 .figure-explain').nth(1).click({force:true});for(let i=0;i<40&&explained.length<2;i++)await page.waitForTimeout(50);
  assert.equal(explained[1].caption,'E = mc^2');assert.equal(explained[1].kind,'equation');
- await page.locator('#page-1 .page-translate').click();await page.locator('#page-1 .translated-fragment').first().waitFor();
- assert.ok(segments.some(s=>s.startsWith('Opening paragraph')));assert.equal(segments.filter(s=>s.includes('codeline')||s.includes('Energy equals')).length,0);
+ assert.equal(await page.locator('.page-translate').count(),0);
 });
 
 // 본문(1쪽)의 인용 링크가 참고 문헌(2쪽) 항목 첫 줄 위를 가리키는 PDF. 참고 문헌은 저자·연도 양식에 내어쓰기다.
@@ -949,4 +928,37 @@ test('shared paper link is copied only for public arXiv papers and lets the rece
   // 받은 사람은 제목을 보고 자기 서재에 추가한 뒤 바로 연다.
   await page.goto(`${base}/shared/${version}`);await page.getByRole('heading',{name:'Shared title'}).waitFor();
   await page.getByRole('button',{name:'내 서재에 추가하고 열기'}).click();await page.waitForURL(`${base}/paper/7`);assert.deepEqual(adds,[version]);
+});
+
+const rect=(page,y,w=.75)=>({page,x:60/612,y:(792-y-10)/792,w,h:14/792});
+const paragraphs=[['This abstract presents a new model with reliable experimental evidence.',1,710,'s0'],['The first paragraph describes the research problem in considerable detail.',1,630,'s1'],['Another paragraph provides the context and supporting evidence for our method.',1,590,'s1'],['These details explain how the method handles the difficult cases correctly.',2,710,'s2'],['The model reaches 93.5 percent accuracy in the experiment [7].',2,620,'s3']].map(([text,page,y,section],i)=>({id:`p${i}`,text,rects:[rect(page,y)],section}));
+const structure={version:'fixture-v1',paragraphs,sections:[['Abstract',1,740,0,1],['1 Introduction',1,660,1,4],['1.1 Details',2,740,3,4],['2 Results',2,650,4,5]].map(([title,page,y,start,end],i)=>({id:`s${i}`,title,level:i===2?2:1,start,end,rects:[rect(page,y,.3)]}))};
+
+test('PDF selection paragraph and section buttons are explicit, stop/resume preserves results and mobile selection keeps the PDF position',async t=>{
+ const server=await createServer({configFile:false,server:{host:'127.0.0.1',port:0},plugins:[(await import('@vitejs/plugin-react')).default()]});await server.listen();t.after(()=>server.close());
+ const browser=await chromium.launch({headless:true,chromiumSandbox:true});t.after(()=>browser.close());const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(10000);page.on('pageerror',e=>console.error('PAGE ERROR',e.message));
+ let posts=0,done=0,explained=0,release;const gate=new Promise(r=>release=r);
+ const state=(target,action)=>({target,action,title:'1 Introduction',total:action==='translate'?3:2,done:action==='translate'?done:explained,complete:action==='translate'?done===3:explained===2,paragraphs:['p1','p2','p3'],results:action==='translate'?paragraphs.slice(1,1+done).map((p,i)=>({id:p.id,text:`문단 ${i+1} 번역 결과입니다.`})):[],text:action==='explain'&&explained===2?'전체 섹션 논지의 설명입니다. [근거](#reading-p1)':''});
+ await page.route('**/api/**',async route=>{
+  const req=route.request(),url=new URL(req.url()),path=url.pathname;
+  if(path.endsWith('/file'))return route.fulfill({body:readingPdf(),contentType:'application/pdf'});
+  if(path.endsWith('/reading')){
+   if(req.method()==='GET')return route.fulfill({json:url.searchParams.has('target')?state(url.searchParams.get('target'),url.searchParams.get('action')):structure});
+   const {target,action}=req.postDataJSON();posts++;
+   if(action==='translate'){if(done===1)await gate;done++}else explained++;
+   return route.fulfill({json:state(target,action)});
+  }
+  const paper={id:'1',title:'Reading fixture',has_pdf:true,rating:0,tags:[],folders:[],note:'',text:'',created_at:'2026-01-01'};
+  return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/papers/1'?paper:path.endsWith('/summary')?{keywords:[]}:path==='/api/config'?{ai:false}:[]});
+ });
+ const url=`http://127.0.0.1:${server.httpServer.address().port}/paper/1`;await page.goto(url);await page.locator('#page-1 .textLayer span').first().waitFor();
+ await page.getByRole('button',{name:'1 Introduction 전체 번역',exact:true}).waitFor();assert.equal(posts,0);assert.equal(await page.locator('.page-translate').count(),0);
+ await page.getByRole('button',{name:'1 Introduction 전체 번역',exact:true}).click();await page.getByText('문단 1 번역 결과입니다.',{exact:true}).waitFor();await page.getByRole('button',{name:'중지',exact:true}).click();release();await page.waitForTimeout(100);assert.equal(posts,2);
+ await page.getByRole('button',{name:'계속하기',exact:true}).click();await page.getByText('문단 3 번역 결과입니다.',{exact:true}).waitFor();assert.equal(posts,3);
+ await page.locator('.reading-tabs').getByRole('button',{name:'설명',exact:true}).click();assert.equal(posts,3);await page.getByRole('button',{name:'실행',exact:true}).click();await page.getByText('전체 섹션 논지의 설명입니다.',{exact:false}).waitFor();assert.equal(posts,5);
+ await page.screenshot({path:'/tmp/sunlight-reading-desktop.png'});
+ await page.reload();await page.getByRole('button',{name:'1 Introduction 전체 번역',exact:true}).click();await page.getByText('문단 3 번역 결과입니다.',{exact:true}).waitFor();assert.equal(posts,5);
+ await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'패널 닫기',exact:true}).click();
+ await page.getByRole('button',{name:'문단 선택',exact:true}).click();await page.getByRole('button',{name:'p1 문단 선택',exact:true}).click();await page.getByRole('button',{name:'p1 문단 번역',exact:true}).click();await page.locator('.reading-results').waitFor();assert.equal(posts,5);
+ await page.screenshot({path:'/tmp/sunlight-reading-mobile.png'});
 });
