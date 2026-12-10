@@ -1,4 +1,3 @@
--- Additive catalogue: OpenAlex IDs are kept separate from DOI/arXiv identities.
 CREATE TABLE IF NOT EXISTS catalog_entries (
   openalex_id text PRIMARY KEY,
   arxiv_id text NOT NULL UNIQUE,
@@ -26,7 +25,6 @@ CREATE TABLE IF NOT EXISTS catalog_related_works (
   common_citations integer NOT NULL CHECK (common_citations >= 5),
   observed_at timestamptz NOT NULL DEFAULT now()
 );
--- OpenAlex graph is independent of verified links to the user's library.
 CREATE TABLE IF NOT EXISTS catalog_graph_works (
   openalex_id text PRIMARY KEY,
   title text NOT NULL,

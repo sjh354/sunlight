@@ -1,21 +1,18 @@
 import {inTransaction} from './transaction.js';
 import {isId} from './id.js';
 import {identifierOf} from './catalog-routes.js';
-import {verifyVisibleVersions} from './version-links.js';
+import {verifyOneVisibleVersionLink} from './version-links.js';
 
-// Why a library paper is or is not in the shared citation graph yet.
 export function linkStatus(work){
  if(work?.openalex_id)return 'linked';
  if(['pending','running'].includes(work?.identity_status))return 'identifying';
  return ['not_found','no_identifier','failed'].includes(work?.status)?work.status:'pending';
 }
 
-// Library papers join the shared citation graph through their registry work.
 export function libraryGraphRoutes(app,pool){
  let active=0;
  app.get('/api/library/graph',async(req,res)=>{
   const depth=Number(req.query.depth??2),priorDepth=Number(req.query.priorDepth??0),minimum=Number(req.query.minimum??500);
-  // 태그·폴더를 고르면 그중 하나라도 해당하는 라이브러리 논문만 시작점으로 쓴다(태그와 폴더를 함께 고르면 둘 다 맞아야 한다).
   const tagFilter=[].concat(req.query.tag??[]).map(String),folderFilter=[].concat(req.query.folder??[]).map(String);
   if(!Number.isSafeInteger(depth)||depth<0||depth>5||!Number.isSafeInteger(priorDepth)||priorDepth<0||priorDepth>5||!Number.isSafeInteger(minimum)||minimum<500||minimum>2147483647
     ||tagFilter.length>50||folderFilter.length>50||tagFilter.some(t=>t.length>50)||folderFilter.some(id=>!isId(id)))return res.status(400).json({error:'탐색 설정을 확인해 주세요.'});
@@ -24,7 +21,6 @@ export function libraryGraphRoutes(app,pool){
   try{
    const {nodes,edges,unmatched,truncated}=await inTransaction(pool,async client=>{
    await client.query("SET LOCAL statement_timeout = '5s'");
-   // 폴더를 고르면 그 하위 폴더에 든 논문도 포함한다.
    const folderScope=new Set(folderFilter.length?(await client.query('WITH RECURSIVE down AS (SELECT id FROM folders WHERE user_id=$1 AND id=ANY($2::uuid[]) UNION SELECT f.id FROM folders f JOIN down ON f.parent_id=down.id) SELECT id::text FROM down',[req.userId,folderFilter])).rows.map(r=>r.id):[]);
    const papers=(await client.query(`SELECT i.id,i.title,i.arxiv_id,i.rating,i.note,i.in_reading_list,i.version_id IS NOT NULL AS has_pdf,COALESCE(v.work_id,i.work_id) AS work_id,
      COALESCE(array_agg(DISTINCT t.tag) FILTER (WHERE t.tag IS NOT NULL),'{}') tags,COALESCE(array_agg(DISTINCT f.folder_id::text) FILTER (WHERE f.folder_id IS NOT NULL),'{}') folders
@@ -36,7 +32,6 @@ export function libraryGraphRoutes(app,pool){
    const byId=new Map(works.map(work=>[work.id,work])),own=new Map(),unmatched=[];
    for(const paper of papers){
     const work=byId.get(paper.work_id);
-    // Upload papers wait for the OpenAlex lookup; the status says why one is missing.
     if(!work?.openalex_id){unmatched.push({id:paper.id,title:paper.title,status:linkStatus(work)});continue;}
     if(!own.has(work.id))own.set(work.id,paper);
    }
@@ -76,12 +71,11 @@ export function libraryGraphRoutes(app,pool){
     }
     direction.frontier=[...next];
    }
-   // The citation percentile is shown in node details; the year places nodes in the year layout.
    const metadata=new Map((await client.query("SELECT work_id,citation_percentile,publication_year FROM work_metadata WHERE work_id=ANY($1::uuid[]) AND status='ok'",[[...nodes.keys()]])).rows.map(r=>[r.work_id,r]));
    for(const node of nodes.values()){const m=metadata.get(node.id);node.percentile=m?.citation_percentile??null;node.year=m?.publication_year??null;}
    return {nodes,edges,unmatched,truncated};
    },{readOnly:true});
-   await verifyVisibleVersions(pool,[...nodes.values()]);
+   await verifyOneVisibleVersionLink(pool,[...nodes.values()]);
    const links=(await pool.query('SELECT preprint_work_id,published_work_id FROM work_version_links WHERE preprint_work_id=ANY($1::uuid[]) OR published_work_id=ANY($1::uuid[])',[[...nodes.keys()]])).rows;
    const aliases=new Map(links.map(r=>[r.preprint_work_id,r.published_work_id]));
    const missing=[...new Set(links.map(r=>r.published_work_id).filter(id=>!nodes.has(id)))];

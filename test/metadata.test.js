@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {arxivMetadata,identifyArxiv,pdfTitle} from '../server/metadata.js';
 import {arxivPace} from '../server/arxiv.js';
-// 이 파일은 가짜 fetch로 arXiv 응답을 흉내 내므로 요청 간격을 기다리지 않는다.
 arxivPace.gapMs=0;
 
 const title='Muir: Linear Attention with Sensitivity-Allocated Gating and Matched-Filter Readout';
@@ -15,6 +14,12 @@ test('arXiv metadata retries one rate-limited response',async()=>{
   await withFetch([()=>new Response('',{status:429,headers:{'Retry-After':'0'}}),()=>new Response(feed)],async calls=>{
     assert.equal((await arxivMetadata('2611.08376v1')).title,title);assert.equal(calls.length,2);
   });
+});
+test('arXiv metadata retries one failed request',async()=>{
+  await withFetch([()=>{throw Error('network')},()=>new Response(feed)],async calls=>{
+    assert.equal((await arxivMetadata('2611.08376v1')).title,title);assert.equal(calls.length,2);
+  });
+  await withFetch([()=>{throw Error('network')},()=>{throw Error('network')}],async calls=>{await assert.rejects(arxivMetadata('2611.08376v1'),/network/);assert.equal(calls.length,2)});
 });
 test('a persistent arXiv rate limit is reported instead of looking like a missing paper',async()=>{
   const limited=()=>new Response('',{status:429,headers:{'Retry-After':'0'}});

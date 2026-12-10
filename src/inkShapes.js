@@ -1,5 +1,3 @@
-// 그은 채 멈췄을 때 선 모양을 알아본다(화면 px로 판정). 닫힌 선은 사각형·원(타원), 끝에서 꺾여 돌아온 선은 화살표, 그 밖은 시작점~끝점 직선.
-// 돌려주는 점은 페이지 상대 좌표다. 도형은 필압 없이 촘촘한 점으로 만든다(선 보정이 모서리를 깎지 않게). 너무 짧으면 null.
 const gap=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),mean=values=>values.reduce((a,b)=>a+b,0)/values.length;
 export function recognize(points,w,h){
   const px=points.map(([x,y])=>[x*w,y*h]),back=([x,y])=>[x/w,y/h],first=px[0],last=px.at(-1);

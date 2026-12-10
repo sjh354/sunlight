@@ -12,14 +12,12 @@ test('folder tree lists parents before children with paths and depths',()=>{
 });
 
 test('move targets exclude the folder, its subfolders, and places that would pass five levels',()=>{
-  // 지금 상위 폴더(A)는 대화상자의 처음 선택값이라 목록에 남는다.
   assert.deepEqual(moveTargets(folders,'a1').map(x=>x.id),['a','a2','b']);
   const chain=[f('c1','C1'),f('c2','C2','c1'),f('c3','C3','c2'),f('c4','C4','c3'),f('d','D'),f('d1','D1','d')];
-  // D(2단계)를 옮기면 C3 아래까지만 5단계 안에 든다.
   assert.deepEqual(moveTargets(chain,'d').map(x=>x.id),['c1','c2','c3']);
 });
 
 test('folder totals add each folder\'s own paper count to all of its parents',()=>{
-  const counted=folders.map(x=>({...x,paper_count:{a11:1,a1:1,b:1}[x.id]||0}));
+  const counted=folders.map(x=>({...x,direct_paper_count:{a11:1,a1:1,b:1}[x.id]||0}));
   assert.deepEqual(Object.fromEntries(folderTotals(counted)),{a:2,a1:2,a11:1,b:1});
 });

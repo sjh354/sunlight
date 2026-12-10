@@ -34,7 +34,6 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   app.use(express.json({limit:'2mb'}));
   app.use('/api',async(req,res,next)=>{
     const hash=createHash('sha256').update(req.user.sub).digest('hex');
-    // 이메일은 원문 대신 해시만 남긴다. 운영자가 이메일로 크레딧을 지급할 때 계정을 찾는 데만 쓴다.
     if(!userIds.has(hash)){const result=await pool.query('INSERT INTO users(id,google_sub_hash,email_hash) VALUES($1,$2,$3) ON CONFLICT (google_sub_hash) DO UPDATE SET email_hash=COALESCE(EXCLUDED.email_hash,users.email_hash) RETURNING id',[randomUUID(),hash,req.user.email?emailHash(req.user.email):null]);userIds.set(hash,result.rows[0].id);}
     req.userId=userIds.get(hash);next();
   });
@@ -52,6 +51,5 @@ export function createPostgresApp({authOptions,dataRoot=resolve('.data'),pool=ne
   readingRoutes(app,pool,dataRoot);
   userRoutes(app,pool,{dataRoot,onAccountDeleted:subHash=>userIds.delete(subHash)});
   app.use((err,req,res,next)=>{console.error('request failed:',err.code||err.name);res.status(err.code==='LIMIT_FILE_SIZE'?413:400).json({error:err.code==='LIMIT_FILE_SIZE'?'파일 크기는 100MB 이하여야 합니다.':'요청을 처리하지 못했습니다.'});});
-  // 계정을 지우면 이 프로세스의 계정 ID 캐시에서도 뺀다. 같은 Google 계정으로 다시 로그인하면 새 계정을 만든다.
   return {app,pool,forgetUser:subHash=>userIds.delete(subHash)};
 }

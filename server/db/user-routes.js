@@ -7,7 +7,6 @@ import {exportData} from './export.js';
 const LIMITS={display_name:50,bio:1000,current_work:500,system_prompt:2000,research_field:100};
 const CAREER=['undergraduate','masters','phd','postdoc','researcher','professor','industry','other'],LEVEL=['basic','major','expert'];
 const choice=(value,allowed)=>value===null||value===undefined||value===''?null:allowed.includes(value)?value:undefined;
-// 계정에 저장하는 마지막 화면 선택. 허용한 키와 값 범위만 받는다(planning/user-page.md의 마지막 선택 기억).
 const int=(min,max)=>v=>Number.isInteger(v)&&v>=min&&v<=max,num=(min,max)=>v=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max,one=(...values)=>v=>values.includes(v),bool=v=>typeof v==='boolean',hex=v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v);
 export const PREFERENCES={
   'library.view':v=>['recent','all','graph'].includes(v)||(typeof v==='string'&&isId(v)),
@@ -21,7 +20,6 @@ export const PREFERENCES={
 };
 const profileOf=row=>({displayName:row?.display_name||'',birthYear:row?.birth_year??null,researchField:row?.research_field||'',careerStage:row?.career_stage||null,answerLevel:row?.answer_level||null,bio:row?.bio||'',currentWork:row?.current_work||'',interests:row?.interests||[],systemPrompt:row?.system_prompt||''});
 
-// 사용자 페이지: 프로필(저장만 하고 AI 요청에는 넣지 않음)과 AI 이용 방식.
 export function userRoutes(app,pool,{verifyKey=defaultVerifyKey,dataRoot,onAccountDeleted}={}) {
   app.get('/api/me',async(req,res)=>{
     const profile=(await pool.query('SELECT * FROM user_profiles WHERE user_id=$1',[req.userId])).rows[0];
@@ -48,7 +46,6 @@ export function userRoutes(app,pool,{verifyKey=defaultVerifyKey,dataRoot,onAccou
     const key=typeof req.body?.key==='string'?req.body.key.trim():'';
     if(!/^sk-[A-Za-z0-9_-]{20,300}$/.test(key))return res.status(400).json({error:'OpenAI API 키 형식이 아닙니다.'});
     if(!canStoreKeys())return res.status(503).json({error:'서버에 키 암호화 설정이 없어 저장할 수 없습니다. 운영자에게 문의해 주세요.'});
-    // 저장하기 전에 OpenAI에 키가 유효한지 확인한다. 키는 로그에 남기지 않는다.
     try{await verifyKey(key)}catch(error){const rejected=[401,403].includes(error?.status);console.error('api key check failed:',error?.status||error?.name);return res.status(rejected?400:502).json({error:rejected?'OpenAI가 이 키를 거부했습니다. 키를 확인해 주세요.':'OpenAI에 키를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.'})}
     await pool.query('INSERT INTO user_ai_settings(user_id,openai_key_encrypted,openai_key_hint) VALUES($1,$2,$3) ON CONFLICT(user_id) DO UPDATE SET openai_key_encrypted=EXCLUDED.openai_key_encrypted,openai_key_hint=EXCLUDED.openai_key_hint,updated_at=now()',[req.userId,encryptKey(key),key.slice(-4)]);
     res.json(await aiStatus(pool,req.user,req.userId));
@@ -59,7 +56,6 @@ export function userRoutes(app,pool,{verifyKey=defaultVerifyKey,dataRoot,onAccou
     const file=await exportData(pool,req.userId,format);
     res.set('Content-Type',file.type);res.attachment(file.filename);res.send(file.body);
   });
-  // 계정 삭제: 로그인한 Google 이메일을 그대로 입력해야 한다. 지운 뒤 이 브라우저의 세션 쿠키도 지운다.
   app.delete('/api/me',async(req,res)=>{
     const typed=String(req.body?.confirmEmail||'').trim().toLowerCase(),email=String(req.user?.email||'').toLowerCase();
     if(!email||typed!==email)return res.status(400).json({error:'이메일이 로그인한 계정과 같지 않습니다.'});

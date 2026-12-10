@@ -13,7 +13,6 @@ function ColorPicker({color,onChange}){
   </div>;
 }
 
-// 길면 몇 줄만 보여주고 흐리게 처리한다. 흐린 부분을 누르면 펼치고, 접기로 되돌린다.
 function ClampedQuote({text}){
   const box=useRef(),[long,setLong]=useState(false),[expanded,setExpanded]=useState(false);
   useLayoutEffect(()=>{const el=box.current;if(el&&!expanded)setLong(el.scrollHeight>el.clientHeight+1)},[text,expanded]);
@@ -24,7 +23,6 @@ function ClampedQuote({text}){
   </div>;
 }
 
-// 하이라이트와 주석이 함께 쓰는 카드. 카드를 누르면 원문 위치로 이동한다.
 export default function NoteCard({page,text,body,color,onOpen,onColor,onDelete,kind,pending=false}){
   return <article className={'note-card'+(color?' '+color:'')} role="button" tabIndex="0" aria-label={`${kind} · 페이지 ${page}로 이동`}
     onClick={e=>{if(!e.target.closest('button'))onOpen()}} onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();onOpen()}}}>

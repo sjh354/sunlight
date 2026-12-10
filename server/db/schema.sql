@@ -1,4 +1,3 @@
--- Sunlight PostgreSQL schema. Apply as the migration owner in a transaction.
 CREATE TABLE users (
   id uuid PRIMARY KEY,
   google_sub_hash text NOT NULL UNIQUE CHECK (google_sub_hash ~ '^[0-9a-f]{64}$')

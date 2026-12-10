@@ -4,7 +4,6 @@ import {ArrowUpRight,BookOpen,FileX,Plus,Search,Star,X} from 'lucide-react';
 import {RatingFilter} from './fields.jsx';
 import {folderTree} from './folders.js';
 
-// 리더 왼쪽의 라이브러리: 검색, 전체·최근·폴더 탭, 별점 필터, 논문 목록(지금 읽는 논문 강조).
 export default function ReaderLibrary({papers,folders,api,json,onRefresh}){
   const {id}=useParams();
   const [folder,setFolder]=useState('all'),[query,setQuery]=useState(''),[rating,setRating]=useState(0),[name,setName]=useState(''),[creating,setCreating]=useState(false),[error,setError]=useState('');

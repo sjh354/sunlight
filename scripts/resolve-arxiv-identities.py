@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Resolve ambiguous OpenAlex/arXiv links conservatively against arXiv metadata."""
 import json
 import collections
 import re

@@ -1,7 +1,5 @@
 import React,{useRef} from 'react';
 
-// 즐겨 쓰는 펜(최대 3개). 필기 중 툴바에 두고, 누르면 그 도구·색·굵기로 바꾼다.
-// 지우기: 마우스는 오른쪽 클릭, 펜·터치는 길게 누르기(0.6초). 길게 누른 뒤의 클릭은 바꾸기로 처리하지 않는다.
 export const FAVORITE_LIMIT=3;
 export const samePen=(a,b)=>a.tool===b.tool&&a.color===b.color&&a.width===b.width;
 

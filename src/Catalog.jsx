@@ -1,6 +1,5 @@
 import React, {useState} from 'react';
 
-// Lists one direction of a work's citations from the shared registry.
 function ReferenceList({api,path}) {
   const [items,setItems]=useState([]),[offset,setOffset]=useState(0),[more,setMore]=useState(true),[error,setError]=useState(''),[direction,setDirection]=useState('outgoing');
   async function load(dir=direction,start=offset){try{const result=await api(`${path}?direction=${dir}&offset=${start}`);setItems(old=>start?[...old,...result.items]:result.items);setOffset(start+result.items.length);setMore(result.more)}catch(e){setError(e.message)}}

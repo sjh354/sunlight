@@ -1,5 +1,13 @@
-// Preserve references, numeric measurements, URLs and explicit TeX math during translation.
-const PROTECTED=/⟦P\d+⟧|\\[A-Za-z]+(?:\{[^{}]*\})?|\b[A-Za-z][A-Za-z0-9]*_(?:\{[^{}]*\}|[A-Za-z0-9]+)|\b[A-Za-z]\^(?:\{[^{}]*\}|[A-Za-z0-9]+)|\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|https?:\/\/[^\s]+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|\[\d+(?:[\s,;–-]+\d+)*[\s,;–-]*\]|(?<![\p{L}\p{N}])\d+(?:[.,]\d+)*(?:%|×\d+)?(?![\p{L}\p{N}])/gu;
+const PLACEHOLDER=String.raw`⟦P\d+⟧`;
+const TEX_COMMAND=String.raw`\\[A-Za-z]+(?:\{[^{}]*\})?`;
+const SUBSCRIPT=String.raw`\b[A-Za-z][A-Za-z0-9]*_(?:\{[^{}]*\}|[A-Za-z0-9]+)`;
+const SUPERSCRIPT=String.raw`\b[A-Za-z]\^(?:\{[^{}]*\}|[A-Za-z0-9]+)`;
+const TEX_MATH=String.raw`\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]`;
+const URL_TEXT=String.raw`https?:\/\/[^\s]+`;
+const EMAIL=String.raw`[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}`;
+const BRACKET_CITATION=String.raw`\[\d+(?:[\s,;–-]+\d+)*[\s,;–-]*\]`;
+const NUMBER=String.raw`(?<![\p{L}\p{N}])\d+(?:[.,]\d+)*(?:%|×\d+)?(?![\p{L}\p{N}])`;
+const PROTECTED=new RegExp([PLACEHOLDER,TEX_COMMAND,SUBSCRIPT,SUPERSCRIPT,TEX_MATH,URL_TEXT,EMAIL,BRACKET_CITATION,NUMBER].join('|'),'gu');
 
 export function shouldTranslate(text) {
   return /[A-Za-z]{3}/.test(text) && !/[=≈≠≤≥∑∏∫√∂∇∞±×÷]/u.test(text) && !/^\s*(?:https?:\/\/|\S+@\S+)/i.test(text);

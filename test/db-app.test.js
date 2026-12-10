@@ -7,11 +7,10 @@ import {join} from 'node:path';
 import pg from 'pg';
 import {createPostgresApp} from '../server/db/app.js';
 import {applySchema} from '../server/db/schema.js';
-import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
+import {lockCatalogAndPdfFiles,saveOpenAlexWork} from '../server/db/catalog.js';
 import {runEnrichmentOnce} from '../server/db/enrichment.js';
 import {deleteAccount} from '../server/db/account-data.js';
 import {arxivPace} from '../server/arxiv.js';
-// 이 파일은 가짜 fetch로 arXiv 응답을 흉내 내므로 요청 간격을 기다리지 않는다.
 arxivPace.gapMs=0;
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
 function samplePdf(body='A test paper about science.'){const text=`BT /F1 12 Tf 72 700 Td (${body}) Tj ET`;const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',`<< /Length ${text.length} >>\nstream\n${text}\nendstream`];let pdf='%PDF-1.4\n',offsets=[0];objects.forEach((x,i)=>{offsets.push(Buffer.byteLength(pdf));pdf+=`${i+1} 0 obj\n${x}\nendobj\n`});let start=Buffer.byteLength(pdf);pdf+='xref\n0 6\n0000000000 65535 f \n'+offsets.slice(1).map(x=>`${String(x).padStart(10,'0')} 00000 n \n`).join('')+`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;return new Blob([pdf],{type:'application/pdf'});}
@@ -26,11 +25,10 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   const call=(cookie,path,method='GET',body)=>fetch(base+path,{method,headers:{cookie,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const upload=async(cookie,pdf=samplePdf())=>{const form=new FormData();form.append('file',pdf,'paper.pdf');const response=await fetch(base+'/api/papers',{method:'POST',headers:{cookie},body:form});assert.equal(response.status,201,await response.clone().text());return response.json();};
   const alice=await login('alice'),bob=await login('bob'),a=await upload(alice),b=await upload(bob);
-  const save=async work=>{const c=await pool.connect();try{await c.query('BEGIN');await lockCatalog(c);const id=await saveOpenAlexWork(c,work);await c.query('COMMIT');return id}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}};
+  const save=async work=>{const c=await pool.connect();try{await c.query('BEGIN');await lockCatalogAndPdfFiles(c);const id=await saveOpenAlexWork(c,work);await c.query('COMMIT');return id}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}};
   const W=n=>`https://openalex.org/W${n}`;
   const workOf=async n=>(await pool.query("SELECT work_id FROM work_identifiers WHERE kind='openalex' AND value=$1",[W(n)])).rows[0].work_id;
   const ids=nodes=>new Set(nodes.map(n=>n.openalex_id));
-  // Registry works from the bulk collection; W1 is not known until the upload is linked.
   await save({id:W(3),title:'Graph paper',cited_by_count:501,referenced_works:[W(1)]});
   await save({id:W(4),title:'Second level',cited_by_count:900,referenced_works:[W(3)]});
   await save({id:W(5),title:'Below minimum',cited_by_count:499,referenced_works:[W(1)]});
@@ -41,7 +39,6 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   const uploaded=(await pool.query('SELECT v.work_id,v.origin FROM versions v WHERE v.id=$1',[a.shared_version_id])).rows[0];
   assert.equal(uploaded.origin,'upload');
   assert.equal((await(await call(alice,'/api/library/graph')).json()).unmatched[0].status,'pending');
-  // The upload is linked by an exact DOI lookup and picks up the references that waited for W1.
   await pool.query("INSERT INTO work_identifiers(kind,value,work_id) VALUES('doi','10.1234/example',$1)",[uploaded.work_id]);
   const requested=[];
   const fetcher=async url=>{requested.push(String(url));return Response.json({id:W(1),title:'A 100% test',doi:'https://doi.org/10.1234/example',cited_by_count:10,referenced_works:[W(2),W(6),W(8)]})};
@@ -105,7 +102,6 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   assert.equal((await graphOf(`&tag=zzz&folder=${folder.id}`)).nodes.length,0);
   assert.equal((await call(alice,'/api/library/graph?folder=not-a-folder')).status,400);
   assert.equal('source_text' in a,false);assert.equal('source_text' in await(await call(alice,`/api/papers/${a.id}`)).json(),false);
-  // Reading list: a registry work without a PDF, later linked to a shared arXiv PDF.
   const secondLevel=await workOf(4);
   const added=await call(alice,'/api/reading-list','POST',{workId:secondLevel});assert.equal(added.status,201);
   const item=await added.json();assert.equal(item.has_pdf,false);assert.equal(item.title,'Second level');
@@ -116,25 +112,21 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   assert.equal((await call(alice,`/api/papers/${item.id}/summary`,'POST')).status,404);
   assert.equal((await(await call(alice,'/api/catalog?q=Second')).json())[0].in_library,true);
   assert.equal((await(await call(alice,'/api/library/graph?depth=0')).json()).nodes.find(n=>n.openalex_id===W(4)).paper.id,item.id);
-  // An earlier arXiv download of the same work is shared without fetching it again.
   await pool.query("INSERT INTO work_identifiers(kind,value,work_id) VALUES('arxiv','2101.00001',$1)",[secondLevel]);
   await pool.query("INSERT INTO versions(id,work_id,pdf_hash,filename,origin) VALUES($1,$2,'arxiv-hash','arxiv-hash.pdf','arxiv')",[randomUUID(),secondLevel]);
   const attached=await(await call(alice,'/api/import/arxiv','POST',{id:'2101.00001'})).json();
   assert.equal(attached.id,item.id);assert.equal(attached.has_pdf,true);
   const bobCopy=await call(bob,'/api/import/arxiv','POST',{id:'2101.00001'});assert.equal(bobCopy.status,201);
   assert.notEqual((await bobCopy.json()).id,item.id);
-  // An upload without identifiers stays private and reports why it is not in the graph.
   const carol=await login('carol'),c=await upload(carol,samplePdf('Another private note.'));
   const privateWork=(await pool.query('SELECT work_id FROM versions WHERE id=$1',[c.shared_version_id])).rows[0].work_id;
   assert.equal((await call(carol,'/api/reading-list','POST',{workId:privateWork})).status,404);
-  // 공유 링크는 공용 arXiv 판본만 가리킨다. 받은 사람은 제목을 보고 자기 서재에 추가하고, 업로드 판본은 열리지 않는다.
   assert.deepEqual(await(await call(carol,`/api/shared/${attached.shared_version_id}`)).json(),{title:'Second level',arxivId:'2101.00001',itemId:null});
   const received=await call(carol,`/api/shared/${attached.shared_version_id}`,'POST');assert.equal(received.status,201);const receivedItem=await received.json();
   assert.equal(receivedItem.shared_version_id,attached.shared_version_id);assert.equal((await(await call(carol,`/api/shared/${attached.shared_version_id}`)).json()).itemId,receivedItem.id);
   assert.equal((await call(alice,`/api/shared/${c.shared_version_id}`)).status,404);assert.equal((await call(alice,`/api/shared/${c.shared_version_id}`,'POST')).status,404);
   assert.equal(await runEnrichmentOnce(pool,{fetcher:async()=>{throw Error('no lookup expected')}}),true);
   assert.equal((await(await call(carol,'/api/library/graph')).json()).unmatched[0].status,'no_identifier');
-  // PDFs are streamed to temporary files, which are removed on every outcome.
   const temporary=()=>readdirSync(join(root,'shared')).filter(f=>f.startsWith('.'));
   const form=new FormData();form.append('file',new Blob(['not a pdf']),'paper.pdf');
   assert.equal((await fetch(base+'/api/papers',{method:'POST',headers:{cookie:carol},body:form})).status,400);
@@ -144,16 +136,13 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
    arxivPdf=async()=>new Response(await samplePdf('A streamed arXiv paper.').arrayBuffer());
    const streamed=await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00002'})).json();
    assert.match(await(await call(carol,`/api/papers/${streamed.id}/file`)).text(),/A streamed arXiv paper/);
-   // Without arXiv metadata the ID is a placeholder title until the registry confirms one.
    assert.equal(streamed.title,'arXiv 2101.00002');
-   {const db=await pool.connect();try{await db.query('BEGIN');await lockCatalog(db);await saveOpenAlexWork(db,{id:W(20),title:'Confirmed later',cited_by_count:1,referenced_works:[]},{workId:streamed.work_id});await db.query('COMMIT')}catch(e){await db.query('ROLLBACK');throw e}finally{db.release()}}
+   {const db=await pool.connect();try{await db.query('BEGIN');await lockCatalogAndPdfFiles(db);await saveOpenAlexWork(db,{id:W(20),title:'Confirmed later',cited_by_count:1,referenced_works:[]},{workId:streamed.work_id});await db.query('COMMIT')}catch(e){await db.query('ROLLBACK');throw e}finally{db.release()}}
    assert.equal((await(await call(carol,`/api/papers/${streamed.id}`)).json()).title,'Confirmed later');
-   // A registry work that already has a title supplies it at once.
    await save({id:W(21),title:'Known registry paper',cited_by_count:1,referenced_works:[]});
    await pool.query("INSERT INTO work_identifiers(kind,value,work_id) VALUES('arxiv','2101.00006',$1)",[await workOf(21)]);
    arxivPdf=async()=>new Response(await samplePdf('A registry arXiv paper.').arrayBuffer());
    assert.equal((await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00006'})).json()).title,'Known registry paper');
-   // A failed metadata request is asked once more.
    let metadataCalls=0;
    arxivApi=u=>{if(metadataCalls++===0)throw Error('network');return new Response(`<feed><entry><id>http://arxiv.org/abs/2101.00007v1</id><title>Retried title</title></entry></feed>`)};
    arxivPdf=async()=>new Response(await samplePdf('A retried arXiv paper.').arrayBuffer());
@@ -166,7 +155,6 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
    assert.equal((await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00004'})).json()).error,'파일 크기는 100MB 이하여야 합니다.');
   }finally{globalThis.fetch=realFetch}
   assert.deepEqual(temporary(),[]);
-  // 별도 프로세스에서 지워진 계정이 다시 로그인하면 예전 캐시가 아닌 새 계정에 저장한다.
   const dave=await login('dave');let daveFolder=await call(dave,'/api/folders','POST',{name:'old'});assert.equal(daveFolder.status,201);
   const oldId=(await pool.query('SELECT user_id FROM folders WHERE id=$1',[(await daveFolder.json()).id])).rows[0].user_id;
   await deleteAccount(pool,root,oldId);

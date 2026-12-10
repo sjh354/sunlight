@@ -2,7 +2,6 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {entryFromRows,parseReference,textRows} from '../src/references.js';
 
-// PDF 좌표(pt, 아래가 0)의 글자 조각. 실제 arXiv 논문(내어쓰기 참고 문헌)의 배치를 본떴다.
 const item=(str,x,y,width=200,size=9)=>({str,transform:[size,0,0,size,x,y],width});
 const page=[
   item('Yufeng Cui, Honghao Chen, Haoge Deng, Xu Huang, Xinghang Li, Jirong Liu, Yang Liu, Zhuoyan Luo, Jinsheng',71,496,470),
@@ -21,7 +20,6 @@ test('a citation destination reads only its own hanging-indent reference entry',
   const entry=entryFromRows(rows,{x:46,y:468});
   assert.equal(entry.text,'Grégoire Delétang, Anian Ruoss, Paul-Ambroise Duquenne, Elliot Catt, Tim Genewein, Christopher Mattern, Jordi Grau-Moya, Li Kevin Wenliang, Matthew Aitchison, Laurent Orseau, Marcus Hutter, and Joel Veness. Language modeling is compression. arXiv preprint arXiv:2309.10668, 2023.');
   assert.ok(entry.ended);
-  // 다음 항목 목적지를 알면 그 위에서 끝난다.
   assert.match(entryFromRows(rows,{x:46,y:507},{starts:[{x:46,y:468}]}).text,/^Yufeng Cui.*arxiv\.org\/abs\/2510\.26583\.$/);
 });
 
@@ -37,7 +35,6 @@ test('reference text is split into title, authors and identifiers',()=>{
   assert.deepEqual({title:r.title,authors:r.authors,etAl:r.etAl,arxiv:r.arxiv,year:r.year,url:r.url},{title:'Language modeling is compression',authors:['Grégoire Delétang','Anian Ruoss','Joel Veness'],etAl:false,arxiv:'2309.10668',year:'2023',url:'https://arxiv.org/abs/2309.10668'});
   const etAl=parseReference('Jang Hyun Cho, Andrea Madotto, Tengyu Ma, et al. PerceptionLM: Open-access data and models for detailed visual understanding. arXiv preprint arXiv:2504.13180, 2025.');
   assert.equal(etAl.title,'PerceptionLM: Open-access data and models for detailed visual understanding');assert.equal(etAl.etAl,true);assert.equal(etAl.authors.length,3);
-  // 머리글자 이름(J. Smith)은 문장 경계가 아니다. 물음표로 끝나는 제목도 그대로 둔다.
   const initials=parseReference('[12] J. Smith and K. L. Doe. Are we on the right way for evaluating models? Advances in Neural Information Processing Systems, 37, 2024. doi:10.1000/xyz123.');
   assert.equal(initials.title,'Are we on the right way for evaluating models?');assert.deepEqual(initials.authors,['J. Smith','K. L. Doe']);assert.equal(initials.doi,'10.1000/xyz123');
   assert.equal(parseReference('A. Vaswani et al., “Attention is all you need,” in NeurIPS, 2017.').title,'Attention is all you need');

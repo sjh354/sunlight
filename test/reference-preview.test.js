@@ -13,7 +13,6 @@ test('arXiv references use the arXiv abstract and abs URL',async()=>{
   const fetch=fetcher([['export.arxiv.org',()=>new Response(xml)]]);
   const r=await resolveReference({arxiv:'2309.10668',title:'Language modeling is compression'},{pool:empty,fetcher:fetch});
   assert.deepEqual(r,{found:true,source:'arxiv',title:'Language Modeling Is Compression',authors:['Grégoire Delétang','Anian Ruoss'],authorCount:2,abstract:'It has long been established.',year:null,url:'https://arxiv.org/abs/2309.10668'});
-  // 같은 질의는 다시 묻지 않는다.
   await resolveReference({arxiv:'2309.10668',title:'Language modeling is compression'},{pool:empty,fetcher:fetch});assert.equal(fetch.calls.length,1);
 });
 

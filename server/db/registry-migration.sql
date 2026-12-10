@@ -1,5 +1,3 @@
--- Shared paper registry: OpenAlex works join uploaded papers in works, with
--- identifiers in work_identifiers and citation edges in citations.
 SELECT pg_advisory_xact_lock(hashtextextended('sunlight:catalog',0));
 DO $$ BEGIN
   IF NOT pg_try_advisory_xact_lock(hashtext('sunlight-keyless-catalog')) THEN
@@ -13,14 +11,11 @@ ALTER TABLE work_identifiers DROP CONSTRAINT IF EXISTS work_identifiers_kind_che
 ALTER TABLE work_identifiers ADD CONSTRAINT work_identifiers_kind_check CHECK (kind IN ('doi', 'arxiv', 'openalex'));
 CREATE INDEX IF NOT EXISTS work_identifiers_work_idx ON work_identifiers(work_id);
 ALTER TABLE versions ADD COLUMN IF NOT EXISTS origin text NOT NULL DEFAULT 'upload' CHECK (origin IN ('upload', 'arxiv'));
--- A library item holds either a PDF version or, for the reading list, only a work.
 ALTER TABLE library_items ADD COLUMN IF NOT EXISTS work_id uuid REFERENCES works(id);
 ALTER TABLE library_items ALTER COLUMN version_id DROP NOT NULL;
 ALTER TABLE library_items DROP CONSTRAINT IF EXISTS library_items_paper_check;
 ALTER TABLE library_items ADD CONSTRAINT library_items_paper_check CHECK ((version_id IS NULL) <> (work_id IS NULL));
 CREATE INDEX IF NOT EXISTS library_items_work_idx ON library_items(work_id) WHERE work_id IS NOT NULL;
--- References whose target is not a registry work yet, kept until that work appears.
--- Its foreign key and lookup index are added after the bulk copy below.
 CREATE TABLE IF NOT EXISTS pending_references (
   citing_work_id uuid NOT NULL,
   cited_openalex_id text NOT NULL,
@@ -48,7 +43,6 @@ CREATE TABLE IF NOT EXISTS enrichment_jobs (
 );
 CREATE INDEX IF NOT EXISTS enrichment_jobs_due_idx ON enrichment_jobs(next_run_at) WHERE status = 'pending';
 
--- Copy the separate OpenAlex catalogue tables into the registry.
 CREATE TABLE registry_migration_seed AS
 SELECT DISTINCT ON (openalex_id) openalex_id, title, citation_count, NULL::uuid AS work_id FROM (
   SELECT openalex_id, title, citation_count, 1 AS priority FROM catalog_graph_works
@@ -59,7 +53,6 @@ SELECT DISTINCT ON (openalex_id) openalex_id, title, citation_count, NULL::uuid 
 ALTER TABLE registry_migration_seed ADD PRIMARY KEY (openalex_id);
 UPDATE registry_migration_seed r SET work_id = wi.work_id FROM work_identifiers wi
   WHERE wi.kind = 'openalex' AND wi.value = r.openalex_id;
--- Uploaded papers join the catalogue entry with the same verified arXiv ID or unique DOI.
 UPDATE registry_migration_seed r SET work_id = wi.work_id FROM catalog_entries e
   JOIN work_identifiers wi ON wi.kind = 'arxiv' AND wi.value = lower(regexp_replace(e.arxiv_id, 'v\d+$', '', 'i'))
   WHERE r.work_id IS NULL AND e.openalex_id = r.openalex_id;
@@ -90,7 +83,6 @@ SELECT 'doi', d.doi, r.work_id FROM registry_migration_doi d JOIN registry_migra
 CREATE TABLE registry_migration_edges AS
 SELECT citing_id, cited_id FROM catalog_graph_references UNION SELECT citing_id, cited_id FROM catalog_references;
 ANALYZE registry_migration_edges;
--- The bulk copy runs about twice as fast without per-row foreign key checks.
 ALTER TABLE citations DROP CONSTRAINT citations_cited_work_id_fkey, DROP CONSTRAINT citations_citing_work_id_fkey;
 DROP INDEX citations_citing_idx;
 INSERT INTO citations(cited_work_id, citing_work_id)
@@ -115,7 +107,6 @@ INSERT INTO work_sources(work_id, arxiv_id, status, body, observed_at)
 SELECT DISTINCT ON (r.work_id) r.work_id, lower(regexp_replace(e.arxiv_id, 'v\d+$', '', 'i')), e.source_status, e.source_text, e.observed_at
 FROM catalog_entries e JOIN registry_migration_seed r USING (openalex_id) ORDER BY r.work_id, e.observed_at DESC
 ON CONFLICT DO NOTHING;
--- Papers uploaded before the registry still need their OpenAlex link.
 INSERT INTO enrichment_jobs(work_id)
 SELECT w.id FROM works w WHERE NOT EXISTS (SELECT 1 FROM work_identifiers wi WHERE wi.work_id = w.id AND wi.kind = 'openalex')
 ON CONFLICT DO NOTHING;

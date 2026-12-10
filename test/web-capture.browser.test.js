@@ -24,20 +24,17 @@ test('web capture extension prints and restores the source page',async t=>{
   assert.equal(await page.locator('input').inputValue(),'unsaved');assert.equal(await page.locator('header').evaluate(el=>el.style.display),'');assert.equal(await page.locator('article').evaluate(el=>el.style.maxWidth),'');
   fail=true;const failed=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'full');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
   assert.equal(failed.stage,'실패');assert.equal(await page.locator('input').inputValue(),'unsaved');assert.equal(await page.locator('header').evaluate(el=>el.style.display),'');
-  // Cancelling while the PDF is printed restores the page, uploads nothing and releases the debugger for the next capture.
   fail=false;const before=posts;
   const cancelled=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');const once=changes=>{if(changes[stateKey(tab.id)]?.newValue?.stage!=='PDF 생성 중')return;chrome.storage.onChanged.removeListener(once);cancelCapture()};chrome.storage.onChanged.addListener(once);await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)].stage},{url});
   assert.equal(cancelled,'취소됨');assert.equal(posts,before);assert.equal(await page.locator('input').inputValue(),'unsaved');assert.equal(await page.locator('header').evaluate(el=>el.style.display),'');assert.equal(await page.locator('article').evaluate(el=>el.style.maxWidth),'');
   const again=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
   assert.equal(again.stage,'저장됨',again.error);assert.equal(posts,before+1);
-  // 같은 주소 항목을 바꾸면 하이라이트 등이 지워지는 경우: 서버가 확인을 요청하면 '확인 필요'로 두고, 바꾸기를 고르면 mode=replace로 다시 저장해 '업데이트됨'이 된다.
   const item='12345678-1234-1234-1234-123456789abc';reply=[409,{status:'confirm',itemId:item,marks:{highlights:2,annotations:0,ink:1,figures:0}}];
   const confirm=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
   assert.equal(confirm.stage,'확인 필요');assert.deepEqual(confirm.marks,{highlights:2,annotations:0,ink:1,figures:0});assert.doesNotMatch(lastBody,/name="mode"/);
   reply=[200,{status:'updated',itemId:item}];
   const updated=await worker.evaluate(async ({url})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===url+'/');await capture(tab.id,'main','replace');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{url});
   assert.equal(updated.stage,'업데이트됨');assert.equal(updated.itemId,item);assert.match(lastBody,/name="mode"\r\n\r\nreplace/);reply=null;
-  // The popup shows only the active tab's result, and only while that tab stays on the saved address.
   const popup=await context.newPage();await popup.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
   assert.equal(await popup.locator('#status').textContent(),'');assert.equal(await popup.locator('#main').isDisabled(),false);
   const show=async(own,other)=>{await popup.evaluate(async ([own,other])=>{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});await chrome.storage.session.clear();await chrome.storage.session.set({...(own?{['capture:'+tab.id]:{...own,url:own.url??tab.url}}:{}),...(other?{'capture:999999':other}:{})})},[own,other]);await popup.reload();await popup.waitForFunction(()=>document.getElementById('pageTitle').textContent!=='');return popup.locator('#status').textContent()};
@@ -68,10 +65,8 @@ test('web capture extension uploads with a real session into an isolated databas
   const captureState=await worker.evaluate(async ({base,site})=>{await chrome.storage.local.set({serviceOrigin:base});const tab=(await chrome.tabs.query({})).find(t=>t.url===site+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{base,site});
   assert.equal(captureState.stage,'저장됨',captureState.error);
   const item=await fetch(`${base}/api/papers/${captureState.itemId}`,{headers:{cookie}});assert.equal(item.status,200);assert.equal((await item.json()).webCapture.url,site+'/');
-  // 아무것도 바뀌지 않은 같은 페이지를 다시 찍으면 구조 정보까지 같아 '변경 없음'이 된다(매번 새 캡처로 바꾸지 않는다).
   const again=await worker.evaluate(async ({site})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===site+'/');await capture(tab.id,'main');return (await chrome.storage.session.get(stateKey(tab.id)))[stateKey(tab.id)]},{site});
   assert.equal(again.stage,'변경 없음',again.error);assert.equal(again.itemId,captureState.itemId);
-  // 링크만 저장: 캡처와 같은 주소 규칙(link-info.js)으로 링크 모음에 넣고, 같은 주소의 캡처가 있으면 `PDF로 저장됨`으로 이어진다.
   const saved=await worker.evaluate(async ({base,site})=>{const tab=(await chrome.tabs.query({})).find(t=>t.url===site+'/');await chrome.scripting.executeScript({target:{tabId:tab.id},files:['link-info.js']});
    const [{result:info}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>window.__sunlightLinkInfo()});
    const post=()=>fetch(`${base}/api/import/link`,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(info)}).then(async r=>[r.status,(await r.json()).status]);
@@ -127,7 +122,6 @@ const off=document.createElement('canvas');off.width=360;off.height=200;draw(off
    const centers=content.items.filter(i=>i.str.trim()).map(i=>{const [x,y]=viewport.convertToViewportPoint(i.transform[4]+i.width/2,i.transform[5]+i.height/3);return {str:i.str,x,y}});
    for(const r of result.regions){
     regions.push({...r,page:n});
-    // 본문 문단의 글자는 어떤 영역에도 들어가지 않는다.
     assert.ok(!centers.some(c=>/paragraph number/.test(c.str)&&c.x>r.x&&c.x<r.right&&c.y>r.y&&c.y<r.bottom),`${r.kind} on page ${n} covers body text`);
     const own={table:/Benchmark results|model-\d/,figure:/^Figure \d/,equation:/mc/,code:/compute\(/}[r.kind];
     assert.ok(centers.some(c=>own.test(c.str)&&c.x>r.x&&c.x<r.right&&c.y>r.y&&c.y<r.bottom),`${r.kind} on page ${n} misses its own text`);
@@ -136,10 +130,8 @@ const off=document.createElement('canvas');off.width=360;off.height=200;draw(off
   assert.equal(missed,0);
   const kinds=regions.map(r=>r.kind);
   assert.equal(kinds.filter(k=>k==='figure').length,3);assert.equal(kinds.filter(k=>k==='table').length,1);assert.equal(kinds.filter(k=>k==='equation').length,1);
-  // 페이지를 넘는 코드 블록은 페이지마다 보이는 부분이 영역이 된다.
   assert.ok(new Set(regions.filter(r=>r.kind==='code').map(r=>r.page)).size>=2);
   assert.equal(regions.find(r=>r.kind==='equation').caption,'E = mc^2 + \\sum_i x_i');assert.match(regions.find(r=>r.kind==='table').caption,/^Table 1/);
-  // 위치를 잘못 옮기면 확인에서 걸러져 영역을 내지 않는다.
   const shifted={...structure,elements:structure.elements.map(e=>({...e,y:e.y+150,media:e.media?.map(m=>({...m,y:m.y+150}))}))};
   let wrong=0;for(let n=1;n<=pdf.numPages;n++){const p=await pdf.getPage(n),viewport=p.getViewport({scale:1});wrong+=(await mapWebStructure(shifted,p,viewport,await p.getTextContent())).regions.length}
   assert.equal(wrong,0);

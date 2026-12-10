@@ -144,7 +144,6 @@ def run(args):
                   'created_at':datetime.now(timezone.utc).isoformat(),'runner':socket.gethostname(),'browser_node':node_version,'checks':{},'artifacts':{}}
         with tempfile.TemporaryDirectory(prefix='source-', dir=directory) as temporary:
             source = Path(temporary); snapshot(ROOT, commit, source)
-            # Browser tests run on the Mac with Chromium's sandbox enabled; no production environment is passed.
             with tempfile.TemporaryDirectory(prefix='browser-', dir=directory) as browser_dir:
                 browser_source=Path(browser_dir);snapshot(ROOT,commit,browser_source)
                 env={key:os.environ[key] for key in ('PATH','HOME','USER','TMPDIR') if key in os.environ};env['CI']='1'
@@ -165,7 +164,6 @@ def run(args):
                     image=policy['images']['app']+':source-'+digest.split(':')[1]
                     docker('buildx','build','--load','--provenance=false','--platform',policy['toolchain']['platform'],
                            '--label','io.sunlight.ci.source='+digest,'-t',image,source)
-                    # Initialize a clean database for the runtime image, separate from the test databases.
                     admin='sunlight-ci-create-'+uuid.uuid4().hex[:12]
                     docker('run','--rm','--name',admin,'--network',network,'-e','PGPASSWORD=isolated-test-only',policy['toolchain']['postgres_image'],'createdb','-h',url.split('@')[1].split(':')[0],'-U','postgres','sunlight_runtime')
                     runtime_url=url.rsplit('/',1)[0]+'/sunlight_runtime'

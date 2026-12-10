@@ -1,4 +1,3 @@
-// Build page-local rectangles even when a browser selection crosses page boundaries.
 export function collectPageSelection(container, selection) {
   if(!container||!selection||selection.rangeCount===0||selection.isCollapsed)return null;
   const range=selection.getRangeAt(0),text=selection.toString().trim();

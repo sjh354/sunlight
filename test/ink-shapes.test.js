@@ -2,7 +2,6 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {recognize} from '../src/inkShapes.js';
 
-// 600×800 px 페이지에 손으로 그린 듯 흔들린 선을 만들어 판정한다. 점은 페이지 상대 좌표.
 const W=600,H=800,wobble=i=>Math.sin(i*1.7)*1.5;
 const page=pts=>pts.map(([x,y],i)=>[(x+wobble(i))/W,(y+wobble(i+3))/H,.5]);
 const toPx=pts=>pts.map(([x,y])=>[x*W,y*H]);
@@ -21,7 +20,6 @@ test('a closed boxy stroke becomes an axis-aligned rectangle',()=>{
   for(let c=1;c<corners.length;c++)for(let k=0;k<20;k++){const a=corners[c-1],b=corners[c];drawn.push([a[0]+(b[0]-a[0])*k/20,a[1]+(b[1]-a[1])*k/20])}
   const shape=toPx(recognize(page(drawn),W,H));
   const [x0,y0,x1,y1]=bounds(shape);assert.ok(Math.abs(x0-100)<=3&&Math.abs(x1-300)<=3&&Math.abs(y0-100)<=3&&Math.abs(y1-220)<=3,`${x0},${y0},${x1},${y1}`);
-  // 모든 점이 사각형 테두리 위에 있다.
   assert.ok(shape.every(([x,y])=>Math.min(Math.abs(x-x0),Math.abs(x-x1),Math.abs(y-y0),Math.abs(y-y1))<1));
 });
 
@@ -29,7 +27,6 @@ test('a line with a hook at its end becomes an arrow from the start to the farth
   const drawn=[...Array.from({length:30},(_,i)=>[100+200*i/29,300]),[290,290],[280,282],[292,296],[300,300],[290,310],[282,318]];
   const shape=toPx(recognize(page(drawn),W,H));
   const tip=shape.reduce((a,b)=>b[0]>a[0]?b:a);assert.ok(Math.abs(tip[0]-300)<=3&&Math.abs(tip[1]-300)<=3,String(tip));
-  // 화살촉 두 갈래가 축 위아래로 갈라진다.
   assert.ok(shape.some(([x,y])=>x<298&&y<294)&&shape.some(([x,y])=>x<298&&y>306));
 });
 

@@ -1,4 +1,3 @@
-"""Signed Local CI의 소스 식별·서명 검증·GHCR 통신. 외부 Python 의존성 없음."""
 import base64
 import hashlib
 import json
@@ -44,11 +43,9 @@ def git(root, *args):
 
 
 def source_digest(root, commit='HEAD'):
-    # Git blob ID는 내용, mode는 실행 권한과 링크를 식별한다. SHA 변경은 제외한다.
     entries = git(root, 'ls-tree', '-rz', '--full-tree', commit).split(b'\0')
     if any(b' commit ' in entry or entry.startswith(b'120000 ') for entry in entries):
         raise RuntimeError('Local CI는 submodule·심볼릭 링크 소스를 지원하지 않습니다.')
-    # 정책의 source_exclude(경로 접두사)는 검사·이미지와 무관한 파일이므로 해시에서 제외한다.
     policy = json.loads(git(root, 'show', f'{commit}:{POLICY}'))
     excluded = tuple(prefix.encode() for prefix in policy.get('source_exclude', []))
     return sha(b'local-ci-source-v1\0' + b'\0'.join(sorted(

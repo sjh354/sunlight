@@ -14,14 +14,12 @@ const signed=n=>n>0?`+${number(n)}`:n<0?`−${number(-n)}`:'0';
 const EXPORTS=[['bib','서지 정보','BibTeX(.bib). 참고문헌 관리 도구나 LaTeX에 바로 넣을 수 있습니다.'],['md','노트·하이라이트','Markdown(.md). 논문마다 노트, 하이라이트 문장, 주석을 모읍니다.'],['json','전체 데이터','JSON(.json). AI 대화·필기·프로필·크레딧 내역까지 담습니다. API 키는 넣지 않습니다.']];
 const number=n=>Number(n||0).toLocaleString('ko-KR');
 
-// 사용자 페이지: 프로필(저장만), AI 이용 방식, 테마, 휴지통, 계정. 기획은 planning/user-page.md.
 export default function UserPage({api,json,onOpenTrash,onProfile}){
   const [me,setMe]=useState(null),[draft,setDraft]=useState(EMPTY),[saved,setSaved]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [key,setKey]=useState(''),[editingKey,setEditingKey]=useState(false),[trashCount,setTrashCount]=useState(null),[theme,chooseTheme]=useThemeChoice();
   const [usage,setUsage]=useState(null),[deleting,setDeleting]=useState(false),[confirmEmail,setConfirmEmail]=useState(''),[notice,setNotice]=useState('');
   useEffect(()=>{
     api('/api/me').then(data=>{setMe(data);setDraft(data.profile)}).catch(err=>setError(err.message));
-    // 휴지통 개수만 쓰므로 목록 대신 라이브러리 목록의 전체 수를 받는다.
     api('/api/library?view=trash&pageSize=10').then(r=>setTrashCount(r.total)).catch(()=>{});
   },[]);
   if(!me)return error?<div className="error" role="alert">{error}</div>:<p className="muted">불러오는 중…</p>;
@@ -37,7 +35,7 @@ export default function UserPage({api,json,onOpenTrash,onProfile}){
   const resetView=()=>{if(window.confirm('기억한 화면 설정(정렬·시작 화면·패널 폭·그래프 설정·펜 색 등)을 기본값으로 되돌릴까요?'))run(async()=>{await resetPreferences();setNotice('화면 설정을 기본값으로 되돌렸습니다. 다른 화면은 다시 열 때 기본값으로 보입니다.')})};
   const removeAccount=()=>run(async()=>{await api('/api/me',json('DELETE',{confirmEmail}));window.location.href='/'});
   const field=(label,name,limit,input)=><label className="me-field"><span>{label}{limit&&<small>{(draft[name]||'').length}/{number(limit)}</small>}</span>{input}</label>;
-  const freeUsage=ai=><><div className="me-sub" style={{marginTop:10}}>{ai.planEnabled?'크레딧이 없어 무료 한도로 씁니다. ':'키가 없으면 '}하루 {number(ai.freeLimit)} 크레딧(${(ai.freeLimit/1000).toFixed(2)})까지 무료로 쓸 수 있습니다. 오늘 사용: <b>{number(Math.min(ai.freeUsed,ai.freeLimit))}/{number(ai.freeLimit)}</b> (한국 시간 자정에 초기화)</div>
+  const freeUsage=ai=><><div className="me-sub" style={{marginTop:10}}>{ai.planEnabled?'크레딧이 요청의 예상 비용보다 적으면 무료 한도로 씁니다. ':'키가 없으면 '}하루 {number(ai.freeLimit)} 크레딧(${(ai.freeLimit/1000).toFixed(2)})까지 무료로 쓸 수 있습니다. 오늘 사용: <b>{number(Math.min(ai.freeUsed,ai.freeLimit))}/{number(ai.freeLimit)}</b> (한국 시간 자정에 초기화)</div>
     <div className="meter" role="meter" aria-label="오늘 무료 사용량" aria-valuemin={0} aria-valuemax={ai.freeLimit} aria-valuenow={Math.min(ai.freeUsed,ai.freeLimit)}><i style={{width:`${Math.min(100,ai.freeUsed/Math.max(ai.freeLimit,1)*100)}%`}}/></div></>;
   const ai=me.ai,keyForm=<div className="key-row"><input className="me-input" type="password" autoComplete="off" aria-label="OpenAI API 키" placeholder="sk-로 시작하는 키" value={key} onChange={e=>setKey(e.target.value)}/><button className="primary" disabled={busy||!key.trim()} onClick={saveKey}>저장</button>{editingKey&&<button className="outline" onClick={()=>{setEditingKey(false);setKey('')}}>취소</button>}</div>;
   return <div className="me-page">
@@ -69,7 +67,7 @@ export default function UserPage({api,json,onOpenTrash,onProfile}){
         <div className="plan-panel">{ai.planEnabled?<>
           <div className="me-sub">잔여 크레딧</div><div className="credit">{number(ai.credits)}<small>약 ${(Math.max(ai.credits,0)/1000).toFixed(2)}</small></div>
           <div className="me-sub" style={{marginTop:8}}>이번 달 사용 {number(ai.monthCredits)} 크레딧 · 1 크레딧 = 모델 API 비용 $0.001</div>
-          {ai.credits<=0&&freeUsage(ai)}
+          {(ai.credits<=0||ai.freeUsed>0)&&freeUsage(ai)}
         </>:<>
           <div className="me-field"><span>OpenAI API 키</span>{ai.keyHint&&!editingKey?<div className="key-row"><input className="me-input" readOnly aria-label="등록한 키 끝 4자리" value={`sk-…${ai.keyHint}`}/><button className="outline" onClick={()=>setEditingKey(true)}>변경</button><button className="outline danger" disabled={busy} onClick={deleteKey}>삭제</button></div>:keyForm}</div>
           {!ai.canStoreKeys&&<div className="me-sub" style={{marginTop:8}}>서버에 키 암호화 설정이 없어 지금은 키를 등록할 수 없습니다.</div>}

@@ -21,7 +21,6 @@ test('PostgreSQL library list filters, sorts and pages in the database, and fold
     const [user,other,research,vision]=Array.from({length:4},()=>randomUUID());
     await pool.query('INSERT INTO users(id,google_sub_hash) VALUES($1,$2),($3,$4)',[user,'a'.repeat(64),other,'b'.repeat(64)]);
     await pool.query('INSERT INTO folders(id,user_id,name,parent_id) VALUES($1,$3,$4,NULL),($2,$3,$5,$1)',[research,vision,user,'Research','Vision']);
-    // 논문 25편: 앞의 3편은 Research, 다음 2편은 Vision, 나머지는 폴더 없음. 제목 번호가 클수록 최근에 열었다.
     const ids=[];
     for(let n=0;n<25;n++){
       const work=randomUUID(),version=randomUUID(),item=randomUUID();ids.push(item);
@@ -37,7 +36,6 @@ test('PostgreSQL library list filters, sorts and pages in the database, and fold
         await pool.query("INSERT INTO shared_summaries(version_id,mode,short_summary,summary) VALUES($1,'demo:v2','**문제** 지금 요약','상세'),($1,'openai:v5:old','예전 요약','상세')",[version]);
       }
     }
-    // 휴지통 논문과 다른 계정 논문은 목록과 폴더 수에 들어가지 않는다.
     await pool.query('UPDATE library_items SET deleted_at=now() WHERE id=$1',[ids[24]]);
     const otherVersion=randomUUID(),otherWork=randomUUID();
     await pool.query('INSERT INTO works(id,title) VALUES($1,$2)',[otherWork,'Other']);
@@ -50,30 +48,24 @@ test('PostgreSQL library list filters, sorts and pages in the database, and fold
     const list=async query=>{const res=await fetch(`http://127.0.0.1:${server.address().port}/api/library?${query}`);assert.equal(res.status,200);return res.json()};
     const titles=r=>r.items.map(p=>p.title.slice(0,8));
 
-    // 라이브러리: 폴더 밖 논문 19편(휴지통 제외)을 최근 연 순으로 10편씩 나눈다.
     let r=await list('view=all&pageSize=10&tags=1');
     assert.deepEqual([r.total,r.page,r.pageSize,r.items.length],[19,1,10,10]);assert.deepEqual(titles(r).slice(0,2),['Paper 23','Paper 22']);
     assert.deepEqual(r.tags,['nlp','vision']);
     r=await list('view=all&pageSize=10&page=2');assert.equal(r.items.length,9);assert.equal(r.tags,undefined);assert.equal(r.items.at(-1).title,'Paper 05');
-    // 검색·필터 중에는 폴더 안 논문도 찾는다. %·_는 글자 그대로 찾는다.
     r=await list('view=all&q=paper%200');assert.deepEqual(titles(r).sort(),['Paper 00','Paper 01','Paper 02','Paper 03','Paper 04','Paper 05','Paper 06','Paper 07','Paper 08','Paper 09']);
     r=await list(`view=all&q=${encodeURIComponent('100%_')}`);assert.deepEqual(titles(r),['Paper 07']);
     r=await list('view=all&tag=vision&tag=nlp&sort=title');assert.deepEqual(titles(r),['Paper 00','Paper 05','Paper 10','Paper 15','Paper 20']);
     r=await list('view=all&rating=5&sort=added');assert.deepEqual(titles(r),['Paper 23','Paper 17','Paper 11','Paper 05']);
-    // 폴더 화면은 바로 든 논문만 싣고, subtreeTotal은 하위 폴더까지 센다(필터 적용).
     r=await list(`view=${research}`);assert.deepEqual([r.total,r.subtreeTotal],[3,5]);
     r=await list(`view=${research}&rating=3`);assert.deepEqual([r.total,r.subtreeTotal],[0,2]);
     r=await list(`view=${vision}`);assert.deepEqual([r.total,r.subtreeTotal],[2,2]);
-    // 휴지통·저자·학회·연도·지금 형식의 3줄 요약.
     r=await list('view=trash');assert.deepEqual(titles(r),['Paper 24']);
     const ten=(await list('view=all&q=Paper%2010')).items[0];
     assert.deepEqual([ten.first_author,ten.author_count,ten.venue,ten.publication_year,ten.short_summary],['Ada Lovelace',3,'NeurIPS',2024,'**문제** 지금 요약']);
     assert.equal((await list('view=all&q=Paper%2011')).items[0].short_summary,null);
     assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/library?view=nope`)).status,400);
-    // 폴더 목록의 paper_count는 바로 든 논문 수다.
-    const base=`http://127.0.0.1:${server.address().port}`,folderCounts=async()=>Object.fromEntries((await(await fetch(`${base}/api/folders`)).json()).map(f=>[f.name,f.paper_count]));
+    const base=`http://127.0.0.1:${server.address().port}`,folderCounts=async()=>Object.fromEntries((await(await fetch(`${base}/api/folders`)).json()).map(f=>[f.name,f.direct_paper_count]));
     assert.deepEqual(await folderCounts(),{Research:3,Vision:2});
-    // 여러 편 처리는 한 요청·한 트랜잭션이다. 남의 논문이나 없는 폴더가 섞이면 아무것도 바꾸지 않는다.
     const bulk=body=>fetch(`${base}/api/library/bulk`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
     await pool.query('INSERT INTO folder_suggestions(library_item_id,folder_id,reason) VALUES($1,$2,$3)',[ids[5],vision,'제안']);
     const foreign=(await pool.query('SELECT id FROM library_items WHERE user_id=$1',[other])).rows[0].id;
@@ -88,7 +80,6 @@ test('PostgreSQL library list filters, sorts and pages in the database, and fold
     assert.deepEqual(titles(await list('view=recent&sort=title')),['Paper 08','Paper 09']);
     assert.deepEqual(await(await bulk({action:'trash',ids:[ids[8],ids[9]]})).json(),{changed:2});
     assert.deepEqual(await(await bulk({action:'restore',ids:[ids[9]]})).json(),{changed:1});
-    // 영구 삭제는 휴지통에 있는 것만 지운다(9번은 복원돼서 남는다).
     assert.deepEqual(await(await bulk({action:'purge',ids:[ids[8],ids[9],ids[24]]})).json(),{changed:2});
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM library_items WHERE id=ANY($1::uuid[])',[[ids[8],ids[9],ids[24]]])).rows[0].n,1);
   }finally{

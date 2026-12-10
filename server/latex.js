@@ -1,6 +1,5 @@
 import { posix } from 'node:path';
 
-// Resolve only literal, local TeX includes; never execute TeX or read the filesystem.
 export function flattenLatex(files){
   const entries=new Map();
   for(const [name,content] of Object.entries(files)){
@@ -42,21 +41,19 @@ function extractCommand(source,command,callback){
   return out+source.slice(last);
 }
 
-// 구조를 읽는 데 쓰는 명령은 다시 정의돼 있어도 펼치지 않는다.
-const KEEP=new Set(['begin','end','section','subsection','subsubsection','paragraph','caption','cite','citep','citet','footnote','includegraphics','label','ref','input','include','item','bibitem','appendix','bibliography']);
+const MAX_NESTED_MACRO_PASSES=3;
+const STRUCTURAL_COMMANDS=new Set(['begin','end','section','subsection','subsubsection','paragraph','caption','cite','citep','citet','footnote','includegraphics','label','ref','input','include','item','bibitem','appendix','bibliography']);
 function braced(source,start){
   if(source[start]!=='{')return null;
   let depth=0;for(let i=start;i<source.length;i++){if(source[i]==='\\'){i++;continue}if(source[i]==='{')depth++;else if(source[i]==='}'&&--depth===0)return {body:source.slice(start+1,i),end:i+1}}
   return null;
 }
-// 인자 없는 사용자 매크로(\newcommand{\ours}{Muir\xspace} 등)를 본문에서 정의된 내용으로 바꾼다.
-// 정의는 보통 \begin{document} 앞에 있어 본문만 보내면 AI가 \ours 같은 이름을 용어로 오해한다.
 export function expandLatexMacros(source){
   const text=String(source||''),macros=new Map();
   const definition=/\\(?:(?:re|provide)?newcommand\*?\s*(?:\{\\([A-Za-z]+)\}|\\([A-Za-z]+))|def\s*\\([A-Za-z]+))\s*/g;let match;
   while((match=definition.exec(text))){
     const name=match[1]||match[2]||match[3],found=braced(text,definition.lastIndex);
-    if(!found||KEEP.has(name))continue;
+    if(!found||STRUCTURAL_COMMANDS.has(name))continue;
     if(found.body.length<=300)macros.set(name,found.body.replace(/\\xspace\b\s*/g,'').trim());
     definition.lastIndex=found.end;
   }
@@ -64,8 +61,7 @@ export function expandLatexMacros(source){
   if(!macros.size||begin<0)return {text,changed:false};
   const names=[...macros.keys()].sort((a,b)=>b.length-a.length),pattern=new RegExp(`\\\\(${names.join('|')})(?![A-Za-z])(?:\\{\\})?`,'g');
   let body=text.slice(begin),previous;
-  // 매크로 안의 매크로까지 몇 번만 펼친다(자기 자신을 부르는 정의가 있어도 끝나도록).
-  for(let pass=0;pass<3&&body!==previous;pass++){previous=body;let size=body.length,overflow=false;const next=body.replace(pattern,(match,name)=>{const value=macros.get(name);size+=value.length-match.length;if(size>Math.max(1000000,text.length)){overflow=true;return match}return value});if(overflow)break;body=next}
+  for(let pass=0;pass<MAX_NESTED_MACRO_PASSES&&body!==previous;pass++){previous=body;let size=body.length,overflow=false;const next=body.replace(pattern,(match,name)=>{const value=macros.get(name);size+=value.length-match.length;if(size>Math.max(1000000,text.length)){overflow=true;return match}return value});if(overflow)break;body=next}
   return {text:text.slice(0,begin)+body,changed:body!==text.slice(begin)};
 }
 
@@ -100,8 +96,6 @@ export function prepareLatex(source,limit=20000){
   return `LaTeX 본문:\n${text}\n별도 자료 (LaTeX 원문):\n${extras}`;
 }
 
-// 리더가 그림·표 캡션을 확실히 알아보도록 원문의 캡션 목록을 뽑는다. 좌표는 없으므로 PDF 글줄과는 글자로 대조한다.
-// 수식·인용·참조는 PDF에서 다른 글자로 찍히므로 그 앞까지만 쓰고, 서식 명령은 이름만 지운다.
 const FLOAT_KIND={figure:'figure',wrapfigure:'figure',SCfigure:'figure',table:'table',wraptable:'table',algorithm:'algorithm'};
 function captionText(raw){
   const text=raw.split(/\$|\\[([]|\\(?:cite[A-Za-z]*|ref|eqref|autoref|[cC]ref|footnote|url|href)(?![A-Za-z])/)[0]
@@ -111,7 +105,6 @@ function captionText(raw){
 export function latexCaptions(source){
   const text=expandLatexMacros(String(source||'').replace(/(^|[^\\])%[^\n]*/g,'$1')).text,found=[];
   for(const float of text.matchAll(/\\begin\s*\{(figure|wrapfigure|SCfigure|table|wraptable|algorithm)\*?\}([\s\S]*?)\\end\s*\{\1\*?\}/g)){
-    // 하위 그림의 캡션은 "(a) …"로 찍혀 그림 캡션이 아니다.
     const body=float[2].replace(/\\begin\s*\{subfigure\}[\s\S]*?\\end\s*\{subfigure\}/g,'');
     extractCommand(body,'caption',caption=>{found.push({at:float.index,kind:FLOAT_KIND[float[1]],text:captionText(caption)});return ''});
   }
@@ -121,12 +114,8 @@ export function latexCaptions(source){
   return found.filter(c=>c.text).sort((a,b)=>a.at-b.at).map(({kind,text})=>({kind,text}));
 }
 
-// 리더가 디스플레이 수식을 확실히 찾도록 원문의 수식 목록을 뽑는다(번호, TeX, 앞뒤 문장).
-// 위치는 PDF에서 앞뒤 문장 사이로 찾으므로, 인라인 수식·인용 등 PDF 글자와 다른 부분을 빼고 바로 붙은 평문만 남긴다.
 const DISPLAY=/\\begin\s*\{(equation|align|gather|multline|eqnarray|flalign|alignat)(\*?)\}([\s\S]*?)\\end\s*\{\1\2\}|(?<!\\)\\\[([\s\S]*?)\\\]|\$\$([\s\S]*?)\$\$/g;
 const plain=(text,edge)=>{const m=text.match(edge==='end'?/[A-Za-z0-9 ,.;:'’()\-\n]*$/:/^[A-Za-z0-9 ,.;:'’()\-\n]*/)[0].replace(/\s+/g,' ').trim().replace(/^[^A-Za-z0-9]+/,'');return m.replace(/[^A-Za-z0-9]/g,'').length>=12?m.slice(edge==='end'?-120:0,edge==='end'?undefined:120):''};
-// 수식 바로 뒤가 "where $x$ is …"처럼 인라인 수식으로 시작해 붙은 평문이 짧으면, 같은 문단에서 인라인 수식·참조를 건너뛴 첫 평문(afterNext)과
-// 건너뛰기 전 짧은 평문(afterLead, "where")을 함께 둔다. 리더는 afterNext가 있는 줄 또는 afterLead로 시작하는 줄 앞에서 수식을 끝낸다.
 const INLINE=/\$[^$]*\$|\\\([\s\S]*?\\\)|\\(?:cite[A-Za-z]*|ref|eqref|autoref|[cC]ref)\*?(?:\[[^\]]*\])?\s*\{[^{}]*\}/;
 function following(text){
   const after=plain(text,'start');if(after)return {after};
@@ -136,16 +125,14 @@ function following(text){
 }
 export function latexEquations(source){
   let text=expandLatexMacros(String(source||'').replace(/(^|[^\\])%[^\n]*/g,'$1')).text;
-  // 번호 규칙을 바꾸는 문서(절별 번호, 하위 번호)는 번호를 세지 않는다.
-  const counted=!/\\(?:numberwithin|counterwithin)\s*\{equation\}|\\renewcommand\s*\{?\\theequation|\\begin\s*\{subequations\}/.test(text);
+  const sequentialNumbering=!/\\(?:numberwithin|counterwithin)\s*\{equation\}|\\renewcommand\s*\{?\\theequation|\\begin\s*\{subequations\}/.test(text);
   const begin=text.search(/\\begin\s*\{document\}/);if(begin>=0)text=text.slice(begin);
-  // 그림·표·알고리즘 안의 수식은 그림 영역으로 다룬다.
   text=text.replace(/\\begin\s*\{(figure|table|algorithm|wrapfigure|wraptable)(\*?)\}[\s\S]*?\\end\s*\{\1\2\}/g,'\n\n');
   const found=[];let counter=0,last=0;
   for(const m of text.matchAll(DISPLAY)){
     const env=m[1],starred=!env||m[2]==='*',body=m[3]??m[4]??m[5]??'';
     const rows=/^(?:align|gather|eqnarray|flalign|alignat)$/.test(env)?body.split(/\\\\/):[body];
-    const numbers=rows.filter(r=>r.trim()).flatMap(r=>{const tag=r.match(/\\tag\*?\s*\{([^{}]*)\}/);if(tag)return [tag[1]];if(starred||/\\(?:nonumber|notag)\b/.test(r))return [];counter++;return [counted?String(counter):null]});
+    const numbers=rows.filter(r=>r.trim()).flatMap(r=>{const tag=r.match(/\\tag\*?\s*\{([^{}]*)\}/);if(tag)return [tag[1]];if(starred||/\\(?:nonumber|notag)\b/.test(r))return [];counter++;return [sequentialNumbering?String(counter):null]});
     const tex=body.replace(/\\(?:label|tag\*?)\s*\{[^{}]*\}|\\(?:nonumber|notag)\b/g,'').replace(/\s+/g,' ').trim().slice(0,400);
     if(found.length)Object.assign(found.at(-1),following(text.slice(last,m.index)));
     found.push({numbers,tex,before:plain(text.slice(last,m.index),'end'),after:''});last=m.index+m[0].length;

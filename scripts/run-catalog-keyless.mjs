@@ -12,7 +12,7 @@ import {collectOpenAlex,exportOpenAlex} from './collect-openalex-keyless.mjs';
 import {collectCommon} from './collect-common-citations.mjs';
 import {prepareWork} from './prepare-openalex.mjs';
 import {collectSources} from '../server/db/load-catalog-sources.js';
-import {lockCatalog,mergeWork,saveOpenAlexWork} from '../server/db/catalog.js';
+import {lockCatalogAndPdfFiles,mergeWork,saveOpenAlexWork} from '../server/db/catalog.js';
 
 async function exists(path){try{await access(path);return true}catch(error){if(error.code==='ENOENT')return false;throw error}}
 async function fileHash(path){const hash=createHash('sha256');for await(const chunk of createReadStream(path))hash.update(chunk);return hash.digest('hex')}
@@ -56,15 +56,13 @@ export async function ingestVerified(pool,rows){
     if(!/^https:\/\/openalex\.org\/W\d+$/.test(row.openalex_id||'')||typeof row.title!=='string'||!Number.isSafeInteger(row.citation_count)||row.citation_count<0||!Array.isArray(row.references)||row.references.some(id=>!/^https:\/\/openalex\.org\/W\d+$/.test(id))||(row.verified_arxiv_id&&!/^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})$/i.test(row.verified_arxiv_id)))throw Error('Invalid verified work');
     const client=await pool.connect();
     try{
-      await client.query('BEGIN');await lockCatalog(client);
-      // The citation graph does not depend on arXiv verification.
+      await client.query('BEGIN');await lockCatalogAndPdfFiles(client);
       const workId=await saveOpenAlexWork(client,{id:row.openalex_id,title:row.title,cited_by_count:row.citation_count,doi:row.doi,referenced_works:row.references});
       let verified=['verified_title','verified_doi'].includes(row.identity_status)&&Boolean(row.verified_arxiv_id);
       if(verified){
         const arxiv=row.verified_arxiv_id.toLowerCase();
         const holder=(await client.query("SELECT work_id FROM work_identifiers WHERE kind='arxiv' AND value=$1",[arxiv])).rows[0]?.work_id;
         if(!holder)await client.query("INSERT INTO work_identifiers(kind,value,work_id) VALUES('arxiv',$1,$2)",[arxiv,workId]);
-        // An upload identified only by this arXiv ID joins the OpenAlex work; another OpenAlex work keeps it.
         else if(holder!==workId){
           if((await client.query("SELECT 1 FROM work_identifiers WHERE work_id=$1 AND kind='openalex'",[holder])).rowCount){row.verified_arxiv_id=null;row.identity_status='duplicate_arxiv_id';verified=false}
           else await mergeWork(client,holder,workId);

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Resolve remaining identities only when the arXiv and OpenAlex DOI agree."""
 import collections
 import json
 import re

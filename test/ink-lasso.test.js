@@ -15,7 +15,6 @@ test('moving and scaling keep the selection on the page and scale width with it'
   const box=bounds([line('a',[[.2,.3],[.4,.5]])]);
   assert.deepEqual(box,{x0:.2,y0:.3,x1:.4,y1:.5});
   assert.deepEqual(clampMove(box,.9,-.5),[.6,-.3]);
-  // 왼쪽 위를 고정하고 오른쪽 아래 모서리를 끌면, 오른쪽(0.4→1) 한계인 3배까지만 커진다.
   assert.equal(clampScale(box,.2,.3,5),Math.min(.8/.2,.7/.2));
   assert.equal(clampScale(box,.2,.3,.01),.1);
   const scaled=transformStroke(line('a',[[.2,.3,.7],[.4,.5,.7]]),{ax:.2,ay:.3,s:2});

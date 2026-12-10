@@ -8,7 +8,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import pg from 'pg';
-import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
+import {lockCatalogAndPdfFiles,saveOpenAlexWork} from '../server/db/catalog.js';
 
 const validId=/^https:\/\/openalex\.org\/W\d+$/;
 export async function commonCitations(input){
@@ -57,8 +57,7 @@ export async function collectCommon({input,directory,pool,fetcher=fetch,pause=de
     const byId=new Map(works.map(w=>[w.id,w]));
     const client=await pool.connect();
     try{
-      await client.query('BEGIN');await lockCatalog(client);
-      // Common targets keep metadata only; their own references are not collected.
+      await client.query('BEGIN');await lockCatalogAndPdfFiles(client);
       for(const [id] of group){
         const work=byId.get(id);
         if(!Number.isSafeInteger(work?.cited_by_count)||work.cited_by_count<0){missing++;continue}

@@ -26,7 +26,6 @@ test('keyless ingest preserves existing identity and records reference edges',{s
   assert.deepEqual(await collectSources(pool,{allowedIds:['https://openalex.org/W5'],fetchSource:async()=> 'sample',pause:async()=>{}}),{done:1,failed:0});
   const source=openalex=>pool.query("SELECT s.status FROM work_sources s JOIN work_identifiers wi ON wi.work_id=s.work_id AND wi.kind='openalex' WHERE wi.value=$1",[openalex]).then(r=>r.rows[0].status);
   assert.equal(await source('https://openalex.org/W1'),'pending');assert.equal(await source('https://openalex.org/W5'),'available');
-  // A paper uploaded with only an arXiv ID becomes the verified OpenAlex work.
   await pool.query("INSERT INTO works(id,title) VALUES('00000000-0000-0000-0000-000000000001','upload')");
   await pool.query("INSERT INTO work_identifiers(kind,value,work_id) VALUES('arxiv','1901.00001','00000000-0000-0000-0000-000000000001')");
   await ingestVerified(pool,[{...base,openalex_id:'https://openalex.org/W6',verified_arxiv_id:'1901.00001'}]);
@@ -52,7 +51,6 @@ test('keyless workflow stores seeds and one-depth common metadata end to end',{s
   assert.equal(Number((await pool.query("SELECT count(*) FROM work_sources WHERE status='available'")).rows[0].count),5);
   const result=await pool.query("SELECT w.title,w.citation_count FROM works w JOIN work_identifiers wi ON wi.work_id=w.id WHERE wi.kind='openalex' AND wi.value='https://openalex.org/W100'");
   assert.deepEqual(result.rows,[{title:'Common',citation_count:30}]);
-  // Every seed cited W100, so the waiting references became edges once its metadata arrived.
   assert.equal(Number((await pool.query('SELECT count(*) FROM citations')).rows[0].count),5);
  }finally{await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end().catch(()=>{});await rm(dir,{recursive:true,force:true})}
 });

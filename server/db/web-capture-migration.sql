@@ -1,10 +1,7 @@
--- Web captures own their registry records even when their PDF bytes match another version.
 ALTER TABLE versions DROP CONSTRAINT IF EXISTS versions_origin_check;
 ALTER TABLE versions ADD CONSTRAINT versions_origin_check CHECK (origin IN ('upload', 'arxiv', 'web'));
 ALTER TABLE versions DROP CONSTRAINT IF EXISTS versions_pdf_hash_key;
 CREATE UNIQUE INDEX IF NOT EXISTS versions_nonweb_hash_idx ON versions(pdf_hash) WHERE origin <> 'web';
--- Older application versions look up a version solely by PDF hash. Refuse their
--- attempt to attach a web version or merge it into a shared work after rollback.
 CREATE OR REPLACE FUNCTION protect_web_version() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF OLD.origin = 'web' AND (NEW.origin <> 'web' OR NEW.work_id <> OLD.work_id) THEN
@@ -43,6 +40,5 @@ CREATE TABLE IF NOT EXISTS web_captures (
   captured_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS web_captures_lookup_idx ON web_captures(url,content_hash);
--- web-capture-v2: figure, table, equation and code positions collected by the extension.
 ALTER TABLE web_captures ADD COLUMN IF NOT EXISTS structure jsonb;
 ALTER TABLE private_summaries ADD COLUMN IF NOT EXISTS keywords jsonb NOT NULL DEFAULT '[]'::jsonb;

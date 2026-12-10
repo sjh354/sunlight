@@ -21,7 +21,6 @@ async function paper(pool,owner){const work=randomUUID(),version=randomUUID(),id
   await pool.query('INSERT INTO library_items(id,user_id,version_id,title) VALUES($1,$2,$3,$4)',[id,owner,version,'paper']);return id}
 
 test('folder tree migration keeps existing folders and can run twice',{skip:!url},()=>withDatabase('folder_migration',async pool=>{
-  // 폴더 트리 이관 전까지의 스키마에 기존 폴더·논문 연결을 넣고 이관한다.
   const files=['schema.sql','catalog-migration.sql','registry-migration.sql','identity-migration.sql','metadata-migration.sql','web-capture-migration.sql','ink-migration.sql','ink-style-migration.sql','reading-list-migration.sql','user-settings-migration.sql'];
   for(const file of files)await pool.query(sql(file));
   const owner=await user(pool),item=await paper(pool,owner),folder=randomUUID();
@@ -51,7 +50,6 @@ test('folders nest up to five levels, move without cycles, and deleting keeps pa
     const base=`http://127.0.0.1:${server.address().port}`;
     const call=async(path,method='GET',body,who=owner)=>{const r=await fetch(base+path,{method,headers:{'x-test-user':who,'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,body:r.status===204?null:await r.json()}};
     const make=async(name,parentId=null)=>(await call('/api/folders','POST',{name,parentId})).body;
-    // 같은 이름은 상위 폴더가 다르면 만들 수 있고, 같은 상위 안에서는 막는다.
     const top=await make('Top'),second=await make('Top');
     assert.equal(second.error,'같은 위치에 같은 이름의 폴더가 있습니다.');
     const levels=[top];for(let i=2;i<=5;i++)levels.push(await make(`L${i}`,levels.at(-1).id));
@@ -59,19 +57,16 @@ test('folders nest up to five levels, move without cycles, and deleting keeps pa
     assert.equal((await call('/api/folders','POST',{name:'L6',parentId:levels[4].id})).status,400);
     assert.equal((await call('/api/folders','POST',{name:'x',parentId:top.id},other)).status,400);
     assert.equal((await make('L2',levels[2].id)).name,'L2');
-    // 순환·깊이 초과 이동을 막고, 맨 위로 옮기기와 이름 바꾸기는 된다.
     assert.equal((await call(`/api/folders/${top.id}`,'PATCH',{parentId:levels[3].id})).status,400);
     const side=await make('Side');
     assert.equal((await call(`/api/folders/${levels[1].id}`,'PATCH',{parentId:side.id})).status,200);
     assert.equal((await call(`/api/folders/${side.id}`,'PATCH',{parentId:levels[0].id})).status,400);
     assert.deepEqual((await call(`/api/folders/${levels[1].id}`,'PATCH',{parentId:null,name:'Moved'})).body.parent_id,null);
     assert.equal((await call(`/api/folders/${levels[1].id}`,'PATCH',{name:'Other'},other)).status,404);
-    // 논문은 폴더 하나에만 들어간다.
     assert.equal((await call(`/api/papers/${item}/organization`,'PUT',{folders:[levels[1].id,side.id],tags:[]})).status,400);
     assert.equal((await call(`/api/papers/${item}/organization`,'PUT',{folders:[levels[3].id],tags:['kept']})).status,200);
     const exported=JSON.parse((await exportData(pool,owner,'json')).body);
     assert.deepEqual(exported.items[0].folders,['Moved/L3/L4']);assert.ok(exported.folders.some(f=>f.path==='Moved/L3/L4/L5'));
-    // 폴더를 지우면 하위 폴더도 지워지고 논문은 폴더 밖에 남는다.
     assert.equal((await call(`/api/folders/${levels[1].id}`,'DELETE')).status,204);
     assert.deepEqual((await call('/api/folders')).body.map(f=>f.name).sort(),['Side','Top']);
     assert.deepEqual((await call(`/api/papers/${item}/organization`)).body,{folders:[],tags:['kept']});

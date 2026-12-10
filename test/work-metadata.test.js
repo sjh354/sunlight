@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import {applySchema} from '../server/db/schema.js';
-import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
+import {lockCatalogAndPdfFiles,saveOpenAlexWork} from '../server/db/catalog.js';
 import {DAILY_REQUESTS,metadataStatus,pickMetadata,runMetadataOnce} from '../server/db/work-metadata.js';
 import {openalexUrl} from '../server/openalex.js';
 
@@ -44,7 +44,7 @@ test('metadata collection fills new works first, spreads refreshes and respects 
   try{
     await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
     const ids={};
-    for(const n of [1,2,3]){const c=await pool.connect();try{await c.query('BEGIN');await lockCatalog(c);ids[n]=await saveOpenAlexWork(c,{id:W(n),title:`Work ${n}`,cited_by_count:1,referenced_works:[]});await c.query('COMMIT')}finally{c.release()}}
+    for(const n of [1,2,3]){const c=await pool.connect();try{await c.query('BEGIN');await lockCatalogAndPdfFiles(c);ids[n]=await saveOpenAlexWork(c,{id:W(n),title:`Work ${n}`,cited_by_count:1,referenced_works:[]});await c.query('COMMIT')}finally{c.release()}}
     const requests=[];let reply=()=>new Response(JSON.stringify({results:[sample(1),sample(2)]}),{headers:{'x-ratelimit-limit':'1000','x-ratelimit-remaining':'900','x-ratelimit-reset':'3600'}});
     const fetcher=async address=>{requests.push(String(address));return reply()};
     const row=async n=>(await pool.query("SELECT status,venue,author_count,extract(epoch FROM next_refresh_at-now())/86400 AS wait FROM work_metadata WHERE work_id=$1",[ids[n]])).rows[0];
@@ -58,7 +58,6 @@ test('metadata collection fills new works first, spreads refreshes and respects 
     assert.equal((await pool.query('SELECT citation_count FROM works WHERE id=$1',[ids[1]])).rows[0].citation_count,101);
     assert.equal(await runMetadataOnce(pool,{fetcher}),'idle');assert.equal(requests.length,1);
 
-    // A due work is refreshed 30 days ahead; works without metadata would have come first.
     await pool.query("UPDATE work_metadata SET next_refresh_at=now()-interval '1 day' WHERE work_id=$1",[ids[1]]);
     reply=()=>new Response(JSON.stringify({results:[sample(1)]}),{headers:{'x-ratelimit-limit':'1000','x-ratelimit-remaining':'100','x-ratelimit-reset':'7200'}});
     assert.equal(await runMetadataOnce(pool,{fetcher}),'limited','stops when less than a fifth of the shared budget remains');
@@ -66,7 +65,6 @@ test('metadata collection fills new works first, spreads refreshes and respects 
     await pool.query("UPDATE work_metadata SET next_refresh_at=now()-interval '1 day' WHERE work_id=$1",[ids[2]]);
     assert.equal(await runMetadataOnce(pool,{fetcher}),'limited');assert.equal(requests.length,2,'paused until the budget resets');
 
-    // The daily cap applies even when OpenAlex has budget left; a 429 pauses as well.
     await pool.query("UPDATE metadata_usage SET paused_until=NULL,requests=$1",[DAILY_REQUESTS]);
     assert.equal(await runMetadataOnce(pool,{fetcher}),'limited');assert.equal(requests.length,2);
     await pool.query('UPDATE metadata_usage SET requests=0');

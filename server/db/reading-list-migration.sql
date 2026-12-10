@@ -16,7 +16,6 @@ CREATE TABLE IF NOT EXISTS work_version_links (
   evidence text NOT NULL,
   CHECK (preprint_work_id <> published_work_id)
 );
--- The Semantic Scholar record for BERT explicitly lists both identifiers.
 INSERT INTO work_version_links(preprint_work_id,published_work_id,evidence)
 SELECT pre.work_id,pub.work_id,'Semantic Scholar DOI:10.18653/v1/n19-1423'
 FROM work_identifiers pre JOIN work_identifiers pub ON pub.kind='doi' AND pub.value='10.18653/v1/n19-1423'

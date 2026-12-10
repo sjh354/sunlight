@@ -2,8 +2,6 @@ import React,{useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {Check,ExternalLink,Search,Trash2} from 'lucide-react';
 
-// 링크 모음(planning/link-collection.md): 여러 줄 붙여 넣기로 주소를 모으고, 저장한 날짜별로 보인다.
-// 제목을 누르면 원본을 새 탭으로 열고, 같은 주소를 PDF로 저장한 문서가 있으면 체크 표시로 그 문서를 연다.
 const URL_IN_LINE=/https?:\/\/[^\s<>"'`]+/i;
 const host=url=>{try{return new URL(url).hostname}catch{return ''}};
 function dayLabel(iso){
@@ -11,7 +9,6 @@ function dayLabel(iso){
   return key(day)===key(today)?'오늘':key(day)===key(yesterday)?'어제':day.toLocaleDateString('ko-KR',{year:'numeric',month:'long',day:'numeric'});
 }
 
-// `나중에 볼 문서`의 `링크` 탭에 보인다. 붙여 넣기 칸은 `+ 링크 추가`를 누를 때만 펼친다. onCount로 링크 수를 알린다.
 export default function LinkCollection({api,json,onError,onCount}){
   const [links,setLinks]=useState(null),[draft,setDraft]=useState(''),[query,setQuery]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[adding,setAdding]=useState(false);
   const load=()=>api('/api/links').then(rows=>{setLinks(rows);onCount?.(rows.length)}).catch(e=>onError(e.message));

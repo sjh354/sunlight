@@ -1,8 +1,11 @@
 import {inTransaction} from './transaction.js';
 import {setTimeout as delay} from 'node:timers/promises';
-import {attachIdentifiers,lockCatalog,saveOpenAlexWork} from './catalog.js';
+import {attachIdentifiers,lockCatalogAndPdfFiles,saveOpenAlexWork} from './catalog.js';
 import {openalexUrl} from '../openalex.js';
 import {arxivCandidate,normalizeTitle,paperHeader,retryAfterMs,verifyArxiv} from '../metadata.js';
+
+const stillClaimed=async(client,table,workId)=>(await client.query(`SELECT 1 FROM ${table} WHERE work_id=$1 AND status='running'`,[workId])).rowCount>0;
+const openAlexIndexingRetryDelay=attempts=>4**(attempts-1)*3600000;
 
 const doiPattern=/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i;
 const openalexId=/^https:\/\/openalex\.org\/W\d+$/;
@@ -18,8 +21,6 @@ async function lookup(fetcher,doi) {
   return work;
 }
 
-// Links one uploaded work to OpenAlex by an exact DOI or arXiv DOI lookup.
-// Returns false when no job is due. Network calls run outside any transaction.
 export async function runEnrichmentOnce(pool,{fetcher=fetch}={}) {
   const job=(await pool.query(`UPDATE enrichment_jobs SET status='running',attempts=attempts+1,updated_at=now()
     WHERE work_id=(SELECT work_id FROM enrichment_jobs WHERE (status='pending' AND next_run_at<=now()) OR (status='running' AND updated_at<now()-interval '10 minutes')
@@ -31,9 +32,8 @@ export async function runEnrichmentOnce(pool,{fetcher=fetch}={}) {
   const status=ids.some(x=>x.kind==='openalex')?'done':dois.length?'not_found':'no_identifier';
   if(status==='not_found')try{for(const doi of dois)if((found=await lookup(fetcher,doi)))break}catch(error){failure=error}
   await inTransaction(pool,async client=>{
-    await lockCatalog(client);
-    // An upload may have merged this work away while OpenAlex was being asked.
-    if((await client.query("SELECT 1 FROM enrichment_jobs WHERE work_id=$1 AND status='running'",[job.work_id])).rowCount) {
+    await lockCatalogAndPdfFiles(client);
+    if(await stillClaimed(client,'enrichment_jobs',job.work_id)) {
       if(found)await saveOpenAlexWork(client,found,{workId:job.work_id});
       if(found||status==='done')await client.query('DELETE FROM enrichment_jobs WHERE work_id=$1',[job.work_id]);
       else if(failure)await client.query(`UPDATE enrichment_jobs SET status=CASE WHEN attempts>=5 THEN 'failed' ELSE 'pending' END,
@@ -45,8 +45,6 @@ export async function runEnrichmentOnce(pool,{fetcher=fetch}={}) {
 }
 
 const words=value=>new Set(String(value||'').normalize('NFKD').toLowerCase().match(/[a-z]+/g)||[]);
-// Sends only the title. A result is accepted when exactly one OpenAlex work has the same
-// normalized title and an author surname printed in the first-page header.
 async function searchTitle(fetcher,title,text) {
   const query=title.normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
   const response=await fetcher(openalexUrl(`https://api.openalex.org/works?filter=title.search:${encodeURIComponent(query)}&select=id,title,doi,cited_by_count,referenced_works,authorships&per-page=10`),{signal:AbortSignal.timeout(30000),redirect:'error'});
@@ -57,10 +55,6 @@ async function searchTitle(fetcher,title,text) {
   return new Set(matches.map(work=>work.id)).size===1?matches[0]:null;
 }
 
-// Confirms the arXiv ID printed in an upload, or else searches its PDF title in OpenAlex.
-// Network calls run outside any transaction. A title not found yet is retried for a few days
-// because new papers reach OpenAlex late.
-// fetcher를 넘기지 않으면 arXiv 확인은 arxivFetch로 간격을 지키고, OpenAlex 검색은 fetch로 보낸다.
 export async function runIdentityOnce(pool,{fetcher}={}) {
   const job=(await pool.query(`UPDATE identity_jobs SET status='running',attempts=attempts+1,updated_at=now()
     WHERE work_id=(SELECT work_id FROM identity_jobs WHERE (status='pending' AND next_run_at<=now()) OR (status='running' AND updated_at<now()-interval '10 minutes')
@@ -74,16 +68,15 @@ export async function runIdentityOnce(pool,{fetcher}={}) {
     if(!arxiv&&job.title.length>=20)work=await searchTitle(fetcher||fetch,job.title,text);
   } catch(error) {failure=error;console.error('identity check failed:',job.work_id,error.code||error.message);}
   await inTransaction(pool,async client=>{
-    await lockCatalog(client);
-    // An upload may have merged this work away while the check was running.
-    if((await client.query("SELECT 1 FROM identity_jobs WHERE work_id=$1 AND status='running'",[job.work_id])).rowCount) {
+    await lockCatalogAndPdfFiles(client);
+    if(await stillClaimed(client,'identity_jobs',job.work_id)) {
       if(arxiv)await attachIdentifiers(client,job.work_id,arxiv);
       else if(work) {
         const target=await saveOpenAlexWork(client,work,{workId:job.work_id});
         await client.query('DELETE FROM enrichment_jobs WHERE work_id=$1',[target]);
         await client.query('DELETE FROM identity_jobs WHERE work_id=$1',[job.work_id]);
       } else {
-        const retry=failure||job.title.length>=20,wait=failure?Math.max(2**job.attempts*60000,failure.retryAfterMs||0):4**(job.attempts-1)*3600000;
+        const retry=failure||job.title.length>=20,wait=failure?Math.max(2**job.attempts*60000,failure.retryAfterMs||0):openAlexIndexingRetryDelay(job.attempts);
         const status=!retry?'not_found':job.attempts<5?'pending':failure?'failed':'not_found';
         await client.query(`UPDATE identity_jobs SET status=$2,next_run_at=now()+$3*interval '1 millisecond',last_error=$4,updated_at=now() WHERE work_id=$1`,
           [job.work_id,status,wait,failure?String(failure.code||failure.message).slice(0,200):null]);
@@ -93,7 +86,6 @@ export async function runIdentityOnce(pool,{fetcher}={}) {
   return true;
 }
 
-// arXiv asks for at least three seconds between requests, so checks run one at a time.
 export function startIdentityChecks(pool,{fetcher,pause=delay}={}) {
   let stopped=false;
   (async()=>{
@@ -106,7 +98,6 @@ export function startIdentityChecks(pool,{fetcher,pause=delay}={}) {
   return ()=>{stopped=true;};
 }
 
-// Processes jobs one at a time, at most about one per second.
 export function startEnrichment(pool,{fetcher=fetch,pause=delay}={}) {
   let stopped=false;
   (async()=>{

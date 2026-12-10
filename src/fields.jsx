@@ -3,7 +3,6 @@ import {Check,ChevronDown,Folder,Star,Tag,X} from 'lucide-react';
 import {folderTree} from './folders.js';
 import useOutsideClose from './useOutsideClose.js';
 
-// 같은 별을 다시 누르면 0점으로 되돌린다.
 export function StarRating({value=0,onChange,label='별점'}){
   const [hover,setHover]=useState(0),shown=hover||value;
   return <div className="star-rating" role="radiogroup" aria-label={label} onMouseLeave={()=>setHover(0)}>
@@ -11,8 +10,6 @@ export function StarRating({value=0,onChange,label='별점'}){
   </div>;
 }
 
-// Enter·쉼표로 태그를 추가하고, 빈 입력에서 Backspace는 마지막 태그를 지운다.
-// 칩 글자를 누르면 그 자리에서 고친다: Enter·바깥 클릭으로 확정, Esc로 취소, 비우면 삭제, 이미 있는 이름이면 합친다.
 export function TagInput({tags,onChange,placeholder='태그 입력 후 Enter'}){
   const [draft,setDraft]=useState(''),[editing,setEditing]=useState(null),cancel=useRef(false);
   function add(){const t=draft.trim().replace(/,$/,'').trim();setDraft('');if(t&&!tags.includes(t))onChange([...tags,t])}
@@ -26,7 +23,6 @@ export function TagInput({tags,onChange,placeholder='태그 입력 후 Enter'}){
   </div>;
 }
 
-// 열고 닫기, 바깥 포커스 이동·Escape로 닫기를 공유하는 메뉴 틀.
 function Menu({className,trigger,label,children}){
   const [open,setOpen]=useState(false),box=useOutsideClose(open,()=>setOpen(false));
   return <div className={'dropdown '+className} ref={box} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
@@ -35,20 +31,16 @@ function Menu({className,trigger,label,children}){
   </div>;
 }
 
-// 네이티브 select 대신 쓰는 단일 선택 메뉴. options: [{value,label,short?}], icon은 고른 값 앞에 붙는다.
-// short가 있으면 닫힌 칸에는 short를 보이고 label은 도움말로 보인다(폴더 경로처럼 길어 잘리는 값).
 export function Dropdown({label,value,options,onChange,className='',icon=null}){
   const current=options.find(o=>o.value===value);
   return <Menu className={className} label={`${label}: ${current?.text||current?.label}`} trigger={<>{icon}<span className="dropdown-label" title={current?.short?current.label:undefined}>{current?.short??current?.label}</span></>}>{close=>options.map(o=><button type="button" key={o.value} role="menuitemradio" aria-checked={o.value===value} onClick={()=>{close();if(o.value!==value)onChange(o.value)}}>{o.label}</button>)}</Menu>;
 }
 
 const starsAtLeast=n=><span className="stars-at-least">≥ <Star/> × {n}</span>;
-// 별점 필터: 0점(전체)부터 5점까지 "≥ ★ × n"으로 보인다.
 export function RatingFilter({value,onChange}){
   return <Dropdown className="filter" label="별점 필터" value={value} onChange={onChange} options={[0,1,2,3,4,5].map(n=>({value:n,label:starsAtLeast(n),text:n?`${n}점 이상`:'전체'}))}/>;
 }
 
-// 여러 값을 고르는 필터: 고른 값 중 하나라도 해당하면 보인다. 고른 값은 칩으로 보인다. options: [{value,label}]
 export function ChipFilter({icon,name,options,selected,onChange}){
   const toggle=v=>onChange(selected.includes(v)?selected.filter(x=>x!==v):[...selected,v]),label=v=>options.find(o=>o.value===v)?.label??v;
   return <div className="filter tag-filter" onClick={e=>{if(!e.target.closest('button,.menu'))e.currentTarget.querySelector('.dropdown-trigger').click()}}>{icon}

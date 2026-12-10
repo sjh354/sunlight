@@ -58,7 +58,6 @@ def github_required(root, event_name, event, head):
         return required(root, event['pull_request']['base']['sha'], head)
     if event_name == 'push':
         return required(root, event.get('before'), head)
-    # 수동 실행과 정기 보안 검사는 명시적인 실행 요청이다.
     return True
 
 

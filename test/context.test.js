@@ -92,7 +92,6 @@ Line breaks with spacing\\[2pt] are not equations.
     {numbers:['2','A'],tex:String.raw`L &= L_{rec} + L_{sem} \\ &= x \\ M &= y`,before:'The total objective sums both reconstruction terms:',after:'which is minimized jointly over all codes in the batch.'},
     {numbers:[],tex:'z = w',before:'which is minimized jointly over all codes in the batch.',after:'Line breaks with spacing'},
     {numbers:[],tex:'k = 1',before:'are not equations.',after:''}]);
-  // 번호 규칙을 바꾸는 문서는 번호를 추정하지 않는다(\tag만 남긴다).
   assert.deepEqual(latexEquations(String.raw`\numberwithin{equation}{section}\begin{document}\begin{align}a&=b\\c&=d\tag{B}\end{align}\end{document}`)[0].numbers,[null,'B']);
 });
 

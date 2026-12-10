@@ -4,16 +4,14 @@ import { createHash } from 'node:crypto';
 
 const names=['web-summary','paper-summary','translate','explain','ask','summary','image-explanation','folder-suggestion'];
 const presets=Object.fromEntries(names.map(name=>[name,JSON.parse(readFileSync(new URL(`./presets/${name}.json`,import.meta.url),'utf8'))]));
+export const presetInstructions=name=>presets[name]?.system_prompt||'';
 export function presetFingerprint(name){
   if(!presets[name])throw new Error('Unknown LLM preset');
   return createHash('sha256').update(JSON.stringify(presets[name])).digest('hex').slice(0,16);
 }
 // 잘린 문자열의 짝 없는 서로게이트는 API가 잘못된 JSON으로 거부하므로 U+FFFD로 바꾼다.
 const wellFormed=value=>typeof value==='string'?value.toWellFormed():Array.isArray(value)?value.map(wellFormed):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([key,item])=>[key,wellFormed(item)])):value;
-// 실패 원인 진단용 로그 문자열. 오류 메시지에 섞일 수 있는 API 키는 가린다.
 export const describeError=error=>[error?.name,error?.status??error?.code,String(error?.message??error).replace(/sk-[\w*.-]+/g,'sk-***').slice(0,300)].filter(x=>x!==undefined&&x!=='').join(' ');
-// apiKey가 있으면 그 키(사용자 키)로 부르고, onUsage에는 응답이 미완성이어도 쓴 토큰 사용량을 넘긴다. onSettled는 성공·실패와 상관없이 끝나면 부른다.
-// format은 사용자마다 달라지는 응답 형식(예: 폴더 목록이 든 enum)을 넘길 때 쓰고, 없으면 프리셋의 형식을 쓴다.
 export async function callLlm({preset,input,maxOutputTokens,apiKey,onUsage,onSettled,format}){
   try{
   const config=presets[preset]&&(format?{...presets[preset],response_format:format}:presets[preset]);if(!config)throw new Error('Unknown LLM preset');
@@ -32,7 +30,6 @@ export function readLlmResponse(response,json=false){
   const messages=(response.output||[]).filter(item=>item.type==='message');
   const final=messages.findLast(item=>item.phase==='final_answer')||messages.at(-1);
   const result=final?.content?.filter(part=>part.type==='output_text').map(part=>part.text).join('').trim();
-  // 실패 진단용 응답 구조(항목 종류:phase:글자 수). 본문 내용은 남기지 않는다.
   const shape=()=>`output=[${(response.output||[]).map(item=>[item.type,item.phase,...(item.type==='message'?[item.content?.map(part=>part.type==='output_text'?part.text.length:part.type).join('+')]:[])].filter(Boolean).join(':')).join(', ')}]`;
   if(!result)throw new Error(`LLM response empty; ${shape()}`);
   if(!json)return result;
