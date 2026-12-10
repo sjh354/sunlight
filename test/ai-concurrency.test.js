@@ -21,7 +21,7 @@ function fakePool({balance=0}={}){
   if(sql.startsWith('INSERT INTO ai_daily_usage'))state.used+=params[2];
   if(sql.includes('credit_balance=credit_balance-$2')){if(!(state.balance>0&&state.balance>=params[1]))return {rows:[]};state.balance-=params[1];return {rows:[{credit_balance:state.balance}]}}
   if(sql.includes('credit_balance=credit_balance+$2')){state.balance+=params[1];return {rows:[{credit_balance:state.balance}]}}
-  if(sql.startsWith('INSERT INTO credit_ledger'))return {rows:[{id:1}]};
+  if(sql.startsWith('INSERT INTO credit_ledger')||sql.startsWith('SELECT id FROM credit_ledger'))return {rows:[{id:1}]};
   return {rows:[]};
  };
  return {state,query,connect:async()=>({query,release(){}})};

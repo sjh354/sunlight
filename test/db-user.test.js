@@ -7,7 +7,7 @@ import pg from 'pg';
 import {applySchema} from '../server/db/schema.js';
 import {userRoutes} from '../server/db/user-routes.js';
 import {postgresAiRoutes} from '../server/db/ai-routes.js';
-import {decryptKey,encryptKey,freeDailyCredits,usageCredits,kstDay} from '../server/db/ai-access.js';
+import {decryptKey,encryptKey,freeDailyCredits,refundStaleReservations,usageCredits,kstDay} from '../server/db/ai-access.js';
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
 const CALL_CREDITS=6,PLAN_GRANT=100;
 
@@ -78,6 +78,10 @@ test('PostgreSQL user page saves the profile and AI settings and meters AI by pl
   me=await(await call(a,'/api/me')).json();assert.equal(me.ai.credits,PLAN_GRANT-CALL_CREDITS);assert.equal(me.ai.monthCredits,CALL_CREDITS);assert.equal(me.ai.keyHint,'1234');
   assert.deepEqual((await pool.query("SELECT delta,kind,feature,input_tokens,output_tokens FROM credit_ledger WHERE user_id=$1",[a])).rows,[{delta:String(-CALL_CREDITS),kind:'usage',feature:'ask',input_tokens:1000,output_tokens:500}]);
   await pool.query("INSERT INTO credit_ledger(user_id,delta,kind,balance_after) VALUES($1,100,'grant',100)",[a]);
+  await pool.query("UPDATE user_ai_settings SET credit_balance=credit_balance-12 WHERE user_id=$1",[a]);
+  await pool.query("INSERT INTO credit_ledger(user_id,delta,kind,feature,created_at) VALUES($1,-5,'usage','ask',now()-interval '11 minutes'),($1,-7,'usage','ask',now())",[a]);
+  assert.equal(await refundStaleReservations(pool),1);assert.equal((await call(a,'/api/me').then(r=>r.json())).ai.credits,PLAN_GRANT-CALL_CREDITS-7);
+  await pool.query("DELETE FROM credit_ledger WHERE user_id=$1 AND input_tokens IS NULL AND kind='usage'",[a]);await pool.query("UPDATE user_ai_settings SET credit_balance=credit_balance+7 WHERE user_id=$1",[a]);
   const history=await(await call(a,'/api/me/usage')).json();
   const byok=history.entries.find(e=>e.mode==='byok');assert.equal(byok.credits,null);assert.equal(byok.feature,'ask');assert.deepEqual(byok.tokens,{input:1000,cachedInput:0,output:500});
   assert.deepEqual(history.entries.filter(e=>e.mode==='plan'&&e.kind==='usage').map(e=>[e.credits,e.balanceAfter]),[[-CALL_CREDITS,PLAN_GRANT-CALL_CREDITS]]);

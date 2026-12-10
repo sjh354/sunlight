@@ -75,6 +75,8 @@ async function reservePlanCredits(pool,userId,feature,credits){
 function planReservation(pool,userId,feature,reserved,ledgerId){
   let settled=false;
   const settle=async usage=>{await inTransaction(pool,async c=>{
+    const held=(await c.query('SELECT id FROM credit_ledger WHERE id=$1 AND input_tokens IS NULL FOR UPDATE',[ledgerId])).rows.length>0;
+    if(!held){if(usage)await logUsage(c,userId,'plan',feature,usage,0);return}
     const charged=Math.min(usageCredits(usage),reserved);
     const balance=(await c.query('UPDATE user_ai_settings SET credit_balance=credit_balance+$2,updated_at=now() WHERE user_id=$1 RETURNING credit_balance',[userId,reserved-charged])).rows[0].credit_balance;
     if(charged)await c.query('UPDATE credit_ledger SET delta=$2,input_tokens=$3,cached_input_tokens=$4,output_tokens=$5,balance_after=$6 WHERE id=$1',[ledgerId,-charged,usage?.input_tokens||0,usage?.input_tokens_details?.cached_tokens||0,usage?.output_tokens||0,balance]);
@@ -82,6 +84,21 @@ function planReservation(pool,userId,feature,reserved,ledgerId){
     if(usage)await logUsage(c,userId,'plan',feature,usage,charged,balance);
   });settled=true};
   return {charge:usage=>settle(usage),refundUnused:()=>settled?Promise.resolve():settle(null)};
+}
+
+const STALE_RESERVATION_MINUTES=10;
+export async function refundStaleReservations(pool,minutes=STALE_RESERVATION_MINUTES){
+  return (await pool.query(`WITH stale AS (DELETE FROM credit_ledger WHERE kind='usage' AND input_tokens IS NULL AND created_at < now() - make_interval(mins => $1) RETURNING user_id,delta),
+    owed AS (SELECT user_id,-sum(delta) AS credits FROM stale GROUP BY user_id)
+    UPDATE user_ai_settings s SET credit_balance=s.credit_balance+owed.credits,updated_at=now() FROM owed WHERE s.user_id=owed.user_id RETURNING s.user_id`,[minutes])).rowCount;
+}
+export function startReservationRefunds(pool){
+  const run=async()=>{
+    try{const users=await refundStaleReservations(pool);if(users)console.log(`AI credit reservations refunded for ${users} users`)}
+    catch(error){console.error('AI credit reservation refund failed:',error.code||error.name)}
+  };
+  const first=setTimeout(run,60000),timer=setInterval(run,STALE_RESERVATION_MINUTES*60000);first.unref?.();timer.unref?.();
+  return ()=>{clearTimeout(first);clearInterval(timer)};
 }
 
 async function openAccess(pool,user,userId,feature,request){
