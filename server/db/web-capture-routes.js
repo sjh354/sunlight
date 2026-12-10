@@ -7,10 +7,10 @@ import {resolve} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {MAX_PDF_BYTES} from './paper-routes.js';
+const lockCaptureUrl=(client,userId,url)=>client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([userId,url])]);
 
 const run=promisify(execFile);
 const KINDS=new Set(['figure','table','equation','code']);
-// 확장이 보낸 구조 정보를 알려진 필드만 남겨 다시 만든다. 형식·상한을 어기면 null 대신 예외를 던진다.
 export function parseStructure(raw){
  if(raw===undefined||raw==='')return null;
  if(typeof raw!=='string'||Buffer.byteLength(raw)>1000000)throw Error('structure');
@@ -44,15 +44,13 @@ export function webCaptureRoutes(app,pool,root){
    if(!valid)return res.status(400).json({error:'유효한 PDF 파일이 필요합니다.'});
    const text=await run('pdftotext',[temp,'-'],{encoding:'utf8',maxBuffer:12*1024*1024,timeout:30000}).then(r=>r.stdout.slice(0,1000000),()=> '');
    const result=await withPdfStore(pool,root,async(c,store)=>{
-    // 같은 주소는 서재 항목 하나로 유지한다(planning/web-capture.md). 같은 사용자·주소의 동시 업로드는 이 잠금으로 줄을 세운다.
-    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([req.userId,url])]);
+    await lockCaptureUrl(c,req.userId,url);
     const structureJson=structure?JSON.stringify(structure):null;
     const existing=mode==='new'?null:(await c.query(`SELECT i.id,i.version_id,v.work_id,v.origin,v.filename,w.content_hash,w.structure IS NOT DISTINCT FROM $3::jsonb AS same_structure
       FROM web_captures w JOIN library_items i ON i.id=w.library_item_id JOIN versions v ON v.id=i.version_id
       WHERE i.user_id=$1 AND i.deleted_at IS NULL AND w.url=$2 ORDER BY i.created_at DESC,i.id LIMIT 1 FOR UPDATE OF i`,[req.userId,url,structureJson])).rows[0];
     if(existing&&existing.content_hash===contentHash&&existing.same_structure)return {status:'unchanged',itemId:existing.id};
     if(existing&&mode!=='replace'){
-      // 페이지·좌표로 예전 PDF에 묶인 표시가 있으면 바꾸기 전에 사용자에게 묻는다.
       const marks=(await c.query(`SELECT (SELECT count(*) FROM highlights WHERE library_item_id=$1)::int AS highlights,(SELECT count(*) FROM annotations WHERE library_item_id=$1)::int AS annotations,
         (SELECT count(*) FROM ink_strokes WHERE library_item_id=$1)::int AS ink,(SELECT count(*) FROM figure_explanations WHERE library_item_id=$1)::int AS figures`,[existing.id])).rows[0];
       if(Object.values(marks).some(Boolean))return {status:'confirm',itemId:existing.id,marks};
@@ -62,7 +60,6 @@ export function webCaptureRoutes(app,pool,root){
     await c.query("INSERT INTO versions(id,work_id,pdf_hash,filename,extracted_text,origin) VALUES($1,$2,$3,$4,$5,'web')",[version,work,hash,filename,text]);
     await c.query("SELECT set_config('sunlight.web_capture_insert','1',true)");
     if(existing){
-      // 같은 항목을 새 캡처로 바꾼다. 제목·노트·태그·폴더·별점·대화는 두고, 예전 PDF 위치에 묶인 표시와 페이지 번역을 지운다. 본문이 바뀌었으면 요약도 다시 만든다.
       await c.query('UPDATE library_items SET version_id=$2,updated_at=now() WHERE id=$1',[item,version]);
       await c.query('UPDATE web_captures SET site_name=$2,content_hash=$3,captured_at=$4,structure=$5 WHERE library_item_id=$1',[item,siteName,contentHash,capturedAt,structureJson]);
       for(const table of ['highlights','annotations','ink_strokes','figure_explanations','private_translations'])await c.query(`DELETE FROM ${table} WHERE library_item_id=$1`,[item]);
@@ -78,7 +75,6 @@ export function webCaptureRoutes(app,pool,root){
   }catch(error){console.error('web capture import failed:',error.code||error.name);return res.status(500).json({error:'웹 문서를 저장하지 못했습니다.'})}
   finally{if(temp)rmSync(temp,{force:true})}
  });
- // 구조 정보는 크기 때문에 서재 항목 조회와 따로 읽는다. 다른 사용자의 항목이나 웹 캡처가 아니면 404다.
  app.get('/api/papers/:id/web-structure',async(req,res)=>{
   if(!isId(req.params.id))return res.sendStatus(404);
   const row=(await pool.query('SELECT w.structure FROM web_captures w JOIN library_items i ON i.id=w.library_item_id WHERE i.id=$1 AND i.user_id=$2',[req.params.id,req.userId])).rows[0];

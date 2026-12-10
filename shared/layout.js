@@ -1,4 +1,3 @@
-// Preserve references, numeric measurements, URLs and explicit TeX math during translation.
 const PROTECTED=/⟦P\d+⟧|\\[A-Za-z]+(?:\{[^{}]*\})?|\b[A-Za-z][A-Za-z0-9]*_(?:\{[^{}]*\}|[A-Za-z0-9]+)|\b[A-Za-z]\^(?:\{[^{}]*\}|[A-Za-z0-9]+)|\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|https?:\/\/[^\s]+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|\[\d+(?:[\s,;–-]+\d+)*[\s,;–-]*\]|(?<![\p{L}\p{N}])\d+(?:[.,]\d+)*(?:%|×\d+)?(?![\p{L}\p{N}])/gu;
 
 export function shouldTranslate(text) {

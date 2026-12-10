@@ -1,9 +1,7 @@
-// 캡처할 탭 안(확장의 격리된 실행 환경)에서 실행된다. 페이지를 PDF로 찍기 좋게 정리하고 측정값을 돌려준다.
 (() => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const withTimeout = (promise, ms) => Promise.race([promise, sleep(ms)]);
   const changes = [], lazy = [], scroll = {x: scrollX, y: scrollY};
-  // 복원(취소 포함)이 먼저 실행되면 남은 준비 단계는 페이지를 바꾸지 않고 멈춘다.
   let addedStyle, mainTarget = null, userScrolled = false, cancelled = false;
   const noteScroll = event => { if (event.isTrusted && (event.type !== 'keydown' || ['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))) userScrolled = true; };
   for (const name of ['wheel', 'touchmove', 'keydown']) window.addEventListener(name, noteScroll, {capture: true, passive: true});
@@ -27,11 +25,9 @@
   };
   const describe = el => el ? el.tagName.toLowerCase() + (el.id ? `#${el.id}` : '') + (el.classList.length ? `.${[...el.classList].slice(0, 2).join('.')}` : '') : null;
 
-  // 문서 주소 규칙은 링크 저장과 함께 쓰려고 link-info.js에 둔다(같이 주입된다).
   const canonicalUrl = () => window.__sunlightLinkInfo().url;
 
-  // 늦게 불러오는 이미지를 불러오려고 끝까지 내려갔다가 맨 위로 돌아온다.
-  async function scrollThrough() {
+  async function scrollToLoadLazyImages() {
     for (const img of document.querySelectorAll('img[loading=lazy]')) { lazy.push(img); img.loading = 'eager'; }
     const started = Date.now();
     let y = 0;
@@ -48,7 +44,6 @@
     await withTimeout(document.fonts?.ready ?? Promise.resolve(), 5000);
   }
 
-  // 본문 텍스트 해시: 페이지 전체 글자가 아니라 Readability가 뽑은 본문만 정규화해 해시한다.
   async function contentHash() {
     let article = null;
     try { article = new Readability(document.cloneNode(true)).parse(); } catch {}
@@ -62,7 +57,6 @@
     };
   }
 
-  // 제목과 충분한 본문을 함께 담는 가장 안쪽 요소를 우선한다.
   function findMain() {
     const paragraphs = [...document.querySelectorAll('p')].filter(p => p.offsetParent !== null && p.textContent.trim().length > 40);
     const total = paragraphs.reduce((n, p) => n + p.textContent.length, 0);
@@ -84,7 +78,6 @@
       target = [...score].sort((a, b) => b[1] - a[1])[0][0];
       while (target.parentElement && target.parentElement !== document.body && textIn(target) < total * 0.6) target = target.parentElement;
     }
-    // 글 제목(h1)이 본문 요소 밖에 있으면 둘의 공통 조상까지 넓힌다. body까지 올라가면 제목은 빠진다.
     let titleIncluded = Boolean(h1 && target.contains(h1));
     if (h1 && !titleIncluded) {
       let common = target;
@@ -94,8 +87,6 @@
     return {target, titleIncluded};
   }
 
-  // 그림·표·수식·코드 위치와 위치 기준점(글 블록의 첫 글자)을 문서 좌표(CSS px)로 모은다.
-  // PDF 본문 폭에 맞춘 화면에서 불러야 인쇄 배치와 같은 좌표가 된다. 형식은 planning/web-capture.md를 따른다.
   const LIMIT = {elements: 500, anchors: 3000, media: 8, caption: 500, text: 4000};
   const HIDDEN_TEXT = '.katex-mathml, mjx-assistive-mml, .MJX_Assistive_MathML, annotation, annotation-xml, script, style, noscript';
   const clean = text => (text || '').normalize('NFKC').toLowerCase().replace(/[\s\u00ad\u200b-\u200d\ufeff]/g, '');
@@ -149,7 +140,6 @@
     }
     for (const el of root.querySelectorAll('table')) {
       if (!shown(el) || claimed(el) || el.parentElement?.closest('table') || el.querySelector('pre')) continue;
-      // 표만 담은 figure는 캡션까지 표 영역으로 본다.
       const figure = el.closest('figure');
       const wrapped = figure && root.contains(figure) && !claimed(figure) && figure.querySelectorAll('table').length === 1 && !figure.querySelector('img, canvas, svg, video');
       const caption = el.querySelector('caption')?.textContent || (wrapped ? figure.querySelector('figcaption')?.textContent : '') || '';
@@ -163,7 +153,6 @@
       const caption = el.querySelector('figcaption')?.textContent || items.find(m => m.alt)?.alt || '';
       add('figure', [el], {caption: words(caption, LIMIT.caption), media: items.slice(0, LIMIT.media).map(media)});
     }
-    // figure 밖의 큰 그림. 바로 다음 블록이 "Figure 1"처럼 시작하는 짧은 문단이면 캡션으로 함께 묶는다.
     for (const el of mediaOf(root)) {
       if (claimed(el) || el.closest('figure, nav')) continue;
       const r = el.getBoundingClientRect();
@@ -175,7 +164,6 @@
       add('figure', captioned ? [el, next] : [el], {caption: words(captioned ? label : el.alt || el.getAttribute('aria-label') || '', LIMIT.caption), media: [media(el)]});
     }
     const anchors = [], seen = new Map();
-    // node의 offset 글자에서 시작하는 기준점. 이어지는 글자를 16자까지 모으고, stop 문자(코드 줄바꿈)에서 멈춘다.
     const anchorAt = (walker, node, offset, owner, stop) => {
       let key = '', current = node, from = offset;
       for (;;) {
@@ -193,7 +181,6 @@
       const rect = range.getClientRects()[0];
       if (!rect || rect.height <= 0) return;
       const point = {k: key, x: round(rect.left + scrollX), y: round(rect.top + scrollY), h: round(rect.height), o: owner};
-      // 겹친 블록(li 안의 p)은 같은 자리이므로 하나만 둔다. 같은 글자가 다른 자리에도 있으면 기준점으로 쓰지 않는다.
       const same = seen.get(key) || [];
       if (same.some(a => Math.abs(a.x - point.x) < 2 && Math.abs(a.y - point.y) < 2)) return;
       same.push(point); seen.set(key, same); anchors.push(point);
@@ -203,7 +190,6 @@
       if (!shown(el) || anchors.length >= LIMIT.anchors * 2) continue;
       const owner = owners.findIndex(nodes => nodes.some(node => node.contains(el)));
       if (el.localName === 'pre') {
-        // 코드 블록은 한 페이지를 채우기도 하므로 줄마다 기준점을 둔다.
         const starts = [], walker = textWalker(el);
         let lineStart = true;
         while (walker.nextNode()) {
@@ -231,7 +217,7 @@
   };
 
   window.__sunlightPrepare = async ({scope}) => {
-    await scrollThrough();
+    await scrollToLoadLazyImages();
     const content = await contentHash();
     if (cancelled) return {cancelled: true};
     const main = scope === 'main' ? findMain() : null;
@@ -245,9 +231,7 @@
       const textWidth = widths[Math.floor(widths.length / 2)];
       let body = paragraphs.reduce((best, p) => !best || p.textContent.length > best.textContent.length ? p : best, null);
       while (body && body !== target && paragraphs.some(p => !body.contains(p))) body = body.parentElement;
-      // 제목 배너와 그리드 본문이 분리된 넓은 페이지는 본문을 한 열로 만든다.
       if (body && body !== target && h1 && !body.contains(h1) && textWidth && originalWidth > textWidth * 1.4) {
-        // 제목 배너 안에서 가로로 놓인 항목(버튼 줄 등)이 몇 번 줄바꿈되는지 줄이기 전에 잰다.
         let banner = null;
         for (let el = body; el !== target && !banner; el = el.parentElement) banner = [...el.parentElement.children].find(sibling => sibling !== el && sibling.contains(h1)) || null;
         const breaks = el => { let n = 0, prev = null; for (const child of el.children) { const r = child.getBoundingClientRect(); if (!r.width || !r.height) continue; if (prev && r.top >= prev.bottom - 1) n++; prev = r; } return n; };
@@ -262,7 +246,6 @@
           }
           if (el.parentElement !== target) setStyle(el.parentElement, 'display', 'block');
         }
-        // 본문 폭에서 배너 항목이 접히면, 접히지 않는 가장 좁은 폭(원래 폭 이하)까지 넓힌다.
         const saved = [target.style.getPropertyValue('max-width'), target.style.getPropertyPriority('max-width')];
         const broken = width => { target.style.setProperty('max-width', `${width}px`, 'important'); return rows.some((el, i) => breaks(el) > before[i]); };
         if (rows.length && broken(textWidth) && !broken(fullWidth)) {
@@ -289,7 +272,6 @@
         }
         setStyle(el.parentElement, 'overflow', 'visible');
         setStyle(el.parentElement, 'height', 'auto');
-        // 사라진 탐색 메뉴를 위해 남겨 둔 상위 레이아웃의 빈 공간을 없앤다.
         if (el.parentElement !== document.body && el.parentElement !== document.documentElement) {
           for (const [property, value] of Object.entries({display: 'block', width: 'auto', 'max-width': 'none', 'margin-inline': '0', 'padding-inline': '0'})) {
             setStyle(el.parentElement, property, value);

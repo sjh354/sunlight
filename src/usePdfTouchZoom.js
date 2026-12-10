@@ -1,6 +1,5 @@
 import {useEffect,useLayoutEffect,useRef} from 'react';
 
-// Pinch previews transform whole pages together; expensive PDF renders happen on release.
 export function usePdfTouchZoom(scroller,scale,setScale,setAutoScale,enabled,autoScale=false){
   const current=useRef(scale),auto=useRef(autoScale),anchor=useRef(null),gesture=useRef(null),lastTap=useRef(null),zoomBack=useRef(null),preview=useRef([]);
   current.current=scale;auto.current=autoScale;

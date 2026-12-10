@@ -5,10 +5,6 @@ import {lockCatalog} from './catalog.js';
 import {getLibraryItem,paperInfo} from './paper-routes.js';
 import {openalexKey,openalexUrl} from '../openalex.js';
 
-// OpenAlex metadata for shared works. Requests go out one at a time, 100 works each.
-// Without OPENALEX_API_KEY the keyless budget (about 1,000 list requests a day) is shared by everything on the
-// server's address, so the worker uses at most DAILY_REQUESTS of it. A free key has about 10,000 a day and the
-// worker uses at most KEYED_DAILY_REQUESTS. Either way it stops for the day when less than a fifth remains.
 export const FIELDS='id,cited_by_count,publication_year,publication_date,type,language,primary_location,locations,authorships,primary_topic,keywords,abstract_inverted_index,counts_by_year,fwci,citation_normalized_percentile,open_access,is_retracted';
 export const DAILY_REQUESTS=400,KEYED_DAILY_REQUESTS=2000,BATCH=100;
 const dailyRequests=()=>openalexKey()?KEYED_DAILY_REQUESTS:DAILY_REQUESTS;
@@ -24,7 +20,6 @@ export function abstractText(index){
   return words.filter(Boolean).join(' ').slice(0,8000);
 }
 
-// arXiv and other repositories are used only when no journal or conference is known.
 export function venueOf(work){
   const sources=[work.primary_location,...(Array.isArray(work.locations)?work.locations:[])].map(l=>l?.source).filter(s=>text(s?.display_name,300));
   return text((sources.find(s=>s.type!=='repository')||sources[0])?.display_name,300);
@@ -36,7 +31,6 @@ export function pickMetadata(work){
     publication_year:Number.isSafeInteger(work.publication_year)?work.publication_year:null,
     publication_date:/^\d{4}-\d{2}-\d{2}$/.test(work.publication_date||'')?work.publication_date:null,
     work_type:text(work.type,50),language:text(work.language,20),venue:venueOf(work),
-    // Large collaborations list hundreds of authors; the first 20 and the total are kept.
     authors:authorships.slice(0,20).map(a=>({name:text(a.author?.display_name,200)||'',orcid:text(a.author?.orcid?.replace('https://orcid.org/',''),40),
       institutions:(Array.isArray(a.institutions)?a.institutions:[]).slice(0,3).map(i=>({name:text(i.display_name,300)||'',country:text(i.country_code,4),ror:text(i.ror?.replace('https://ror.org/',''),20)})).filter(i=>i.name)})),
     author_count:authorships.length,
@@ -50,15 +44,13 @@ export function pickMetadata(work){
   };
 }
 
-const today="(now() AT TIME ZONE 'UTC')::date";
+const openalexBudgetDay="(now() AT TIME ZONE 'UTC')::date";
 async function usage(pool){
-  await pool.query(`INSERT INTO metadata_usage(day) VALUES(${today}) ON CONFLICT DO NOTHING`);
-  return (await pool.query(`SELECT requests,works,paused_until>now() AS paused FROM metadata_usage WHERE day=${today}`)).rows[0];
+  await pool.query(`INSERT INTO metadata_usage(day) VALUES(${openalexBudgetDay}) ON CONFLICT DO NOTHING`);
+  return (await pool.query(`SELECT requests,works,paused_until>now() AS paused FROM metadata_usage WHERE day=${openalexBudgetDay}`)).rows[0];
 }
-const pause=(pool,seconds)=>pool.query(`UPDATE metadata_usage SET paused_until=now()+$1*interval '1 second' WHERE day=${today}`,[Math.max(60,Math.min(seconds,26*3600))]);
+const pause=(pool,seconds)=>pool.query(`UPDATE metadata_usage SET paused_until=now()+$1*interval '1 second' WHERE day=${openalexBudgetDay}`,[Math.max(60,Math.min(seconds,26*3600))]);
 
-// Collects one batch. Works without metadata come first, then refreshes oldest first.
-// Returns 'worked', 'idle' (nothing due) or 'limited' (daily cap or OpenAlex budget reached).
 export async function runMetadataOnce(pool,{fetcher=fetch}={}){
   const used=await usage(pool);
   if(used.paused||used.requests>=dailyRequests())return 'limited';
@@ -66,7 +58,7 @@ export async function runMetadataOnce(pool,{fetcher=fetch}={}){
     WHERE wi.kind='openalex' AND (m.work_id IS NULL OR m.next_refresh_at<=now()) ORDER BY wi.work_id,wi.value) due
     ORDER BY next_refresh_at NULLS FIRST,work_id LIMIT $1`,[BATCH])).rows.filter(r=>openalexId.test(r.openalex_id));
   if(!rows.length)return 'idle';
-  await pool.query(`UPDATE metadata_usage SET requests=requests+1,last_run_at=now() WHERE day=${today}`);
+  await pool.query(`UPDATE metadata_usage SET requests=requests+1,last_run_at=now() WHERE day=${openalexBudgetDay}`);
   const url=`https://api.openalex.org/works?filter=openalex:${rows.map(r=>r.openalex_id.split('/').pop()).join('|')}&select=${FIELDS}&per-page=${BATCH}`;
   const response=await fetcher(openalexUrl(url),{signal:AbortSignal.timeout(60000),redirect:'error'});
   const header=name=>Number(response.headers.get(name));
@@ -76,25 +68,22 @@ export async function runMetadataOnce(pool,{fetcher=fetch}={}){
   if(!Array.isArray(data?.results))throw Error('Invalid OpenAlex response');
   const found=new Map(data.results.filter(w=>openalexId.test(w?.id||'')).map(w=>[w.id,w]));
   await inTransaction(pool,async client=>{
-    // The registry lock keeps a merge from removing a work while its metadata is written.
     await lockCatalog(client);
     for(const row of rows){
       if(!(await client.query('SELECT 1 FROM works WHERE id=$1',[row.work_id])).rowCount)continue;
       const work=found.get(row.openalex_id);
-      // First fetches spread their first refresh over 15–45 days so a bulk fill does not come due all at once.
-      const next=`CASE WHEN EXISTS (SELECT 1 FROM work_metadata WHERE work_id=$1) THEN now()+interval '30 days' ELSE now()+interval '15 days'+random()*interval '30 days' END`;
-      if(!work){await client.query(`INSERT INTO work_metadata(work_id,status,next_refresh_at) VALUES($1,'missing',${next}) ON CONFLICT (work_id) DO UPDATE SET next_refresh_at=now()+interval '30 days'`,[row.work_id]);continue;}
+      const nextRefreshAt=`CASE WHEN EXISTS (SELECT 1 FROM work_metadata WHERE work_id=$1) THEN now()+interval '30 days' ELSE now()+interval '15 days'+random()*interval '30 days' END`;
+      if(!work){await client.query(`INSERT INTO work_metadata(work_id,status,next_refresh_at) VALUES($1,'missing',${nextRefreshAt}) ON CONFLICT (work_id) DO UPDATE SET next_refresh_at=now()+interval '30 days'`,[row.work_id]);continue;}
       const m=pickMetadata(work);
       await client.query(`INSERT INTO work_metadata(work_id,status,publication_year,publication_date,work_type,language,venue,authors,author_count,topic,keywords,abstract,counts_by_year,fwci,citation_percentile,oa_url,is_retracted,fetched_at,next_refresh_at)
-        VALUES($1,'ok',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now(),${next})
+        VALUES($1,'ok',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now(),${nextRefreshAt})
         ON CONFLICT (work_id) DO UPDATE SET status='ok',publication_year=$2,publication_date=$3,work_type=$4,language=$5,venue=$6,authors=$7,author_count=$8,topic=$9,keywords=$10,abstract=$11,counts_by_year=$12,
           fwci=$13,citation_percentile=$14,oa_url=$15,is_retracted=$16,fetched_at=now(),next_refresh_at=now()+interval '30 days'`,
         [row.work_id,m.publication_year,m.publication_date,m.work_type,m.language,m.venue,JSON.stringify(m.authors),m.author_count,m.topic&&JSON.stringify(m.topic),JSON.stringify(m.keywords),m.abstract,JSON.stringify(m.counts_by_year),m.fwci,m.citation_percentile,m.oa_url,m.is_retracted]);
       if(Number.isSafeInteger(work.cited_by_count)&&work.cited_by_count>=0)await client.query('UPDATE works SET citation_count=$2,observed_at=now() WHERE id=$1',[row.work_id,work.cited_by_count]);
     }
-    await client.query(`UPDATE metadata_usage SET works=works+$1 WHERE day=${today}`,[rows.length]);
+    await client.query(`UPDATE metadata_usage SET works=works+$1 WHERE day=${openalexBudgetDay}`,[rows.length]);
   });
-  // Stop for the day when the shared keyless budget runs low.
   const limit=header('x-ratelimit-limit'),remaining=header('x-ratelimit-remaining');
   if(limit>0&&Number.isFinite(remaining)&&remaining<limit*.2){await pause(pool,header('x-ratelimit-reset')||3600);return 'limited';}
   return 'worked';
@@ -113,13 +102,12 @@ export function startMetadataCollection(pool,{fetcher=fetch,wait=delay}={}){
 }
 
 let cached=null;
-// Public progress numbers only; cached for a minute because the address needs no login.
 export async function metadataStatus(pool){
   if(cached&&cached.at>Date.now()-60000)return cached.value;
   const counts=(await pool.query(`SELECT (SELECT count(DISTINCT work_id) FROM work_identifiers WHERE kind='openalex')::int AS works,
     count(*) FILTER (WHERE status='ok')::int AS collected,count(*) FILTER (WHERE status='missing')::int AS missing,
     count(*) FILTER (WHERE next_refresh_at<=now())::int AS due,max(fetched_at) AS last_fetched_at FROM work_metadata`)).rows[0];
-  const day=(await pool.query(`SELECT requests,works,paused_until>now() AS paused,last_run_at FROM metadata_usage WHERE day=${today}`)).rows[0];
+  const day=(await pool.query(`SELECT requests,works,paused_until>now() AS paused,last_run_at FROM metadata_usage WHERE day=${openalexBudgetDay}`)).rows[0];
   const value={...counts,today:{requests:day?.requests||0,limit:dailyRequests(),works:day?.works||0,paused:Boolean(day?.paused)},last_run_at:day?.last_run_at||null};
   cached={at:Date.now(),value};
   return value;
@@ -137,12 +125,11 @@ async function aclAbstract(doi){
     aclAbstracts.set(key,{text,until:Date.now()+86400000});return text;
   }catch{return ''}
 }
+const looksLikeCitationInsteadOfAbstract=row=>{const first=row.authors?.[0]?.name;return Boolean(first&&row.abstract?.toLowerCase().startsWith(first.toLowerCase())&&row.abstract.length<400)};
 async function metadataOf(pool,workId){
   const row=workId&&(await pool.query(`SELECT ${shown} FROM work_metadata WHERE work_id=$1`,[workId])).rows[0];
   if(row?.status!=='ok')return null;
-  const first=row.authors?.[0]?.name;
-  if(first&&row.abstract?.toLowerCase().startsWith(first.toLowerCase())&&row.abstract.length<400){
-    // ACL's own publication page supplies the abstract when OpenAlex stores a citation instead.
+  if(looksLikeCitationInsteadOfAbstract(row)){
     const doi=(await pool.query("SELECT value FROM work_identifiers WHERE work_id=$1 AND kind='doi' ORDER BY value LIMIT 1",[workId])).rows[0]?.value;
     row.abstract=await aclAbstract(doi);
   }

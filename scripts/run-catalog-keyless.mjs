@@ -57,14 +57,12 @@ export async function ingestVerified(pool,rows){
     const client=await pool.connect();
     try{
       await client.query('BEGIN');await lockCatalog(client);
-      // The citation graph does not depend on arXiv verification.
       const workId=await saveOpenAlexWork(client,{id:row.openalex_id,title:row.title,cited_by_count:row.citation_count,doi:row.doi,referenced_works:row.references});
       let verified=['verified_title','verified_doi'].includes(row.identity_status)&&Boolean(row.verified_arxiv_id);
       if(verified){
         const arxiv=row.verified_arxiv_id.toLowerCase();
         const holder=(await client.query("SELECT work_id FROM work_identifiers WHERE kind='arxiv' AND value=$1",[arxiv])).rows[0]?.work_id;
         if(!holder)await client.query("INSERT INTO work_identifiers(kind,value,work_id) VALUES('arxiv',$1,$2)",[arxiv,workId]);
-        // An upload identified only by this arXiv ID joins the OpenAlex work; another OpenAlex work keeps it.
         else if(holder!==workId){
           if((await client.query("SELECT 1 FROM work_identifiers WHERE work_id=$1 AND kind='openalex'",[holder])).rowCount){row.verified_arxiv_id=null;row.identity_status='duplicate_arxiv_id';verified=false}
           else await mergeWork(client,holder,workId);

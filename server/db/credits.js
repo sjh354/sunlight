@@ -1,7 +1,3 @@
-// 운영자용 크레딧 명령. 결제 기능이 없으므로 운영자가 직접 지급한다.
-//   node server/db/credits.js show <이메일>
-//   node server/db/credits.js grant <이메일> <크레딧>   (1 크레딧 = 모델 API 비용 $0.001, 음수면 회수)
-// 이메일은 해시로만 찾는다. 해당 계정이 이 기능 배포 뒤 한 번 이상 로그인해야 찾을 수 있다.
 import '../env.js';
 import pg from 'pg';
 import {emailHash} from './ai-access.js';

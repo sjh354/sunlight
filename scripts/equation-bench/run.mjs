@@ -1,6 +1,3 @@
-// 수정 전(기준 Git 판본)과 지금(작업 트리)의 수식 영역을 논문마다 계산해 비교한다.
-// 사용: node scripts/equation-bench/run.mjs [작업 폴더] [--base=main] [--only=2611.10866v1,…]
-// 결과: 작업 폴더의 report.json과 화면 요약. 기준 판본 결과는 커밋별로 results/에 저장해 다시 쓴다.
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -22,14 +19,12 @@ for(const id of ids().filter(id=>!only||only.includes(id))){
   const paper={id,regions:{base:0,now:0},markers:0,covered:{base:0,now:0},intrusions:{base:0,now:[]},missed:[],added:[],dropped:[],pages:[]};
   after.pages.forEach(({regions,lines},i)=>{
     const old=before.pages[i].regions,page=i+1;paper.pages.push({base:old,now:regions});paper.regions.base+=old.length;paper.regions.now+=regions.length;
-    // 식 번호: 오른쪽 끝 "(n)" 줄 가운데 원문 번호와 맞는 것(원문이 번호를 세지 않는 문서면 모두).
     for(const l of lines.filter(l=>l.number&&(!after.numbers||after.numbers.includes(l.number.slice(1,-1))))){
       paper.markers++;if(old.some(r=>inside(r,l)))paper.covered.base++;
       if(regions.some(r=>inside(r,l)))paper.covered.now++;else paper.missed.push({page,number:l.number,line:l});
     }
     for(const l of lines){
       const words=englishWords(l.text).length,inOld=old.some(r=>inside(r,l)),inNow=regions.some(r=>inside(r,l)),item={page,text:l.text.slice(0,100),words,line:l};
-      // 문장 줄 포함: 식 번호 없는 줄에 영어 낱말이 3개 이상(수식 안의 영어 구절도 여기에 걸리므로 눈으로 확인한다).
       if(!l.number&&words>=3){if(inOld)paper.intrusions.base++;if(inNow)paper.intrusions.now.push(item)}
       if(inNow&&!inOld)paper.added.push(item);if(inOld&&!inNow)paper.dropped.push(item);
     }

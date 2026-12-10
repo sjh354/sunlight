@@ -9,11 +9,9 @@ const owned = (pool,req,id) => isId(id) ? pool.query('SELECT id FROM library_ite
 const checkGroups=groups=>Array.isArray(groups)&&groups.length>0&&groups.length<=50&&groups.every(g=>g&&Number.isSafeInteger(g.page)&&g.page>0&&typeof g.text==='string'&&g.text.trim()&&g.text.length<=10000&&Array.isArray(g.rects)&&g.rects.length>0&&g.rects.length<=500&&g.rects.every(r=>r&&['x','y','w','h'].every(k=>Number.isFinite(r[k])&&r[k]>=0&&r[k]<=1)&&r.w>0&&r.h>0&&r.x+r.w<=1.001&&r.y+r.h<=1.001));
 
 export function postgresLibraryRoutes(app,pool,root) {
-  // paper_count는 그 폴더에 바로 든 논문 수(휴지통 제외)다. 하위 폴더까지 합친 수는 화면이 폴더 트리로 더한다(src/folders.js folderTotals).
   app.get('/api/folders',async(req,res)=>res.json((await pool.query(`SELECT f.id,f.name,f.parent_id,f.created_at,
     (SELECT count(*)::int FROM paper_folders pf JOIN library_items i ON i.id=pf.library_item_id WHERE pf.folder_id=f.id AND i.deleted_at IS NULL) AS paper_count
     FROM folders f WHERE f.user_id=$1 ORDER BY lower(f.name),f.name`,[req.userId])).rows));
-  // 폴더 만들기·이름 바꾸기·옮기기는 같은 사용자의 폴더를 잠그고 깊이(최대 5단계)와 순환을 확인한다.
   async function folderChange(req,res,change){
     try{
       const result=await inTransaction(pool,async client=>{
@@ -37,7 +35,6 @@ export function postgresLibraryRoutes(app,pool,root) {
       return {status:201,row:(await client.query('INSERT INTO folders(id,user_id,name,parent_id) VALUES($1,$2,$3,$4) RETURNING id,name,parent_id,created_at',[randomUUID(),req.userId,name,parent])).rows[0]};
     });
   });
-  // name이 있으면 이름을 바꾸고, parentId가 있으면(null은 맨 위) 그 폴더 아래로 옮긴다.
   app.patch('/api/folders/:id',async(req,res)=>{
     if(!isId(req.params.id))return res.sendStatus(404);
     const rename='name' in req.body,move='parentId' in req.body,name=String(req.body.name||'').trim().slice(0,100),parent=parentOf(req.body);
@@ -54,7 +51,6 @@ export function postgresLibraryRoutes(app,pool,root) {
       return {row:(await client.query(`UPDATE folders SET name=CASE WHEN $3 THEN $4 ELSE name END,parent_id=CASE WHEN $5 THEN $6::uuid ELSE parent_id END WHERE id=$1 AND user_id=$2 RETURNING id,name,parent_id,created_at`,[id,req.userId,rename,name,move,parent])).rows[0]};
     });
   });
-  // 폴더를 지우면 하위 폴더도 지워지고, 안의 논문은 폴더 밖 라이브러리에 남는다.
   app.delete('/api/folders/:id',async(req,res)=>{
     if(!isId(req.params.id))return res.sendStatus(404);
     res.sendStatus((await pool.query('DELETE FROM folders WHERE id=$1 AND user_id=$2',[req.params.id,req.userId])).rowCount?204:404);
@@ -76,7 +72,6 @@ export function postgresLibraryRoutes(app,pool,root) {
       await client.query('DELETE FROM paper_folders WHERE library_item_id=$1',[req.params.id]);
       await client.query('DELETE FROM paper_tags WHERE library_item_id=$1',[req.params.id]);
       for(const id of folders)await client.query('INSERT INTO paper_folders(library_item_id,folder_id,user_id) VALUES($1,$2,$3)',[req.params.id,id,req.userId]);
-      // 폴더에 넣으면 폴더 제안 기록을 지운다. 나중에 폴더에서 빼면 다시 제안 대상이 된다.
       if(folders.length)await client.query('DELETE FROM folder_suggestions WHERE library_item_id=$1',[req.params.id]);
       for(const tag of tags)await client.query('INSERT INTO paper_tags(library_item_id,tag) VALUES($1,$2) ON CONFLICT DO NOTHING',[req.params.id,tag]);
       return true;
@@ -89,9 +84,6 @@ export function postgresLibraryRoutes(app,pool,root) {
     const result=await pool.query(`UPDATE library_items SET deleted_at=${value} WHERE id=$1 AND user_id=$2`,[req.params.id,req.userId]);
     res.sendStatus(result.rowCount?204:404);
   });
-  // 라이브러리에서 고른 여러 논문을 한 요청·한 트랜잭션으로 처리한다(planning/screens.md S1 여러 논문 선택, 폴더 제안 모두 받기).
-  // move: items=[{id, folderId|null}] 폴더를 바꾼다(태그는 그대로, 폴더에 넣으면 폴더 제안 기록을 지움). reading·trash·restore·purge: ids.
-  // 남의 논문이나 없는 폴더가 하나라도 있으면 아무것도 바꾸지 않는다. purge는 휴지통에 있는 것만 지운다.
   app.post('/api/library/bulk',async(req,res)=>{
     const action=req.body?.action,items=action==='move'?req.body.items:(Array.isArray(req.body?.ids)?req.body.ids.map(id=>({id})):null);
     if(!['move','reading','trash','restore','purge'].includes(action)||!Array.isArray(items)||!items.length||items.length>100)return res.status(400).json({error:'처리할 논문을 확인해 주세요.'});
@@ -116,8 +108,6 @@ export function postgresLibraryRoutes(app,pool,root) {
     if(changed===null)return res.status(404).json({error:'논문이나 폴더를 찾을 수 없습니다.'});
     res.json({changed});
   });
-  // Permanent delete only empties the trash; personal records cascade, shared registry data stays.
-  // 영구 삭제: 다른 서재가 쓰지 않는 업로드·웹 캡처 판본과 서버 파일도 함께 지운다(server/db/account-data.js).
   app.delete('/api/papers/:id',async(req,res)=>{
     if(!isId(req.params.id))return res.sendStatus(404);
     res.sendStatus(await purgeTrashedItem(pool,root,req.userId,req.params.id)?204:404);
@@ -163,8 +153,6 @@ export function postgresLibraryRoutes(app,pool,root) {
     if(!result.rowCount){const existing=await pool.query('SELECT id,page,points,color,width,tool FROM ink_strokes WHERE id=$1 AND library_item_id=$2',[id,req.params.id]);return existing.rowCount?res.json(existing.rows[0]):res.sendStatus(409)}
     res.status(201).json(result.rows[0]);
   });
-  // 올가미로 옮기기·크기 조절·색 바꾸기·붙여 넣기와 그 실행 취소: 이 논문의 선 remove를 지우고 add를 넣는 일을 한 트랜잭션으로 한다.
-  // 지울 선이 하나라도 없거나 넣을 선 id가 이미 있으면 아무것도 바꾸지 않고 409를 돌려준다.
   app.post('/api/papers/:id/ink/replace',async(req,res)=>{
     if(!await owned(pool,req,req.params.id))return res.sendStatus(404);
     const {remove=[],add=[]}=req.body||{};

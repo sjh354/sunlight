@@ -7,7 +7,6 @@ import {pathToFileURL} from 'node:url';
 import {collectCommon} from './collect-common-citations.mjs';
 import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
 
-// Seeds and their references go into the shared registry, independent of arXiv verification.
 export async function ingestGraph(pool,works){
   const client=await pool.connect();
   try{

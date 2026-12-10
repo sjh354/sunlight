@@ -14,14 +14,12 @@ const signed=n=>n>0?`+${number(n)}`:n<0?`−${number(-n)}`:'0';
 const EXPORTS=[['bib','서지 정보','BibTeX(.bib). 참고문헌 관리 도구나 LaTeX에 바로 넣을 수 있습니다.'],['md','노트·하이라이트','Markdown(.md). 논문마다 노트, 하이라이트 문장, 주석을 모읍니다.'],['json','전체 데이터','JSON(.json). AI 대화·필기·프로필·크레딧 내역까지 담습니다. API 키는 넣지 않습니다.']];
 const number=n=>Number(n||0).toLocaleString('ko-KR');
 
-// 사용자 페이지: 프로필(저장만), AI 이용 방식, 테마, 휴지통, 계정. 기획은 planning/user-page.md.
 export default function UserPage({api,json,onOpenTrash,onProfile}){
   const [me,setMe]=useState(null),[draft,setDraft]=useState(EMPTY),[saved,setSaved]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [key,setKey]=useState(''),[editingKey,setEditingKey]=useState(false),[trashCount,setTrashCount]=useState(null),[theme,chooseTheme]=useThemeChoice();
   const [usage,setUsage]=useState(null),[deleting,setDeleting]=useState(false),[confirmEmail,setConfirmEmail]=useState(''),[notice,setNotice]=useState('');
   useEffect(()=>{
     api('/api/me').then(data=>{setMe(data);setDraft(data.profile)}).catch(err=>setError(err.message));
-    // 휴지통 개수만 쓰므로 목록 대신 라이브러리 목록의 전체 수를 받는다.
     api('/api/library?view=trash&pageSize=10').then(r=>setTrashCount(r.total)).catch(()=>{});
   },[]);
   if(!me)return error?<div className="error" role="alert">{error}</div>:<p className="muted">불러오는 중…</p>;

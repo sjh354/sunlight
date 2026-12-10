@@ -46,7 +46,6 @@ export async function lookupDoi(info,text){
  const authorParts=author.toLowerCase().match(/[a-z]{3,}/g)||[];
  if(!first.includes(normalized)||!authorParts.some(part=>first.includes(part)))return null;
  try {
-  // 외부 검색에는 제목만 보내고 저자는 결과 대조에만 쓴다.
   const query=new URLSearchParams({'query.bibliographic':title,rows:'3'});
   const r=await fetch(`https://api.crossref.org/works?${query}`,{signal:AbortSignal.timeout(5000),redirect:'error'});if(!r.ok){console.error('Crossref search failed:',r.status);return null}
   const data=await r.json();
@@ -59,12 +58,10 @@ export async function lookupDoi(info,text){
  }catch(error){console.error('Crossref search failed:',error.code||error.name)}
  return null;
 }
-// PDF 문서 정보의 제목은 첫 페이지 머리말에 그대로 나올 때만 믿는다.
 export function pdfTitle(info,text){
  const title=String(info||'').match(/^Title:\s*(.+)$/mi)?.[1]?.trim()||'',normalized=normalizeTitle(title);
  return title.length<=500&&normalized.length>=10&&normalizeTitle(paperHeader(text)).includes(normalized)?title:'';
 }
-// Recover a truncated filename title only when it appears at the beginning of the PDF header.
 export function headerTitle(filename,text){
  const expected=normalizeTitle(filename);if(expected.length<20)return '';
  const lines=paperHeader(text).split(/\r?\n/).map(line=>line.trim()).filter(Boolean).slice(0,4);
@@ -80,7 +77,6 @@ export function retryAfterMs(value,now=Date.now()){
  const date=Date.parse(value);return Number.isFinite(date)?Math.max(0,date-now):null;
 }
 export async function latexSource(id,{bulk=false}={}){
- // 백그라운드 수집(bulk)은 export.arxiv.org로 간격을 지키고, 사용자가 누른 가져오기는 arxiv.org에서 바로 받는다.
  const response=await (bulk?arxivFetch:fetch)(`https://${bulk?'export.arxiv.org':'arxiv.org'}/src/${id}`,{signal:AbortSignal.timeout(15000),redirect:'error'});if(response.status===429||response.status>=500)throw Object.assign(Error('arXiv temporarily unavailable'),{code:`HTTP_${response.status}`,retryAfterMs:retryAfterMs(response.headers.get('retry-after'))});if(!response.ok)return '';
  const length=Number(response.headers.get('content-length'));if(length>15*1024*1024)return '';
  const raw=Buffer.from(await response.arrayBuffer());if(raw.length>15*1024*1024)return '';
@@ -91,7 +87,6 @@ export async function latexSource(id,{bulk=false}={}){
 }
 export const normalizeTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
 export const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abstract|introduction|references|bibliography)\b/i)[0];
-// 429·5xx는 Retry-After(최대 10초, 없으면 3초)만큼 기다려 한 번 재시도하고, 계속되면 오류로 알린다.
 export async function arxivMetadata(id,{fetcher=arxivFetch}={}){
  let response;
  for(let attempt=0;;attempt++){
@@ -113,9 +108,7 @@ export async function arxivMetadata(id,{fetcher=arxivFetch}={}){
  const abstract=decode(entry.match(/<summary>([\s\S]*?)<\/summary>/i)?.[1]).slice(0,8000);
  return {title,doi:/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i.test(doi)?doi:null,authors,abstract};
 }
-// 첫 페이지에 인쇄된 arXiv ID. 다른 논문의 인용일 수 있어 확인 전에는 후보일 뿐이다.
 export const arxivCandidate=text=>String(text||'').slice(0,4000).match(/arxiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}(?:v\d+)?)/i)?.[1]||'';
-// arXiv 제목이 첫 페이지 머리말에 있을 때만 확인된 식별자를 돌려준다. 일시 오류는 던진다.
 export async function verifyArxiv(id,text,options){
  const meta=await arxivMetadata(id,options),title=normalizeTitle(meta?.title);
  return title.length>=20&&normalizeTitle(paperHeader(text)).includes(title)?{arxivId:id,doi:meta.doi,title:meta.title}:null;

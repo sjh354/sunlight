@@ -4,7 +4,6 @@ import {parseReference} from './references.js';
 
 const LINK=/(?:arXiv\s+preprint\s+)?arXiv:\s?(\d{4}\.\d{4,5})(?:v\d+)?|https?:\/\/arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?|https?:\/\/(?:dx\.)?doi\.org\/(10\.\S+)|\bdoi:\s?(10\.\S+)|(https?:\/\/[^\s<>]+)/gi;
 
-// 참고 문헌 글에서 arXiv ID·DOI·URL을 짧은 링크로 바꾼다.
 export function linkedReference(text){
   const parts=[];let last=0;
   for(const m of text.matchAll(LINK)){
@@ -27,7 +26,6 @@ function useRelations(api,path,direction,active){
 }
 
 function RelationList({state,load,empty}){
-  // 제목을 모르는 항목(공용 목록에 없는 참고 문헌)은 보여 줄 정보가 없어 뺀다.
   return <>{state.items.filter(item=>item.title).map((item,i)=><div className="relation-item" key={item.id||item.openalex_id||i}><a href={item.openalex_id} target="_blank" rel="noopener noreferrer">{item.title}</a>{item.citation_count!=null&&<small>피인용 {item.citation_count.toLocaleString()}</small>}</div>)}
     {state.loading&&<p className="muted">불러오는 중…</p>}{state.error&&<p role="alert" className="muted">{state.error}</p>}
     {state.loaded&&!state.loading&&!state.items.some(item=>item.title)&&!state.error&&<p className="muted">{empty}</p>}
@@ -38,7 +36,6 @@ function Section({title,count,open,onToggle,children}){
   return <section className={'citation-section'+(open?' open':'')}><button className="citation-head" aria-expanded={open} onClick={onToggle}><ChevronDown/>{title}{count!=null&&<span className="count">{count}</span>}</button>{open&&<div className="citation-body">{children}</div>}</section>;
 }
 
-// 참고 문헌과 피인용 논문은 한 번에 하나만 펼친다. 처음 펼칠 때 관계를 불러온다.
 export default function Citations({api,id,references,onReference}){
   const [open,setOpen]=useState('outgoing'),path=`/api/papers/${id}/catalog-references`;
   const [outgoing,loadOutgoing]=useRelations(api,path,'outgoing',open==='outgoing'&&!references.length);

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import tar from 'tar-stream';
 import {latexSource,legacyTarLatex,retryAfterMs} from '../server/metadata.js';
 import {arxivPace} from '../server/arxiv.js';
-// 이 파일은 가짜 fetch로 arXiv 응답을 흉내 내므로 요청 간격을 기다리지 않는다.
 arxivPace.gapMs=0;
 
 async function archive(entries){

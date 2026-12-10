@@ -1,5 +1,3 @@
-// A shared scholarly record must explicitly contain both identifiers; matching titles
-// only select candidates for checking and never establish a link by themselves.
 const attempted=new Map();
 export async function verifyVisibleVersions(pool,nodes,{fetcher=fetch}={}){
   const groups=new Map();
@@ -21,7 +19,7 @@ export async function verifyVisibleVersions(pool,nodes,{fetcher=fetch}={}){
         if(String(ext.DOI||'').toLowerCase()!==pub.value.toLowerCase()||String(ext.ArXiv||'').toLowerCase()!==pre.value.toLowerCase())return;
         await pool.query(`INSERT INTO work_version_links(preprint_work_id,published_work_id,evidence) VALUES($1,$2,$3) ON CONFLICT(preprint_work_id) DO NOTHING`,[pre.id,pub.id,`Semantic Scholar DOI:${pub.value}`]);
       }catch{};
-      return; // At most one external lookup per graph request.
+      return;
     }
   }
 }

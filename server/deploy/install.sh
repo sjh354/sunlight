@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# Run pending migrations with the Sunlight service lock held.
 set -euo pipefail
 umask 077
 srv="${SRV_ROOT:-/srv}"
 infra="${INFRA_ROOT:?}"
 release="$srv/state/releases/sunlight"
 [[ -f "$release/postgres-imported" ]] || { echo "PostgreSQL migration marker missing; manual review required." >&2; exit 1; }
-  # Each pending migration runs once, in order, after a single backup.
   pending=()
   [[ -f "$release/catalog-v4" ]] || pending+=("catalog-v4:migrate.js catalog-migration.sql registry-migration.sql")
   [[ -f "$release/identity-v1" ]] || pending+=("identity-v1:migrate.js identity-migration.sql")
   [[ -f "$release/metadata-v1" ]] || pending+=("metadata-v1:migrate.js metadata-migration.sql")
-  # The web capture migration is cumulative and safe to rerun; v2 adds the structure column.
   [[ -f "$release/web-capture-v2" ]] || pending+=("web-capture-v2:migrate.js web-capture-migration.sql")
   [[ -f "$release/ink-v1" ]] || pending+=("ink-v1:migrate.js ink-migration.sql")
   [[ -f "$release/ink-style-v1" ]] || pending+=("ink-style-v1:migrate.js ink-style-migration.sql")

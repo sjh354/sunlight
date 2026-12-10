@@ -1,11 +1,7 @@
-// 데이터 내보내기: 휴지통 밖 서재 항목의 서지 정보(BibTeX), 노트·하이라이트(Markdown), 전체 개인 데이터(JSON).
-// PDF 파일과 사용자 API 키는 넣지 않는다.
-
-// 폴더 경로(상위/하위)를 만드는 WITH 절. $1은 사용자 id다.
-const FOLDER_PATHS=`WITH RECURSIVE folder_paths AS (SELECT id,name::text AS path FROM folders WHERE user_id=$1 AND parent_id IS NULL
+const folderPathsCte=userParam=>`WITH RECURSIVE folder_paths AS (SELECT id,name::text AS path FROM folders WHERE user_id=${userParam} AND parent_id IS NULL
   UNION ALL SELECT f.id,fp.path||'/'||f.name FROM folders f JOIN folder_paths fp ON f.parent_id=fp.id)`;
 async function libraryRows(pool,userId){
-  return (await pool.query(`${FOLDER_PATHS} SELECT i.id,i.title,i.rating,i.note,i.created_at,i.last_opened_at,i.in_reading_list,i.arxiv_id,i.version_id IS NOT NULL AS has_pdf,
+  return (await pool.query(`${folderPathsCte('$1')} SELECT i.id,i.title,i.rating,i.note,i.created_at,i.last_opened_at,i.in_reading_list,i.arxiv_id,i.version_id IS NOT NULL AS has_pdf,
       v.origin,w.id AS work_id,w.title AS work_title,m.publication_year,m.venue,m.authors,m.author_count,
       (SELECT value FROM work_identifiers x WHERE x.work_id=w.id AND x.kind='doi' ORDER BY value LIMIT 1) AS doi,
       (SELECT value FROM work_identifiers x WHERE x.work_id=w.id AND x.kind='arxiv' ORDER BY value LIMIT 1) AS arxiv,
@@ -23,8 +19,7 @@ async function itemRows(pool,userId,table,fields,order='page,created_at'){
   return byItem((await pool.query(`SELECT t.library_item_id,${fields} FROM ${table} t JOIN library_items i ON i.id=t.library_item_id WHERE i.user_id=$1 AND i.deleted_at IS NULL ORDER BY ${order}`,[userId])).rows);
 }
 
-// BibTeX 특수 문자를 이스케이프한다. 한글 등 유니코드는 그대로 둔다(biber·최신 bibtex가 읽는다).
-const bib=value=>String(value??'').replace(/[\\{}]/g,c=>c==='\\'?'\\textbackslash{}':`\\${c}`).replace(/([&%$#_])/g,'\\$1').replace(/~/g,'\\textasciitilde{}').replace(/\^/g,'\\textasciicircum{}').replace(/\s+/g,' ').trim();
+const escapeBibtex=value=>String(value??'').replace(/[\\{}]/g,c=>c==='\\'?'\\textbackslash{}':`\\${c}`).replace(/([&%$#_])/g,'\\$1').replace(/~/g,'\\textasciitilde{}').replace(/\^/g,'\\textasciicircum{}').replace(/\s+/g,' ').trim();
 const ascii=value=>String(value||'').normalize('NFKD').replace(/[^A-Za-z0-9 ]/g,'').toLowerCase();
 export function toBibtex(rows){
   const used=new Map();
@@ -33,9 +28,9 @@ export function toBibtex(rows){
     const surname=ascii(authors[0]?.split(' ').at(-1))||'paper',word=ascii(title).split(' ').find(w=>w.length>2)||'untitled';
     let key=`${surname}${year||'nd'}${word}`;const seen=used.get(key)||0;used.set(key,seen+1);if(seen)key+=String.fromCharCode(96+seen);
     const arxiv=r.arxiv||r.arxiv_id,web=r.origin==='web',type=web||(!r.venue&&arxiv)||!r.venue?'misc':'article';
-    const fields=[['title',`{${bib(title)}}`],authors.length&&['author',bib([...authors,...(r.author_count>authors.length?['others']:[])].join(' and '))],year&&['year',year],
-      !web&&r.venue&&['journal',bib(r.venue)],r.doi&&['doi',bib(r.doi)],arxiv&&['eprint',bib(arxiv)],arxiv&&['archivePrefix','arXiv'],
-      web&&['url',bib(r.web_url)],web&&r.web_site&&['howpublished',bib(r.web_site)],web&&['urldate',new Date(r.web_captured_at).toISOString().slice(0,10)]].filter(Boolean);
+    const fields=[['title',`{${escapeBibtex(title)}}`],authors.length&&['author',escapeBibtex([...authors,...(r.author_count>authors.length?['others']:[])].join(' and '))],year&&['year',year],
+      !web&&r.venue&&['journal',escapeBibtex(r.venue)],r.doi&&['doi',escapeBibtex(r.doi)],arxiv&&['eprint',escapeBibtex(arxiv)],arxiv&&['archivePrefix','arXiv'],
+      web&&['url',escapeBibtex(r.web_url)],web&&r.web_site&&['howpublished',escapeBibtex(r.web_site)],web&&['urldate',new Date(r.web_captured_at).toISOString().slice(0,10)]].filter(Boolean);
     return `@${type}{${key},\n${fields.map(([k,v])=>`  ${k} = {${v}}`).join(',\n')}\n}`;
   }).join('\n\n')+'\n';
 }
@@ -67,7 +62,7 @@ export async function exportData(pool,userId,format){
   const ledger=(await pool.query('SELECT created_at,kind,delta,feature,balance_after FROM credit_ledger WHERE user_id=$1 ORDER BY created_at',[userId])).rows;
   const usage=(await pool.query('SELECT created_at,mode,feature,credits,input_tokens,cached_input_tokens,output_tokens FROM ai_usage_log WHERE user_id=$1 ORDER BY created_at',[userId])).rows;
   const links=(await pool.query('SELECT url,title,site_name AS "siteName",created_at AS "createdAt" FROM saved_links WHERE user_id=$1 ORDER BY created_at,id',[userId])).rows;
-  const folders=(await pool.query(`${FOLDER_PATHS} SELECT f.name,fp.path,f.created_at FROM folders f JOIN folder_paths fp ON fp.id=f.id ORDER BY fp.path`,[userId])).rows;
+  const folders=(await pool.query(`${folderPathsCte('$1')} SELECT f.name,fp.path,f.created_at FROM folders f JOIN folder_paths fp ON fp.id=f.id ORDER BY fp.path`,[userId])).rows;
   const reading=await itemRows(pool,userId,'ai_responses','t.cache_key,t.response,t.created_at','t.created_at');
   const strip=list=>(list||[]).map(({library_item_id,...rest})=>rest);
   const data={exportedAt:new Date().toISOString(),profile,ai:ai&&{planEnabled:ai.plan_enabled,credits:Number(ai.credit_balance)},folders,

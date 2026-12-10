@@ -30,7 +30,6 @@ test('uploaded papers with a verified arXiv ID get the arXiv LaTeX source',{skip
     assert.match((await getLibraryItem(pool,user,a.item)).source_text,/source of 1706\.03762/);
     assert.equal(await runSourceOnce(pool,{fetchSource}),'idle');
 
-    // Rate limits pause the worker and the paper is retried an hour later.
     const b=await upload('1512.03385');
     reply=async()=>{throw Object.assign(Error('busy'),{code:'HTTP_429',retryAfterMs:120000})};
     assert.equal(await runSourceOnce(pool,{fetchSource}),120000);

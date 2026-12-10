@@ -12,7 +12,6 @@ test('mathematics and citation placeholders must survive a translation',()=>{
 });
 
 test('an unclosed bracket of digits does not stall citation protection',()=>{
- // The previous nested pattern needed about two seconds for 28 digits and doubled per digit.
  const input=`abc [${'1'.repeat(28)}x`,started=Date.now();
  assert.equal(protectText(input).text,input);
  assert.ok(Date.now()-started<500);

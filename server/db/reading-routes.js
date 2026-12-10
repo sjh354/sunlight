@@ -3,7 +3,7 @@ import {promisify} from 'node:util';
 import {basename,resolve} from 'node:path';
 import {stat} from 'node:fs/promises';
 import {parseReadingLayout,readingPlan,readingHash} from '../reading.js';
-import {getPaper} from './paper-routes.js';
+import {getPaperWithPdf} from './paper-routes.js';
 import {askModel,accessFailure} from './ai-access.js';
 import {presetFingerprint,describeError} from '../llm/client.js';
 import {protectText,restoreText} from '../../shared/layout.js';
@@ -28,7 +28,7 @@ export function readingRoutes(app,pool,root){
     return {target:plan.target,action:plan.action,title:plan.title,total:plan.tasks.length,done:plan.tasks.filter(t=>values.has(t.id)).length,complete:plan.tasks.every(t=>values.has(t.id)),results:plan.action==='translate'?result:[],text:plan.final?values.get(plan.final)||'':'',paragraphs:plan.paragraphs.map(x=>x.paragraph)};
   }
   async function load(req,res){
-    const p=await getPaper(pool,req.userId,req.params.id);if(!p||p.deleted_at){res.sendStatus(404);return null}
+    const p=await getPaperWithPdf(pool,req.userId,req.params.id);if(!p||p.deleted_at){res.sendStatus(404);return null}
     const s=await structure(p);return {p,s};
   }
   app.get('/api/papers/:id/reading',async(req,res)=>{
@@ -61,8 +61,7 @@ export function readingRoutes(app,pool,root){
         let text=await askModel(pool,{user:req.user,userId:req.userId,feature:task.action},{preset:task.action,maxOutputTokens:task.action==='translate'?8192:2400,input:input+instructions});
         if(!text?.trim())throw Error('empty reading response');
         if(protectedText)text=restoreText(text,protectedText.values);
-        // A capture can be replaced while its model request is in flight.
-        const current=await getPaper(pool,req.userId,p.id);if(!current||current.deleted_at||current.shared_version_id!==p.shared_version_id)throw Error('paper changed');
+        const current=await getPaperWithPdf(pool,req.userId,p.id);if(!current||current.deleted_at||current.shared_version_id!==p.shared_version_id)throw Error('paper changed');
         await pool.query('INSERT INTO ai_responses(library_item_id,cache_key,response) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[p.id,cacheKey,text]);return text;
       })().finally(()=>pending.delete(id)));
       values.set(task.id,await pending.get(id));res.json(snapshot(s,plan,values));

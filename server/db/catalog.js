@@ -4,6 +4,9 @@ import { createReadStream } from 'node:fs';
 const openalexId=/^https:\/\/openalex\.org\/W\d+$/;
 const doiKey=value=>String(value||'').trim().toLowerCase().replace(/^https?:\/\/(?:dx\.)?doi\.org\//,'');
 
+const IDENTIFIER_PRECEDENCE=['arxiv','doi'];
+const hasNoOpenAlexId=async(client,workId)=>!(await client.query("SELECT 1 FROM work_identifiers WHERE work_id=$1 AND kind='openalex'",[workId])).rowCount;
+
 function normalizedIdentifiers({doi, arxivId}) {
   const ids=[];
   if (doi) ids.push(['doi',doi.trim().toLowerCase()]);
@@ -11,12 +14,9 @@ function normalizedIdentifiers({doi, arxivId}) {
   return ids;
 }
 
-// Every shared registry write holds this lock until commit, which serializes merges.
 export const lockCatalog=client=>client.query("SELECT pg_advisory_xact_lock(hashtextextended('sunlight:catalog',0))");
 
-// Moves everything recorded for `from` onto `into`, then removes `from`.
 export async function mergeWork(client,from,into) {
-  // A merge must preserve both directions, including overlapping edges.
   await client.query(`INSERT INTO citations(cited_work_id,citing_work_id)
     SELECT CASE WHEN cited_work_id=$1 THEN $2 ELSE cited_work_id END,
            CASE WHEN citing_work_id=$1 THEN $2 ELSE citing_work_id END
@@ -37,15 +37,12 @@ export async function mergeWork(client,from,into) {
   await client.query('DELETE FROM works WHERE id=$1',[from]);
 }
 
-// Streams the file so large PDFs never sit in memory.
 export async function fileHash(path) {
   const hash=createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest('hex');
 }
 
-// Records the version for a PDF already saved by withPdfStore (server/db/pdf-store.js) in the
-// same transaction.
 export async function addVersion(client,{hash,filename},{title='',text='',sourceText='',doi,arxivId,origin='upload'}) {
   await lockCatalog(client);
   const ids=normalizedIdentifiers({doi,arxivId});
@@ -62,7 +59,6 @@ export async function addVersion(client,{hash,filename},{title='',text='',source
   for(const [kind,value] of ids) await client.query('INSERT INTO work_identifiers(kind,value,work_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[kind,value,workId]);
   let version;
   if(existing) {
-    // Bytes fetched from arXiv prove the file is the public arXiv PDF.
     version=(await client.query("UPDATE versions SET source_text=CASE WHEN source_text='' THEN $2 ELSE source_text END,origin=CASE WHEN $3='arxiv' THEN 'arxiv' ELSE origin END WHERE id=$1 RETURNING *",[existing.id,sourceText,origin])).rows[0];
   } else {
     version=(await client.query('INSERT INTO versions(id,work_id,pdf_hash,filename,extracted_text,source_text,origin) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[randomUUID(),workId,hash,filename,text,sourceText,origin])).rows[0];
@@ -70,9 +66,6 @@ export async function addVersion(client,{hash,filename},{title='',text='',source
   return version;
 }
 
-// Records an OpenAlex work and returns its registry work ID. `workId` is a work the
-// caller already identified, such as an upload; it merges into a work that already
-// carries the OpenAlex ID. The caller holds lockCatalog.
 export async function saveOpenAlexWork(client,work,{workId=null}={}) {
   const references=work.referenced_works==null?null:[...new Set(work.referenced_works)];
   if(!openalexId.test(work.id||'')||typeof (work.title??'')!=='string'||!Number.isSafeInteger(work.cited_by_count)||work.cited_by_count<0||
@@ -88,10 +81,8 @@ export async function saveOpenAlexWork(client,work,{workId=null}={}) {
   if(/^10\.\d{4,9}\/\S+$/.test(doi)) {
     const holder=await owner('doi',doi);
     if(!holder)await client.query("INSERT INTO work_identifiers(kind,value,work_id) VALUES('doi',$1,$2)",[doi,target]);
-    // An upload identified by this DOI is the same paper; another OpenAlex work keeps its DOI.
-    else if(holder!==target&&!(await client.query("SELECT 1 FROM work_identifiers WHERE work_id=$1 AND kind='openalex'",[holder])).rowCount)await mergeWork(client,holder,target);
+    else if(holder!==target&&await hasNoOpenAlexId(client,holder))await mergeWork(client,holder,target);
   }
-  // References that waited for this OpenAlex ID now point at the work.
   await client.query('INSERT INTO citations(cited_work_id,citing_work_id) SELECT $1::uuid,citing_work_id FROM pending_references WHERE cited_openalex_id=$2 AND citing_work_id<>$1::uuid ON CONFLICT DO NOTHING',[target,work.id]);
   await client.query('DELETE FROM pending_references WHERE cited_openalex_id=$1',[work.id]);
   if(references?.length) {
@@ -104,10 +95,8 @@ export async function saveOpenAlexWork(client,work,{workId=null}={}) {
   return target;
 }
 
-// Attaches identifiers verified after upload. An existing owner of the arXiv ID, or else
-// of the DOI, absorbs the work; owners are never merged with each other. The caller holds lockCatalog.
 export async function attachIdentifiers(client,workId,{doi,arxivId,title=''}) {
-  const ids=normalizedIdentifiers({doi,arxivId}).sort(([a],[b])=>a==='arxiv'?-1:b==='arxiv'?1:0);
+  const ids=normalizedIdentifiers({doi,arxivId}).sort(([a],[b])=>IDENTIFIER_PRECEDENCE.indexOf(a)-IDENTIFIER_PRECEDENCE.indexOf(b));
   let target=workId;
   for(const [kind,value] of ids) {
     const owner=(await client.query('SELECT work_id FROM work_identifiers WHERE kind=$1 AND value=$2',[kind,value])).rows[0]?.work_id;
@@ -122,21 +111,18 @@ export async function attachIdentifiers(client,workId,{doi,arxivId,title=''}) {
   return target;
 }
 
-// arXiv 가져오기에서 제목을 못 받아 `arXiv {ID}`로 저장한 서재 항목을, 공용 목록에서 확인된 제목으로 바꾼다.
 export async function replaceArxivPlaceholderTitles(client,workId) {
   await client.query(`UPDATE library_items i SET title=left(w.title,500) FROM works w
     WHERE w.id=$1 AND w.title<>'' AND i.title='arXiv '||i.arxiv_id
       AND (i.work_id=w.id OR i.version_id IN (SELECT id FROM versions WHERE work_id=w.id))`,[workId]);
 }
 
-// Queues an identity check for a work that has no DOI, arXiv or OpenAlex ID.
 export async function enqueueIdentity(client,workId,title='') {
   await client.query(`INSERT INTO identity_jobs(work_id,title) SELECT $1::uuid,$2 WHERE NOT EXISTS (SELECT 1 FROM work_identifiers WHERE work_id=$1::uuid)
     ON CONFLICT (work_id) DO UPDATE SET title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE identity_jobs.title END,status='pending',attempts=0,next_run_at=now(),last_error=NULL
     WHERE identity_jobs.status<>'running'`,[workId,title]);
 }
 
-// Queues an OpenAlex lookup for a work that has no OpenAlex ID yet.
 export async function enqueueEnrichment(client,workId) {
   await client.query(`INSERT INTO enrichment_jobs(work_id) SELECT $1::uuid WHERE NOT EXISTS (SELECT 1 FROM work_identifiers WHERE work_id=$1::uuid AND kind='openalex')
     ON CONFLICT (work_id) DO UPDATE SET status='pending',attempts=0,next_run_at=now(),last_error=NULL WHERE enrichment_jobs.status<>'running'`,[workId]);

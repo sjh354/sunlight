@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {askModel} from '../server/db/ai-access.js';
 
-// 가짜 OpenAI: 요청 수를 세고, hold가 true인 동안 받은 요청은 release() 전까지 답하지 않는다. 입력 1,000·출력 500 토큰을 썼다고 답한다.
+const CALL_CREDITS=6;
 async function fakeOpenAI(t,{hold=false}={}){
  const waiting=[];let requests=0;
  const server=createServer(async(req,res)=>{for await(const chunk of req){}requests++;const answer=()=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'resp',object:'response',status:'completed',usage:{input_tokens:1000,input_tokens_details:{cached_tokens:0},output_tokens:500,total_tokens:1500},output:[{id:'m',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'답변',annotations:[]}]}]}))};hold?waiting.push(answer):answer()});
@@ -13,7 +13,6 @@ async function fakeOpenAI(t,{hold=false}={}){
  t.after(()=>{for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;server.close()});
  return {get requests(){return requests},release:()=>{hold=false;waiting.splice(0).forEach(answer=>answer())}};
 }
-// 가짜 DB: 무료 사용량과 요금제 잔액만 흉내 낸다. 한 번 호출은 (1000×2+500×8)/1e6 = $0.006 → 6 크레딧.
 function fakePool({balance=0}={}){
  const state={used:0,balance};
  const query=async(sql,params)=>{
@@ -32,18 +31,18 @@ test('one account waits for its previous request instead of being refused',async
  const first=ask(pool,'queue-user'),second=ask(pool,'queue-user');
  await new Promise(resolve=>setTimeout(resolve,50));assert.equal(openai.requests,1);
  openai.release();assert.equal(await first,'답변');assert.equal(await second,'답변');assert.equal(openai.requests,2);
- assert.equal(pool.state.used,12);
+ assert.equal(pool.state.used,2*CALL_CREDITS);
 });
 
 test('a waiting request checks the free allowance after the previous request is charged',async t=>{
- const openai=await fakeOpenAI(t,{hold:true}),pool=fakePool();process.env.SUNLIGHT_FREE_DAILY_CREDITS='6';
+ const openai=await fakeOpenAI(t,{hold:true}),pool=fakePool();process.env.SUNLIGHT_FREE_DAILY_CREDITS=String(CALL_CREDITS);
  const first=ask(pool,'queued-free-user'),second=ask(pool,'queued-free-user');
  await new Promise(resolve=>setTimeout(resolve,50));openai.release();
  assert.equal(await first,'답변');await assert.rejects(second,{status:429});assert.equal(openai.requests,1);
 });
 
 test('a small positive plan balance still lets a request through and is charged after',async t=>{
- const openai=await fakeOpenAI(t),pool=fakePool({balance:5});
+ const openai=await fakeOpenAI(t),pool=fakePool({balance:CALL_CREDITS-1});
  assert.equal(await ask(pool,'small-balance-user'),'답변');assert.equal(openai.requests,1);assert.equal(pool.state.balance,-1);
 });
 

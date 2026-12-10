@@ -1,4 +1,3 @@
-// 수식 영역 비교 실험의 공통 부분: 비교할 코드 판본 불러오기, 논문 한 편의 수식 영역·글줄 계산, 판정 도우미.
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -8,13 +7,11 @@ import {createCanvas} from '@napi-rs/canvas';
 export const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const PDFJS=pathToFileURL(path.join(root,'node_modules/pdfjs-dist/legacy/build/pdf.mjs')).href;
 export const pdfjs=await import(PDFJS);
-// 화면 배율과 그림판 배율. 리더처럼 그린 지면의 잉크를 읽어 수식 위아래를 넓힌다.
 export const SCALE=1.5,RATIO=2;
 
 export const workDir=arg=>path.resolve(root,arg||'.data/equation-bench');
 export const ids=()=>fs.readFileSync(path.join(root,'scripts/equation-bench/papers.txt'),'utf8').split(/\s+/).filter(Boolean);
 
-// 평가용으로 단 안 글줄(식 번호 포함)을 돌려준다. src/pdfFigures.js 내부 함수를 쓰므로 복사본 끝에 붙인다.
 const PAGE_LINES=`
 export function pageLines(page,viewport,content,mathFonts=null){
   const rows=buildRows(textItems(page,viewport,content,mathFonts)),layout=columns(buildPieces(rows,.9,null),viewport),pieces=buildPieces(rows,1.6,layout.gutter);
@@ -22,7 +19,6 @@ export function pageLines(page,viewport,content,mathFonts=null){
 }
 `;
 
-// ref가 있으면 그 Git 판본(예: main), 없으면 작업 트리의 src/pdfFigures.js·server/latex.js를 작업 폴더에 복사해 불러온다.
 export async function loadVersion(ref,dir){
   const read=file=>ref?execFileSync('git',['show',`${ref}:${file}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,file),'utf8');
   const out=path.join(dir,'code',ref?ref.replace(/[^\w.-]/g,'_'):'current');fs.mkdirSync(out,{recursive:true});
@@ -32,7 +28,6 @@ export async function loadVersion(ref,dir){
   return {...await import(pathToFileURL(path.join(out,'pdfFigures.mjs')).href+stamp),...await import(pathToFileURL(path.join(out,'latex.mjs')).href+stamp)};
 }
 
-// 논문 한 편의 페이지별 수식 영역과 글줄(PDF pt 단위, 위가 0). 리더와 같이 글꼴 이름을 받고(fontExtraProperties) 원문 목록을 쓴다.
 export async function analyzePaper(code,pdfPath,texPath,{pages=null}={}){
   const source=fs.readFileSync(texPath,'utf8'),equations=code.latexEquations(source),known={captions:code.latexCaptions(source),equations};
   const numbers=equations.flatMap(e=>e.numbers),counted=numbers.length>0&&numbers.every(n=>n!=null);
@@ -53,8 +48,6 @@ export async function analyzePaper(code,pdfPath,texPath,{pages=null}={}){
   return {pages:out,numbers:counted?[...new Set(numbers)]:null};
 }
 
-// 판정 도우미. 영어 낱말: 기호가 붙지 않은 세 글자 이상(소문자 또는 첫 글자만 대문자), 수식 연산자 이름 제외.
 const OPERATOR=/^(?:exp|log|lg|max|min|sup|inf|lim|det|arg|argmin|argmax|sin|cos|tan|sinh|cosh|tanh|diag|var|cov|mod|deg|dim|ker|minimize|maximize|subject)$/i;
 export const englishWords=text=>text.split(/\s+/).filter(w=>/^(?:[a-z]{3,}|[A-Z][a-z]{2,})[,.;:)]?$/.test(w)&&!OPERATOR.test(w.replace(/[,.;:)]$/,'')));
-// 글줄 가운데가 영역 높이 안에 있고 가로로 겹치면 그 영역에 들어간 줄로 본다.
 export const inside=(r,l)=>{const c=(l.y+l.bottom)/2;return c>=r.y&&c<=r.bottom&&Math.min(r.right,l.right)-Math.max(r.x,l.x)>0};

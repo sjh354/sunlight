@@ -25,7 +25,6 @@ test('catalogue import keeps reference edges and holds unresolved identities for
     const count=async sql=>(await db.query(sql)).rows[0].n;
     assert.equal(await count("SELECT count(*)::int AS n FROM work_identifiers WHERE kind='openalex'"),3);
     assert.equal(await count("SELECT count(*)::int AS n FROM work_identifiers WHERE kind='arxiv'"),2);
-    // Unresolved identities still join the citation graph; only their arXiv link waits for review.
     assert.equal(await count('SELECT count(*)::int AS n FROM pending_references'),6);
     assert.equal(await count("SELECT count(*)::int AS n FROM identity_candidates WHERE openalex_id='https://openalex.org/W4'"),1);
     assert.equal(await count('SELECT count(*)::int AS n FROM identity_candidates'),1);

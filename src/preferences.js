@@ -1,7 +1,5 @@
 import {useState} from 'react';
 
-// 마지막 화면 선택을 계정에 저장한다(planning/user-page.md의 마지막 선택 기억).
-// 로그인 직후 한 번 불러와 두고, 바뀐 값은 1초 뒤 한 번에 저장한다. 저장에 실패해도 화면 동작은 막지 않는다.
 let saved={},pending={},timer=null;
 const URL='/api/me/preferences';
 export function loadPreferences(values){saved=values&&typeof values==='object'?{...values}:{}}

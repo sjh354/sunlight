@@ -1,9 +1,3 @@
-// 운영자용 폴더 자동 제안 명령. 하루 한 번 서버가 도는 작업을 바로 실행한다(planning/auto-organize.md).
-//   node server/db/organize.js [--redo none,pending,dismissed|all] [--user 이메일] [--dry-run]
-// 옵션이 없으면 제안 기록이 없는 미분류 논문만 서버 키로 보낸다. 폴더에 들어간 논문은 어떤 옵션에서도 보내지 않는다.
-//   --redo     기록이 있는 논문도 다시 보낸다. none: 맞는 폴더 없음, pending: 받지도 거절하지도 않은 제안, dismissed: 거절, all: 셋 모두
-//   --user     그 계정만 처리한다(이메일 해시로 찾음)
-//   --dry-run  모델을 부르지 않고 보낼 편수만 출력한다
 import '../env.js';
 import {parseArgs} from 'node:util';
 import pg from 'pg';

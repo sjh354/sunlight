@@ -1,4 +1,3 @@
--- 링크 모음(planning/link-collection.md): 사용자가 나중에 볼 웹 페이지 주소. 다시 실행해도 안전하다.
 CREATE TABLE IF NOT EXISTS saved_links (
   id uuid PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

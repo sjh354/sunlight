@@ -22,7 +22,6 @@ export function latexSourceContext(source,segments,limit=1200){
   return best.slice(0,limit);
 }
 
-// Match only a distinctive caption; an inferred match is sent as context, not a fact.
 export function figureSourceContext(source,caption,limit=4500){
   const latex=String(source||''),terms=words(String(caption||'').replace(/^(?:fig(?:ure)?\.?|table)\s*\d+[.:]?/i,''));
   if(terms.length<3)return '';

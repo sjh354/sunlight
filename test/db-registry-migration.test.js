@@ -36,7 +36,6 @@ test('registry migration copies the OpenAlex catalogue and links earlier uploads
   assert.deepEqual((await db.query('SELECT citing_work_id,cited_openalex_id FROM pending_references')).rows,[{citing_work_id:upload,cited_openalex_id:W(9)}]);
   assert.equal((await one('SELECT openalex_id FROM identity_candidates')).openalex_id,W(4));
   assert.deepEqual(await one('SELECT arxiv_id,status,body FROM work_sources WHERE work_id=$1',[upload]),{arxiv_id:'1706.03762',status:'available',body:'tex'});
-  // Only the upload without any OpenAlex link waits for a lookup.
   assert.deepEqual((await db.query('SELECT work_id FROM enrichment_jobs')).rows,[{work_id:plain}]);
   assert.deepEqual(await one('SELECT version_id,work_id FROM library_items WHERE id=$1',[item]),{version_id:version,work_id:null});
   assert.equal((await one("SELECT origin FROM versions WHERE id=$1",[version])).origin,'upload');

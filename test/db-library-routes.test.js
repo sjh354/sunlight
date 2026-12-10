@@ -41,7 +41,6 @@ test('PostgreSQL private routes isolate folders and annotations across accounts'
     assert.equal((await call(b,`/api/ink/${stroke.id}`,'DELETE')).status,404);
     assert.equal((await call(a,`/api/papers/${paper}/ink`,'POST',{...stroke,id:randomUUID(),width:1000})).status,400);
     assert.equal((await call(a,`/api/papers/${paper}/ink`,'POST',{...stroke,id:randomUUID(),points:[[.1,.2,1.1]]})).status,400);
-    // 올가미 편집: 지우기와 넣기를 한 번에 하고, 없는 선을 지우려 하거나 남의 논문이면 아무것도 바꾸지 않는다.
     const moved={...stroke,id:randomUUID(),points:[[.2,.3,.6],[.4,.5,.8]]},ids=async()=>(await(await call(a,`/api/papers/${paper}/ink`)).json()).map(s=>s.id);
     assert.equal((await call(b,`/api/papers/${paper}/ink/replace`,'POST',{remove:[stroke.id],add:[moved]})).status,404);
     assert.equal((await call(a,`/api/papers/${paper}/ink/replace`,'POST',{remove:[stroke.id,randomUUID()],add:[moved]})).status,409);assert.deepEqual(await ids(),[stroke.id]);
@@ -81,7 +80,6 @@ test('PostgreSQL permanent delete only removes the owner\'s trashed item and its
     assert.equal((await call(a,`/api/papers/${paper}`,'DELETE')).status,204);
     assert.equal((await pool.query('SELECT count(*)::int n FROM library_items')).rows[0].n,0);
     assert.equal((await pool.query('SELECT count(*)::int n FROM highlights')).rows[0].n,0);
-    // 다른 서재가 쓰지 않는 업로드 판본은 영구 삭제와 함께 지운다(데이터 정책). 다른 계정이 쓰는 경우는 test/db-account-data.test.js가 확인한다.
     assert.equal((await pool.query('SELECT count(*)::int n FROM versions')).rows[0].n,0,'unused upload version is removed');
   } finally {
     if(server)await new Promise(r=>server.close(r));await pool?.end();

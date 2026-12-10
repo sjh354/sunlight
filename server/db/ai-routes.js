@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {describeError,presetFingerprint} from '../llm/client.js';
 import {relevantContext,figureSourceContext} from '../context.js';
 import {flattenLatex,prepareLatex} from '../latex.js';
-import {getPaper} from './paper-routes.js';
+import {getPaperWithPdf} from './paper-routes.js';
 import {askModel,accessFailure} from './ai-access.js';
 import {inTransaction} from './transaction.js';
 
@@ -21,7 +21,7 @@ export function postgresAiRoutes(app,pool) {
     await inTransaction(pool,c=>c.query('INSERT INTO messages(id,library_item_id,role,content) VALUES($1,$2,$3,$4),($5,$2,$6,$7)',[randomUUID(),p.id,'user',question,randomUUID(),'assistant',text]));
   }
   app.post('/api/ai',async(req,res)=>{
-    const p=await getPaper(pool,req.userId,req.body.paperId);if(!p)return res.sendStatus(404);
+    const p=await getPaperWithPdf(pool,req.userId,req.body.paperId);if(!p)return res.sendStatus(404);
     const action=String(req.body.action||'ask');if(!['translate','explain','summary','ask'].includes(action))return res.status(400).json({error:'지원하지 않는 요청입니다.'});
     const selection=String(req.body.selection||'').slice(0,12000),question=String(req.body.question||'').slice(0,4000);
     if(action==='ask'&&!question.trim())return res.status(400).json({error:'질문을 입력해 주세요.'});
@@ -29,23 +29,22 @@ export function postgresAiRoutes(app,pool) {
     const context=relevantContext(sourceFor(p),`${selection} ${question}`);
     const rows=action==='ask'?(await pool.query('SELECT role,content FROM messages WHERE library_item_id=$1 ORDER BY sequence DESC LIMIT 8',[p.id])).rows.reverse():[];
     const history=rows.map(item=>`${item.role}: ${item.content.slice(0,800)}`).join('\n');
-    // 캐시에 없을 때만 이용 방식을 정하고 비용을 기록한다(요약 자동 생성은 이 경로를 쓰지 않는다).
     const generate=()=>askModel(pool,{user:req.user,userId:req.userId,feature:action},{preset:action,maxOutputTokens:action==='translate'?Math.min(1600,Math.max(350,Math.ceil(selection.length*.7))):1000,input:`논문 제목: ${p.title}\n\n관련 문맥:\n${context}\n\n선택한 텍스트:\n${selection}\n\n최근 대화:\n${history}\n\n질문: ${question}`});
     try{const key=hash({model,version:1,action,selection,context,question,title:p.title,preset:presetFingerprint(action)});const result=action==='ask'?{text:await generate(),cached:false}:await cached(p,key,generate);if(!result.text)throw new Error('empty response');if(action==='ask')await saveMessages(p,question,result.text);res.json({demo:false,...result});}catch(error){console.error('ai request failed:',p.id,describeError(error));const failure=accessFailure(error,'OpenAI API 요청에 실패했습니다. 키, 모델 접근 권한 및 네트워크를 확인해 주세요.');res.status(failure.status).json({error:failure.error});}
   });
   app.get('/api/papers/:id/figure-explanations',async(req,res)=>{
-    const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
+    const p=await getPaperWithPdf(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
     const rows=await pool.query('SELECT figure_key,response FROM figure_explanations WHERE library_item_id=$1',[p.id]);
     res.json(Object.fromEntries(rows.rows.map(row=>[row.figure_key,row.response])));
   });
   app.put('/api/papers/:id/figure-explanations',async(req,res)=>{
-    const p=await getPaper(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
+    const p=await getPaperWithPdf(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
     const {key,text}=req.body;if(typeof key!=='string'||key.length>120||typeof text!=='string'||text.length>20000)return res.sendStatus(400);
     await pool.query('INSERT INTO figure_explanations(library_item_id,figure_key,response) VALUES($1,$2,$3) ON CONFLICT(library_item_id,figure_key) DO UPDATE SET response=EXCLUDED.response',[p.id,key,text]);
     res.sendStatus(204);
   });
   app.post('/api/image-explanation',async(req,res)=>{
-    const p=await getPaper(pool,req.userId,req.body.paperId);if(!p)return res.sendStatus(404);
+    const p=await getPaperWithPdf(pool,req.userId,req.body.paperId);if(!p)return res.sendStatus(404);
     const image=String(req.body.image||'');if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)||image.length>1500000)return res.status(400).json({error:'이미지 영역을 확인해 주세요.'});
     if(!enabled)return res.json({demo:true,text:'데모 모드: 이미지 영역을 선택했습니다. 실제 설명은 AI 활성화 후 생성됩니다.'});
     try {

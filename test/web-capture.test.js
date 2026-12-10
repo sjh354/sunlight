@@ -58,12 +58,10 @@ test('web captures isolate duplicate PDFs and personal data',{skip:!url},async()
   assert.equal((await fetch(`${base}/api/papers/${a.itemId}`,{headers:{'test-user':'1'}})).status,404);
   const info=await(await fetch(`${base}/api/papers/${a.itemId}`)).json();assert.equal(info.webCapture.url,'https://example.com/post');
   const summaries=await fetch(`${base}/api/papers/${a.itemId}/summary`,{method:'POST'});assert.equal(summaries.status,200);assert.equal(Number((await pool.query('SELECT count(*) FROM shared_summaries')).rows[0].count),0);assert.equal(Number((await pool.query('SELECT count(*) FROM private_summaries')).rows[0].count),1);
-  // 웹 캡처의 인용 미리보기는 외부에 묻지 않고, 다른 사용자의 항목은 404다.
   const preview=body=>({method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
   assert.deepEqual(await(await fetch(`${base}/api/papers/${a.itemId}/reference-preview`,preview({arxiv:'2309.10668',title:'Private page link target'}))).json(),{found:false});
   assert.equal((await fetch(`${base}/api/papers/${a.itemId}/reference-preview`,{...preview({}),headers:{'content-type':'application/json','test-user':'1'}})).status,404);
   assert.equal((await fetch(`${base}/api/papers/${a.itemId}/reference-preview`,preview({title:5}))).status,400);
-  // 구조 정보는 소유자의 웹 캡처에서만 읽히고, 형식이 틀리면 저장하지 않는다.
   const structured=await post(0,'https://example.com/structured','e'.repeat(64),undefined,JSON.stringify(structure));assert.equal(structured.status,201);const s=await structured.json();
   assert.deepEqual(await(await fetch(`${base}/api/papers/${s.itemId}/web-structure`)).json(),{structure});
   assert.equal((await fetch(`${base}/api/papers/${s.itemId}/web-structure`,{headers:{'test-user':'1'}})).status,404);
@@ -99,25 +97,20 @@ test('saving the same address again replaces the capture, keeps notes and asks b
   const first=await post();assert.equal(first.code,201);const item=first.itemId;
   await pool.query("UPDATE library_items SET note='내 노트',rating=4 WHERE id=$1",[item]);await pool.query("INSERT INTO paper_tags(library_item_id,tag) VALUES($1,'agent')",[item]);
   await pool.query("INSERT INTO private_summaries(library_item_id,mode,short_summary,summary) VALUES($1,'m','짧은','요약')",[item]);
-  // 본문과 구조가 같으면 바꾸지 않는다.
   assert.deepEqual(await post(),{code:200,status:'unchanged',itemId:item});
-  // 레이아웃만 바뀌면(구조 정보가 다름) 같은 항목을 새 PDF로 바꾸고, 노트·태그·별점과 요약은 남기며 예전 판본과 파일을 지운다.
   const oldVersion=(await one('SELECT version_id FROM library_items WHERE id=$1',[item])).version_id,second='%PDF-1.4\nsecond\n%%EOF';
   assert.deepEqual(await post({pdf:second,shape:{...structure,width:900}}),{code:200,status:'updated',itemId:item});
   const after=await one("SELECT i.version_id,i.note,i.rating,v.pdf_hash,w.structure->>'width' AS width FROM library_items i JOIN versions v ON v.id=i.version_id JOIN web_captures w ON w.library_item_id=i.id WHERE i.id=$1",[item]);
   assert.notEqual(after.version_id,oldVersion);assert.deepEqual([after.note,after.rating,after.width],['내 노트',4,'900']);assert.equal(after.pdf_hash,createHash('sha256').update(second).digest('hex'));
   assert.equal((await one('SELECT count(*)::int n FROM versions WHERE id=$1',[oldVersion])).n,0);assert.equal(existsSync(file('%PDF-1.4\nfirst\n%%EOF')),false);assert.equal(existsSync(file(second)),true);
   assert.equal((await one('SELECT count(*)::int n FROM paper_tags WHERE library_item_id=$1',[item])).n,1);assert.equal((await one('SELECT count(*)::int n FROM private_summaries WHERE library_item_id=$1',[item])).n,1);
-  // 하이라이트가 있으면 본문이 바뀌어도 먼저 묻는다. 묻는 동안에는 아무것도 바꾸지 않는다.
   await pool.query("INSERT INTO highlights(id,library_item_id,page,selected_text,rects,color) VALUES($1,$2,1,'key','[]','yellow')",[randomUUID(),item]);
   const ask=await post({hash:'b'.repeat(64),pdf:'%PDF-1.4\nthird\n%%EOF'});
   assert.deepEqual(ask,{code:409,status:'confirm',itemId:item,marks:{highlights:1,annotations:0,ink:0,figures:0}});
   assert.equal((await one('SELECT version_id FROM library_items WHERE id=$1',[item])).version_id,after.version_id);
-  // 바꾸기: 하이라이트와 (본문이 바뀌었으므로) 요약을 지우고, 노트는 남긴다.
   assert.deepEqual(await post({hash:'b'.repeat(64),pdf:'%PDF-1.4\nthird\n%%EOF',mode:'replace'}),{code:200,status:'updated',itemId:item});
   assert.equal((await one('SELECT count(*)::int n FROM highlights WHERE library_item_id=$1',[item])).n,0);assert.equal((await one('SELECT count(*)::int n FROM private_summaries WHERE library_item_id=$1',[item])).n,0);
   assert.equal((await one('SELECT note FROM library_items WHERE id=$1',[item])).note,'내 노트');assert.equal((await one('SELECT content_hash FROM web_captures WHERE library_item_id=$1',[item])).content_hash,'b'.repeat(64));
-  // 따로 저장: 새 항목을 만들고, 다음 비교는 가장 최근 항목을 기준으로 한다. 잘못된 방식은 거부한다.
   const separate=await post({hash:'c'.repeat(64),pdf:'%PDF-1.4\nfourth\n%%EOF',mode:'new'});assert.equal(separate.code,201);assert.notEqual(separate.itemId,item);
   assert.deepEqual(await post({hash:'c'.repeat(64),pdf:'%PDF-1.4\nfifth\n%%EOF'}),{code:200,status:'unchanged',itemId:separate.itemId});
   assert.equal((await post({mode:'merge'})).code,400);

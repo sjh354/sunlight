@@ -58,7 +58,6 @@ test('metadata collection fills new works first, spreads refreshes and respects 
     assert.equal((await pool.query('SELECT citation_count FROM works WHERE id=$1',[ids[1]])).rows[0].citation_count,101);
     assert.equal(await runMetadataOnce(pool,{fetcher}),'idle');assert.equal(requests.length,1);
 
-    // A due work is refreshed 30 days ahead; works without metadata would have come first.
     await pool.query("UPDATE work_metadata SET next_refresh_at=now()-interval '1 day' WHERE work_id=$1",[ids[1]]);
     reply=()=>new Response(JSON.stringify({results:[sample(1)]}),{headers:{'x-ratelimit-limit':'1000','x-ratelimit-remaining':'100','x-ratelimit-reset':'7200'}});
     assert.equal(await runMetadataOnce(pool,{fetcher}),'limited','stops when less than a fifth of the shared budget remains');
@@ -66,7 +65,6 @@ test('metadata collection fills new works first, spreads refreshes and respects 
     await pool.query("UPDATE work_metadata SET next_refresh_at=now()-interval '1 day' WHERE work_id=$1",[ids[2]]);
     assert.equal(await runMetadataOnce(pool,{fetcher}),'limited');assert.equal(requests.length,2,'paused until the budget resets');
 
-    // The daily cap applies even when OpenAlex has budget left; a 429 pauses as well.
     await pool.query("UPDATE metadata_usage SET paused_until=NULL,requests=$1",[DAILY_REQUESTS]);
     assert.equal(await runMetadataOnce(pool,{fetcher}),'limited');assert.equal(requests.length,2);
     await pool.query('UPDATE metadata_usage SET requests=0');

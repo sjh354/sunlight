@@ -58,7 +58,6 @@ export async function collectCommon({input,directory,pool,fetcher=fetch,pause=de
     const client=await pool.connect();
     try{
       await client.query('BEGIN');await lockCatalog(client);
-      // Common targets keep metadata only; their own references are not collected.
       for(const [id] of group){
         const work=byId.get(id);
         if(!Number.isSafeInteger(work?.cited_by_count)||work.cited_by_count<0){missing++;continue}

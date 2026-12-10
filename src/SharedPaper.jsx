@@ -2,8 +2,6 @@ import React,{useEffect,useState} from 'react';
 import {Link,useNavigate,useParams} from 'react-router-dom';
 import {BookOpen} from 'lucide-react';
 
-// 공유 링크(/shared/:versionId)를 연 사람이 보는 화면. 공용 DB의 arXiv 판본 제목을 보여 주고 자기 서재에 추가한다.
-// 추가하면 PDF와 공용 요약·번역을 그 판본에서 그대로 쓰며, 공유한 사람의 필기·하이라이트·메모·대화는 따라오지 않는다.
 export default function SharedPaper({api}){
   const {versionId}=useParams(),navigate=useNavigate();
   const [info,setInfo]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
