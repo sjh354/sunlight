@@ -18,6 +18,6 @@ test('move targets exclude the folder, its subfolders, and places that would pas
 });
 
 test('folder totals add each folder\'s own paper count to all of its parents',()=>{
-  const counted=folders.map(x=>({...x,paper_count:{a11:1,a1:1,b:1}[x.id]||0}));
+  const counted=folders.map(x=>({...x,direct_paper_count:{a11:1,a1:1,b:1}[x.id]||0}));
   assert.deepEqual(Object.fromEntries(folderTotals(counted)),{a:2,a1:2,a11:1,b:1});
 });

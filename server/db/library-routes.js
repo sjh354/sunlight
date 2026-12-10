@@ -10,7 +10,7 @@ const checkGroups=groups=>Array.isArray(groups)&&groups.length>0&&groups.length<
 
 export function postgresLibraryRoutes(app,pool,root) {
   app.get('/api/folders',async(req,res)=>res.json((await pool.query(`SELECT f.id,f.name,f.parent_id,f.created_at,
-    (SELECT count(*)::int FROM paper_folders pf JOIN library_items i ON i.id=pf.library_item_id WHERE pf.folder_id=f.id AND i.deleted_at IS NULL) AS paper_count
+    (SELECT count(*)::int FROM paper_folders pf JOIN library_items i ON i.id=pf.library_item_id WHERE pf.folder_id=f.id AND i.deleted_at IS NULL) AS direct_paper_count
     FROM folders f WHERE f.user_id=$1 ORDER BY lower(f.name),f.name`,[req.userId])).rows));
   async function folderChange(req,res,change){
     try{

@@ -35,8 +35,10 @@ export function formatSummary(parsed,origin){
 
 export const SUMMARY_AI_MODE='openai:v6',SUMMARY_DEMO_MODE='demo:v2';
 export const summaryEnabled=()=>process.env.SUNLIGHT_AI!=='false'&&Boolean(process.env.OPENAI_API_KEY);
+const summaryModel=()=>process.env.OPENAI_MODEL||'gpt-6-luna';
+export const summaryMode=({preset,sourceHash,macrosExpanded})=>`${SUMMARY_AI_MODE}:${presetFingerprint(preset)}:${sourceHash}${macrosExpanded?':m1':''}:${summaryModel()}`;
 export function summaryModePattern(preset){
   if(!summaryEnabled())return SUMMARY_DEMO_MODE;
   const like=text=>text.replace(/[\\%_]/g,'\\$&');
-  return `${like(SUMMARY_AI_MODE)}:${presetFingerprint(preset)}:%:${like(process.env.OPENAI_MODEL||'gpt-6-luna')}`;
+  return `${like(SUMMARY_AI_MODE)}:${presetFingerprint(preset)}:%:${like(summaryModel())}`;
 }

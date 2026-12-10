@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
-import {callLlm,describeError,presetFingerprint} from '../llm/client.js';
+import {callLlm,describeError} from '../llm/client.js';
 import {expandLatexMacros,flattenLatex,prepareLatex} from '../latex.js';
 import {getPaperWithPdf} from './paper-routes.js';
 import {askModel,accessFailure} from './ai-access.js';
-import {SUMMARY_AI_MODE,SUMMARY_DEMO_MODE,formatSummary,keywordList,summaryEnabled} from '../llm/summary-format.js';
+import {SUMMARY_DEMO_MODE,formatSummary,keywordList,summaryEnabled,summaryMode} from '../llm/summary-format.js';
 
 function demoSummary(text) {
   const raw=String(text||'');
@@ -13,14 +13,13 @@ function demoSummary(text) {
   const sentences=(clean.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g)||[clean]).map(s=>s.trim()).filter(Boolean);
   return {short_summary:'데모 모드 · 원문 발췌\n'+sentences.slice(0,3).map((s,i)=>`${i+1}. ${s}`).join('\n'),summary:'데모 모드 · 원문 발췌\n\n'+clean.slice(0,1200)};
 }
-const reply=(row,extra)=>{const keywords=keywordList(row.keywords);return {short_summary:row.short_summary,summary:row.summary,keywords:keywords.map(k=>k.term),keywordAnchors:keywords.map(k=>k.anchor),keywordSections:keywords.map(k=>k.section),...extra}};
+const reply=(row,extra)=>({short_summary:row.short_summary,summary:row.summary,keywords:keywordList(row.keywords),...extra});
 export function postgresSummaryRoute(app,pool) {
   const pending=new Map(), enabled=summaryEnabled();
   app.post('/api/papers/:id/summary',async(req,res)=>{
     const p=await getPaperWithPdf(pool,req.userId,req.params.id);if(!p)return res.sendStatus(404);
-    const macros=enabled&&p.source_text&&expandLatexMacros(flattenLatex({'main.tex':p.source_text})).changed?':m1':'';
     const preset=p.origin==='web'?'web-summary':'paper-summary';
-    const mode=enabled?`${SUMMARY_AI_MODE}:${presetFingerprint(preset)}:${createHash('sha256').update(p.source_text||'').digest('hex').slice(0,16)}${macros}:${process.env.OPENAI_MODEL||'gpt-6-luna'}`:SUMMARY_DEMO_MODE;
+    const mode=enabled?summaryMode({preset,sourceHash:createHash('sha256').update(p.source_text||'').digest('hex').slice(0,16),macrosExpanded:Boolean(p.source_text&&expandLatexMacros(flattenLatex({'main.tex':p.source_text})).changed)}):SUMMARY_DEMO_MODE;
     const personal=await pool.query('SELECT short_summary,summary,keywords FROM private_summaries WHERE library_item_id=$1 AND mode=$2',[p.id,mode]);
     if(personal.rowCount)return res.json(reply(personal.rows[0],{demo:!enabled,cached:true}));
     const key=`summary:${p.work_id}:${mode}:${createHash('sha256').update(JSON.stringify([p.text,p.source_text])).digest('hex')}`;

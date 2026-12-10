@@ -2,7 +2,8 @@ import {useState} from 'react';
 
 let saved={},pending={},timer=null;
 const URL='/api/me/preferences';
-export function loadPreferences(values){saved=values&&typeof values==='object'?{...values}:{}}
+function migrateLegacyPanel(){if(saved['reader.panel']==='notes')savePreference('reader.panel','ai')}
+export function loadPreferences(values){saved=values&&typeof values==='object'?{...values}:{};migrateLegacyPanel()}
 export const getPreference=(key,fallback)=>key in saved?saved[key]:fallback;
 function send(keepalive=false){
   const body=pending;pending={};clearTimeout(timer);timer=null;

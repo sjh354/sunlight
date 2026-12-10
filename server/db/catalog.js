@@ -14,7 +14,7 @@ function normalizedIdentifiers({doi, arxivId}) {
   return ids;
 }
 
-export const lockCatalog=client=>client.query("SELECT pg_advisory_xact_lock(hashtextextended('sunlight:catalog',0))");
+export const lockCatalogAndPdfFiles=client=>client.query("SELECT pg_advisory_xact_lock(hashtextextended('sunlight:catalog',0))");
 
 export async function mergeWork(client,from,into) {
   await client.query(`INSERT INTO citations(cited_work_id,citing_work_id)
@@ -44,7 +44,7 @@ export async function fileHash(path) {
 }
 
 export async function addVersion(client,{hash,filename},{title='',text='',sourceText='',doi,arxivId,origin='upload'}) {
-  await lockCatalog(client);
+  await lockCatalogAndPdfFiles(client);
   const ids=normalizedIdentifiers({doi,arxivId});
   const existing=(await client.query("SELECT * FROM versions WHERE pdf_hash=$1 AND origin <> 'web'",[hash])).rows[0];
   const found=[];

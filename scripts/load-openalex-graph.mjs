@@ -5,12 +5,12 @@ import {createInterface} from 'node:readline';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {collectCommon} from './collect-common-citations.mjs';
-import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
+import {lockCatalogAndPdfFiles,saveOpenAlexWork} from '../server/db/catalog.js';
 
 export async function ingestGraph(pool,works){
   const client=await pool.connect();
   try{
-    await client.query('BEGIN');await lockCatalog(client);
+    await client.query('BEGIN');await lockCatalogAndPdfFiles(client);
     for(const work of works){
       if(!Array.isArray(work.referenced_works))throw Error('Invalid OpenAlex work');
       await saveOpenAlexWork(client,{id:work.id,title:work.title,cited_by_count:work.cited_by_count,doi:work.doi,referenced_works:work.referenced_works});

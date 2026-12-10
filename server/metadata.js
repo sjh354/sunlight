@@ -76,8 +76,10 @@ export function retryAfterMs(value,now=Date.now()){
  if(/^\d+$/.test(value)){const seconds=Number(value);return Number.isSafeInteger(seconds)&&seconds<=Number.MAX_SAFE_INTEGER/1000?seconds*1000:null}
  const date=Date.parse(value);return Number.isFinite(date)?Math.max(0,date-now):null;
 }
-export async function latexSource(id,{bulk=false}={}){
- const response=await (bulk?arxivFetch:fetch)(`https://${bulk?'export.arxiv.org':'arxiv.org'}/src/${id}`,{signal:AbortSignal.timeout(15000),redirect:'error'});if(response.status===429||response.status>=500)throw Object.assign(Error('arXiv temporarily unavailable'),{code:`HTTP_${response.status}`,retryAfterMs:retryAfterMs(response.headers.get('retry-after'))});if(!response.ok)return '';
+export const fetchLatexSourceNow=id=>fetchLatexSource(fetch,'arxiv.org',id);
+export const collectLatexSourcePaced=id=>fetchLatexSource(arxivFetch,'export.arxiv.org',id);
+async function fetchLatexSource(fetcher,host,id){
+ const response=await fetcher(`https://${host}/src/${id}`,{signal:AbortSignal.timeout(15000),redirect:'error'});if(response.status===429||response.status>=500)throw Object.assign(Error('arXiv temporarily unavailable'),{code:`HTTP_${response.status}`,retryAfterMs:retryAfterMs(response.headers.get('retry-after'))});if(!response.ok)return '';
  const length=Number(response.headers.get('content-length'));if(length>15*1024*1024)return '';
  const raw=Buffer.from(await response.arrayBuffer());if(raw.length>15*1024*1024)return '';
  const unpacked=raw[0]===0x1f&&raw[1]===0x8b?gunzipSync(raw,{maxOutputLength:20*1024*1024}):raw;

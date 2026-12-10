@@ -1,6 +1,6 @@
 import {inTransaction} from './transaction.js';
 import {setTimeout as delay} from 'node:timers/promises';
-import {attachIdentifiers,lockCatalog,saveOpenAlexWork} from './catalog.js';
+import {attachIdentifiers,lockCatalogAndPdfFiles,saveOpenAlexWork} from './catalog.js';
 import {openalexUrl} from '../openalex.js';
 import {arxivCandidate,normalizeTitle,paperHeader,retryAfterMs,verifyArxiv} from '../metadata.js';
 
@@ -32,7 +32,7 @@ export async function runEnrichmentOnce(pool,{fetcher=fetch}={}) {
   const status=ids.some(x=>x.kind==='openalex')?'done':dois.length?'not_found':'no_identifier';
   if(status==='not_found')try{for(const doi of dois)if((found=await lookup(fetcher,doi)))break}catch(error){failure=error}
   await inTransaction(pool,async client=>{
-    await lockCatalog(client);
+    await lockCatalogAndPdfFiles(client);
     if(await stillClaimed(client,'enrichment_jobs',job.work_id)) {
       if(found)await saveOpenAlexWork(client,found,{workId:job.work_id});
       if(found||status==='done')await client.query('DELETE FROM enrichment_jobs WHERE work_id=$1',[job.work_id]);
@@ -68,7 +68,7 @@ export async function runIdentityOnce(pool,{fetcher}={}) {
     if(!arxiv&&job.title.length>=20)work=await searchTitle(fetcher||fetch,job.title,text);
   } catch(error) {failure=error;console.error('identity check failed:',job.work_id,error.code||error.message);}
   await inTransaction(pool,async client=>{
-    await lockCatalog(client);
+    await lockCatalogAndPdfFiles(client);
     if(await stillClaimed(client,'identity_jobs',job.work_id)) {
       if(arxiv)await attachIdentifiers(client,job.work_id,arxiv);
       else if(work) {

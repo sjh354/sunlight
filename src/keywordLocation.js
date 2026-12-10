@@ -52,21 +52,21 @@ const loaded=name=>{try{for(const f of document.fonts)if(f.family.replace(/["']/
 function spanRatio(piece,from,to){
   const text=[...piece.item.str.normalize('NFKC')];
   try{canvas??=document.createElement('canvas').getContext('2d')}catch{canvas=null}
-  if(!canvas||text.length!==piece.length)return [from/piece.length,(to-from)/piece.length];
+  if(!canvas||text.length!==piece.length)return {left:from/piece.length,width:(to-from)/piece.length,ascent:null,descent:null};
   const {item}=piece,real=loaded(item.fontName);
   canvas.font=real?`100px "${item.fontName}"`:`100px ${piece.font}`;
   const width=part=>canvas.measureText(part.join('')).width,total=width(text)||1,spaces=part=>part.filter(c=>/\s/.test(c)).length;
   const scale=Math.hypot(item.transform[0],item.transform[1])/100,gaps=spaces(text),extra=real&&gaps?(item.width-total*scale)/gaps:0;
   const at=i=>real&&gaps?(width(text.slice(0,i))*scale+spaces(text.slice(0,i))*extra)/(item.width||1):width(text.slice(0,i))/total;
   const ink=canvas.measureText(text.slice(from,to).join(''));
-  return [at(from),at(to)-at(from),ink.actualBoundingBoxAscent/100,ink.actualBoundingBoxDescent/100];
+  return {left:at(from),width:at(to)-at(from),ascent:ink.actualBoundingBoxAscent/100,descent:ink.actualBoundingBoxDescent/100};
 }
 
 function rectOf(piece,from,to){
   const {item,viewport}=piece,[,,c,d,e,f]=item.transform;
-  const [left,width,up,down]=spanRatio(piece,from,to),height=Math.hypot(c,d)||10;
+  const {left,width,ascent,descent}=spanRatio(piece,from,to),height=Math.hypot(c,d)||10,measured=ascent!=null&&ascent+descent>0;
   const [x,y]=viewport.convertToViewportPoint(e+item.width*left,f);
-  return up+down>0?{page:piece.page,x,y:y-up*height,w:item.width*width,h:(up+down)*height}:{page:piece.page,x,y:y-height,w:item.width*width,h:height*1.2};
+  return measured?{page:piece.page,x,y:y-ascent*height,w:item.width*width,h:(ascent+descent)*height}:{page:piece.page,x,y:y-height,w:item.width*width,h:height*1.2};
 }
 function spotAt(index,start,length){
   const last=Math.min(start+length,index.text.length)-1,lines=[];

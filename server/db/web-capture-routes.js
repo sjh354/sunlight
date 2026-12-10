@@ -7,6 +7,7 @@ import {resolve} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {MAX_PDF_BYTES} from './paper-routes.js';
+export const allowWebCaptureLibraryItem=client=>client.query("SELECT set_config('sunlight.web_capture_insert','1',true)");
 const lockCaptureUrl=(client,userId,url)=>client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([userId,url])]);
 
 const run=promisify(execFile);
@@ -58,7 +59,7 @@ export function webCaptureRoutes(app,pool,root){
     const {hash,filename}=await store.save(temp),work=randomUUID(),version=randomUUID(),item=existing?.id||randomUUID();
     await c.query("INSERT INTO works(id,title) VALUES($1,'')",[work]);
     await c.query("INSERT INTO versions(id,work_id,pdf_hash,filename,extracted_text,origin) VALUES($1,$2,$3,$4,$5,'web')",[version,work,hash,filename,text]);
-    await c.query("SELECT set_config('sunlight.web_capture_insert','1',true)");
+    await allowWebCaptureLibraryItem(c);
     if(existing){
       await c.query('UPDATE library_items SET version_id=$2,updated_at=now() WHERE id=$1',[item,version]);
       await c.query('UPDATE web_captures SET site_name=$2,content_hash=$3,captured_at=$4,structure=$5 WHERE library_item_id=$1',[item,siteName,contentHash,capturedAt,structureJson]);

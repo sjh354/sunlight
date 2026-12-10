@@ -17,7 +17,7 @@ function fixturePdf(streams=['BT /F1 18 Tf 72 720 Td (Repeated words) Tj 0 -35 T
 function libraryRoute(route,papers=[],folders=[]){
   const request=route.request(),url=new URL(request.url());
   if(request.method()!=='GET')return null;
-  if(url.pathname==='/api/folders')return route.fulfill({json:folders.map(f=>({...f,paper_count:papers.filter(p=>!p.deleted_at&&p.folders.includes(f.id)).length}))});
+  if(url.pathname==='/api/folders')return route.fulfill({json:folders.map(f=>({...f,direct_paper_count:papers.filter(p=>!p.deleted_at&&p.folders.includes(f.id)).length}))});
   if(url.pathname!=='/api/library')return null;
   const q=url.searchParams,view=q.get('view')||'all',search=(q.get('q')||'').toLowerCase(),tags=q.getAll('tag'),rating=Number(q.get('rating')||0);
   const page=Number(q.get('page')||1),pageSize=Number(q.get('pageSize')||20),sort=q.get('sort')||'opened',trash=view==='trash',filtering=Boolean(search||tags.length||rating);
@@ -162,7 +162,7 @@ test('summary keywords jump to the sentence that first defines them in the body,
   await page.route('**/api/**',async route=>{const path=new URL(route.request().url()).pathname;
     if(path.endsWith('/file'))return route.fulfill({body:pdf,contentType:'application/pdf'});
     return route.fulfill({json:path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/me/preferences'?{'reader.panel':'ai','reader.open':true}:path==='/api/papers/1'?paper
-      :path.endsWith('/summary')?{short_summary:'**문제** 합성곱 없이 이미지를 다룸\n\n**방법** Patch Mixer를 씀',summary:'#### 방법\n- Patch Mixer는 patch를 섞음',keywords:['Patch Mixer','Unfound term'],keywordAnchors:['In this work we introduce the Patch Mixer, a model','']}
+      :path.endsWith('/summary')?{short_summary:'**문제** 합성곱 없이 이미지를 다룸\n\n**방법** Patch Mixer를 씀',summary:'#### 방법\n- Patch Mixer는 patch를 섞음',keywords:[{term:'Patch Mixer',anchor:'In this work we introduce the Patch Mixer, a model'},{term:'Unfound term'}]}
       :path==='/api/config'?{ai:true}:[]})});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/paper/1`);
   const chip=page.locator('.chips').getByRole('button',{name:'Patch Mixer'});await chip.waitFor();
@@ -822,8 +822,8 @@ test('PDF selection delayed summary does not replace the newly opened paper summ
  const page=await browser.newPage({viewport:{width:1280,height:800}});let release,started;const gate=new Promise(r=>release=r),requestStarted=new Promise(r=>started=r);
  await page.route('**/api/**',async route=>{
   const path=new URL(route.request().url()).pathname;
-  if(path==='/api/papers/1/summary'){started();await gate;return route.fulfill({json:{short_summary:'오래된 A 요약',summary:'오래된 A 본문',keywords:['이전키워드']}})}
-  if(path==='/api/papers/2/summary')return route.fulfill({json:{short_summary:'새로운 B 요약',summary:'새로운 B 본문',keywords:['새키워드']}});
+  if(path==='/api/papers/1/summary'){started();await gate;return route.fulfill({json:{short_summary:'오래된 A 요약',summary:'오래된 A 본문',keywords:[{term:'이전키워드'}]}})}
+  if(path==='/api/papers/2/summary')return route.fulfill({json:{short_summary:'새로운 B 요약',summary:'새로운 B 본문',keywords:[{term:'새키워드'}]}});
   if(path.endsWith('/file'))return route.fulfill({body:fixturePdf(),contentType:'application/pdf'});
   if(/^\/api\/papers\/[12]$/.test(path)){const id=path.split('/').pop();return route.fulfill({json:{id,title:`Paper ${id}`,has_pdf:true,tags:[],folders:[],text:'',rating:0}})}
   const data=path==='/api/auth/session'?{user:{id:'1'}}:path==='/api/config'?{ai:false}:path.endsWith('/figure-explanations')?{}:[];

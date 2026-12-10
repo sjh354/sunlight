@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {copyFileSync,existsSync,mkdirSync,renameSync,rmSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {fileHash,lockCatalog} from './catalog.js';
+import {fileHash,lockCatalogAndPdfFiles} from './catalog.js';
 import {inTransaction} from './transaction.js';
 
 export async function withPdfStore(pool,root,work){
@@ -10,7 +10,7 @@ export async function withPdfStore(pool,root,work){
   try{
     result=await inTransaction(pool,c=>work(c,{
       async save(source){
-        await lockCatalog(c);
+        await lockCatalogAndPdfFiles(c);
         const hash=await fileHash(source),filename=`${hash}.pdf`,path=resolve(dir,filename);
         if(!existsSync(path)||await fileHash(path)!==hash){
           if(!existsSync(path))created.add(filename);
@@ -44,7 +44,7 @@ async function removeUnreferenced(pool,dir,files){
   if(!dir)return;
   for(const filename of files){
     if(!/^[0-9a-f]{64}\.pdf$/.test(filename||''))continue;
-    try{await inTransaction(pool,async c=>{await lockCatalog(c);
+    try{await inTransaction(pool,async c=>{await lockCatalogAndPdfFiles(c);
       if(!(await c.query('SELECT 1 FROM versions WHERE filename=$1 LIMIT 1',[filename])).rowCount)rmSync(resolve(dir,filename),{force:true});
     })}catch(error){console.error('pdf file cleanup failed:',error.code||error.name)}
   }

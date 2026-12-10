@@ -2,8 +2,8 @@ import '../env.js';
 import pg from 'pg';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
-import {latexSource} from '../metadata.js';
-export async function collectSources(pool,{fetchSource=latexSource,pause=delay,retryUnavailable=false,limit=null,allowedIds=null,maxRetryWaitMs=3600000}={}) {
+import {collectLatexSourcePaced} from '../metadata.js';
+export async function collectSources(pool,{fetchSource=collectLatexSourcePaced,pause=delay,retryUnavailable=false,limit=null,allowedIds=null,maxRetryWaitMs=3600000}={}) {
   if(limit!==null&&(!Number.isSafeInteger(limit)||limit<1))throw Error('Invalid source collection limit');
   const rows=(await pool.query(`SELECT s.work_id,s.arxiv_id FROM work_sources s WHERE (s.status='pending' OR ($1 AND s.status='unavailable'))
     AND ($3::text[] IS NULL OR EXISTS (SELECT 1 FROM work_identifiers wi WHERE wi.work_id=s.work_id AND wi.kind='openalex' AND wi.value=ANY($3))) ORDER BY s.arxiv_id LIMIT $2`,[retryUnavailable,limit,allowedIds])).rows;
@@ -12,11 +12,11 @@ export async function collectSources(pool,{fetchSource=latexSource,pause=delay,r
     let stage='fetch';
     try {
       let source;
-      try {source=await fetchSource(row.arxiv_id,{bulk:true})}
+      try {source=await fetchSource(row.arxiv_id)}
       catch(error){
         if((error.code==='HTTP_429'||/^HTTP_5\d\d$/.test(error.code||''))&&Number.isFinite(error.retryAfterMs)&&error.retryAfterMs<=maxRetryWaitMs){
           const wait=Math.max(3000,error.retryAfterMs);console.error('Retry-After wait (ms):',wait);await pause(wait);
-          source=await fetchSource(row.arxiv_id,{bulk:true});
+          source=await fetchSource(row.arxiv_id);
         }else throw error;
       }
       source=source.replaceAll('\0','');

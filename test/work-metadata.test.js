@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import {applySchema} from '../server/db/schema.js';
-import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
+import {lockCatalogAndPdfFiles,saveOpenAlexWork} from '../server/db/catalog.js';
 import {DAILY_REQUESTS,metadataStatus,pickMetadata,runMetadataOnce} from '../server/db/work-metadata.js';
 import {openalexUrl} from '../server/openalex.js';
 
@@ -44,7 +44,7 @@ test('metadata collection fills new works first, spreads refreshes and respects 
   try{
     await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
     const ids={};
-    for(const n of [1,2,3]){const c=await pool.connect();try{await c.query('BEGIN');await lockCatalog(c);ids[n]=await saveOpenAlexWork(c,{id:W(n),title:`Work ${n}`,cited_by_count:1,referenced_works:[]});await c.query('COMMIT')}finally{c.release()}}
+    for(const n of [1,2,3]){const c=await pool.connect();try{await c.query('BEGIN');await lockCatalogAndPdfFiles(c);ids[n]=await saveOpenAlexWork(c,{id:W(n),title:`Work ${n}`,cited_by_count:1,referenced_works:[]});await c.query('COMMIT')}finally{c.release()}}
     const requests=[];let reply=()=>new Response(JSON.stringify({results:[sample(1),sample(2)]}),{headers:{'x-ratelimit-limit':'1000','x-ratelimit-remaining':'900','x-ratelimit-reset':'3600'}});
     const fetcher=async address=>{requests.push(String(address));return reply()};
     const row=async n=>(await pool.query("SELECT status,venue,author_count,extract(epoch FROM next_refresh_at-now())/86400 AS wait FROM work_metadata WHERE work_id=$1",[ids[n]])).rows[0];

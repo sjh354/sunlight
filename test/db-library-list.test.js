@@ -64,7 +64,7 @@ test('PostgreSQL library list filters, sorts and pages in the database, and fold
     assert.deepEqual([ten.first_author,ten.author_count,ten.venue,ten.publication_year,ten.short_summary],['Ada Lovelace',3,'NeurIPS',2024,'**문제** 지금 요약']);
     assert.equal((await list('view=all&q=Paper%2011')).items[0].short_summary,null);
     assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/library?view=nope`)).status,400);
-    const base=`http://127.0.0.1:${server.address().port}`,folderCounts=async()=>Object.fromEntries((await(await fetch(`${base}/api/folders`)).json()).map(f=>[f.name,f.paper_count]));
+    const base=`http://127.0.0.1:${server.address().port}`,folderCounts=async()=>Object.fromEntries((await(await fetch(`${base}/api/folders`)).json()).map(f=>[f.name,f.direct_paper_count]));
     assert.deepEqual(await folderCounts(),{Research:3,Vision:2});
     const bulk=body=>fetch(`${base}/api/library/bulk`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
     await pool.query('INSERT INTO folder_suggestions(library_item_id,folder_id,reason) VALUES($1,$2,$3)',[ids[5],vision,'제안']);

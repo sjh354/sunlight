@@ -28,7 +28,7 @@ export function moveTargets(folders,id){
 export function folderTotals(folders){
   const out=new Map();
   for(const f of folders){
-    const n=f.paper_count||0;if(!n)continue;
+    const n=f.direct_paper_count||0;if(!n)continue;
     for(const id of [f.id,...folderAncestors(folders,f.id).map(a=>a.id)])out.set(id,(out.get(id)||0)+n);
   }
   return out;

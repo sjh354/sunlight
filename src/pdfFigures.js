@@ -173,35 +173,46 @@ const OPERATOR=/^(?:exp|log|lg|max|min|sup|inf|lim|det|arg|argmin|argmax|sin|cos
 const lineText=l=>l.pieces.map(p=>p.text).join(' ');
 const bare=w=>w.replace(/[,.;:]$/,''),english=w=>/^(?:[a-z]{3,}|[A-Z][a-z]{2,})[,.;:]?$/.test(w)&&!OPERATOR.test(bare(w).toLowerCase());
 const wideProse=(l,band,prose)=>l.right-l.x>=(band.right-band.x)*.7&&l.pieces.some(prose)&&lineText(l).split(/\s+/).filter(english).length>=3;
+const MATH_SHARE_OF_TEXT=.6;
+const startsWithEnglishWord=tokens=>english(tokens[0]);
+const manyLongWordsWithLittleMath=(l,text)=>longWords(text)>=4&&l.math<l.chars*MATH_SHARE_OF_TEXT;
+const hasThreeEnglishWords=tokens=>tokens.filter(english).length>=3;
+const littleMathWithEnglishWord=(l,tokens)=>l.math<l.chars*MATH_SHARE_OF_TEXT&&tokens.some(english);
 function textLine(l,band,body,prose,margins){
   if(l.numbered)return false;
   const text=lineText(l),tokens=text.split(/\s+/);
   if(wideProse(l,band,prose))return true;
   if(/^(?:\d+(?:\.\d+)*\.?|[A-Z]\.|[IVXL]+\.)\s+[A-Z][A-Za-z]{2,}/.test(text.trim())&&longWords(text)>=2)return true;
   if(!(l.x-band.x<body*2||margins.some(m=>Math.abs(l.x-m)<body*.3)))return false;
-  return english(tokens[0])||longWords(text)>=4&&l.math<l.chars*.6||tokens.filter(english).length>=3||l.math<l.chars*.6&&tokens.some(english);
+  return startsWithEnglishWord(tokens)||manyLongWordsWithLittleMath(l,text)||hasThreeEnglishWords(tokens)||littleMathWithEnglishWord(l,tokens);
 }
 const mid=r=>(r.y+r.bottom)/2,sameRow=(l,anchor)=>mid(l)>anchor.y&&mid(l)<anchor.bottom;
 
+const ANCHOR_CHARS=40,MIN_ANCHOR_CHARS=12,MAX_GROUP_LINES=8;
 function anchoredGroups(lines,known,prose,isText){
   let text='';const line=[],starts=[];for(const [i,l] of lines.entries()){const t=letters(l.pieces.map(p=>p.text).join(''));starts.push(t);text+=t;for(let k=0;k<t.length;k++)line.push(i)}
   const once=key=>{const i=text.indexOf(key);return i>=0&&text.indexOf(key,i+1)<0?i:-1},groups=[];
-  for(const e of known){
-    const before=letters(e.before||'').slice(-40),after=letters(e.after||'').slice(0,40),next=letters(e.afterNext||'').slice(0,40),lead=letters(e.afterLead||'');
-    const b=before.length>=12?once(before):-1,end=b+before.length-1;
-    let a=after.length>=12?(b>=0?text.indexOf(after,end+1):once(after)):-1;const skipped=a<0&&b>=0&&next.length>=12;
+  const anchorsOf=e=>{
+    const before=letters(e.before||'').slice(-ANCHOR_CHARS),after=letters(e.after||'').slice(0,ANCHOR_CHARS),next=letters(e.afterNext||'').slice(0,ANCHOR_CHARS),lead=letters(e.afterLead||'');
+    const b=before.length>=MIN_ANCHOR_CHARS?once(before):-1,end=b+before.length-1;
+    let a=after.length>=MIN_ANCHOR_CHARS?(b>=0?text.indexOf(after,end+1):once(after)):-1;const skipped=a<0&&b>=0&&next.length>=MIN_ANCHOR_CHARS;
     if(skipped)a=text.indexOf(next,end+1);
-    if(b>=0&&line.slice(end+1,end+5).filter(i=>i===line[end]).length>3||!skipped&&a>=0&&line.slice(Math.max(0,a-4),a).filter(i=>i===line[a]).length>3)continue;
+    if(b>=0&&line.slice(end+1,end+5).filter(i=>i===line[end]).length>3||!skipped&&a>=0&&line.slice(Math.max(0,a-4),a).filter(i=>i===line[a]).length>3)return null;
     let after0=a>=0?line[a]:-1;
-    if(skipped&&a>=0&&lead.length>=2){let k=after0;while(k>Math.max(line[end],after0-3)&&!starts[k].startsWith(lead))k--;if(!starts[k]?.startsWith(lead))continue;after0=k}
+    if(skipped&&a>=0&&lead.length>=2){let k=after0;while(k>Math.max(line[end],after0-3)&&!starts[k].startsWith(lead))k--;if(!starts[k]?.startsWith(lead))return null;after0=k}
+    return {b,end,a,skipped,after0};
+  };
+  for(const e of known){
+    const anchors=anchorsOf(e);if(!anchors)continue;
+    const {b,end,a,skipped,after0}=anchors;
     const start=()=>{let i=line[end]+1;while(lines[i]&&sameRow(lines[i],lines[line[end]]))i++;return i},stop=()=>{let i=after0-1;while(i>=0&&sameRow(lines[i],lines[after0]))i--;return i};
     let first,last;
     if(b>=0&&a>=0){first=start();last=stop();while(last>=first&&isText(lines[last]))last--;
       if(skipped){const t=lines.slice(first,last+1).findIndex(isText);if(t>=0)last=first+t-1}}
-    else if(b>=0){first=last=start();if(!lines[first]||isText(lines[first]))continue;while(last+1<lines.length&&last-first<7&&!isText(lines[last+1])&&lines[last+1].y-lines[last].bottom<lines[last].size*1.5)last++}
-    else if(a>=0){first=last=stop();if(first<0||isText(lines[first]))continue;while(first>0&&last-first<7&&!isText(lines[first-1])&&lines[first].y-lines[first-1].bottom<lines[first].size*1.5)first--}
+    else if(b>=0){first=last=start();if(!lines[first]||isText(lines[first]))continue;while(last+1<lines.length&&last-first<MAX_GROUP_LINES-1&&!isText(lines[last+1])&&lines[last+1].y-lines[last].bottom<lines[last].size*1.5)last++}
+    else if(a>=0){first=last=stop();if(first<0||isText(lines[first]))continue;while(first>0&&last-first<MAX_GROUP_LINES-1&&!isText(lines[first-1])&&lines[first].y-lines[first-1].bottom<lines[first].size*1.5)first--}
     else continue;
-    if(first<0||last<first||last-first>7)continue;
+    if(first<0||last<first||last-first>=MAX_GROUP_LINES)continue;
     const g={...lines.slice(first,last+1).reduce(union,null),lines:lines.slice(first,last+1),tex:e.tex,anchored:true};
     if(g.lines.every(l=>l.pieces.every(prose)&&longWords(lineText(l))>=4))continue;
     if(!groups.some(o=>g.y<o.bottom&&g.bottom>o.y))groups.push(g);

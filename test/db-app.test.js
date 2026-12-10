@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import pg from 'pg';
 import {createPostgresApp} from '../server/db/app.js';
 import {applySchema} from '../server/db/schema.js';
-import {lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
+import {lockCatalogAndPdfFiles,saveOpenAlexWork} from '../server/db/catalog.js';
 import {runEnrichmentOnce} from '../server/db/enrichment.js';
 import {deleteAccount} from '../server/db/account-data.js';
 import {arxivPace} from '../server/arxiv.js';
@@ -25,7 +25,7 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
   const call=(cookie,path,method='GET',body)=>fetch(base+path,{method,headers:{cookie,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const upload=async(cookie,pdf=samplePdf())=>{const form=new FormData();form.append('file',pdf,'paper.pdf');const response=await fetch(base+'/api/papers',{method:'POST',headers:{cookie},body:form});assert.equal(response.status,201,await response.clone().text());return response.json();};
   const alice=await login('alice'),bob=await login('bob'),a=await upload(alice),b=await upload(bob);
-  const save=async work=>{const c=await pool.connect();try{await c.query('BEGIN');await lockCatalog(c);const id=await saveOpenAlexWork(c,work);await c.query('COMMIT');return id}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}};
+  const save=async work=>{const c=await pool.connect();try{await c.query('BEGIN');await lockCatalogAndPdfFiles(c);const id=await saveOpenAlexWork(c,work);await c.query('COMMIT');return id}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}};
   const W=n=>`https://openalex.org/W${n}`;
   const workOf=async n=>(await pool.query("SELECT work_id FROM work_identifiers WHERE kind='openalex' AND value=$1",[W(n)])).rows[0].work_id;
   const ids=nodes=>new Set(nodes.map(n=>n.openalex_id));
@@ -137,7 +137,7 @@ test('PostgreSQL app shares PDFs but keeps users and AI history private',{skip:!
    const streamed=await(await call(carol,'/api/import/arxiv','POST',{id:'2101.00002'})).json();
    assert.match(await(await call(carol,`/api/papers/${streamed.id}/file`)).text(),/A streamed arXiv paper/);
    assert.equal(streamed.title,'arXiv 2101.00002');
-   {const db=await pool.connect();try{await db.query('BEGIN');await lockCatalog(db);await saveOpenAlexWork(db,{id:W(20),title:'Confirmed later',cited_by_count:1,referenced_works:[]},{workId:streamed.work_id});await db.query('COMMIT')}catch(e){await db.query('ROLLBACK');throw e}finally{db.release()}}
+   {const db=await pool.connect();try{await db.query('BEGIN');await lockCatalogAndPdfFiles(db);await saveOpenAlexWork(db,{id:W(20),title:'Confirmed later',cited_by_count:1,referenced_works:[]},{workId:streamed.work_id});await db.query('COMMIT')}catch(e){await db.query('ROLLBACK');throw e}finally{db.release()}}
    assert.equal((await(await call(carol,`/api/papers/${streamed.id}`)).json()).title,'Confirmed later');
    await save({id:W(21),title:'Known registry paper',cited_by_count:1,referenced_works:[]});
    await pool.query("INSERT INTO work_identifiers(kind,value,work_id) VALUES('arxiv','2101.00006',$1)",[await workOf(21)]);

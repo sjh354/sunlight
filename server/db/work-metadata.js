@@ -1,7 +1,7 @@
 import {inTransaction} from './transaction.js';
 import {isId} from './id.js';
 import {setTimeout as delay} from 'node:timers/promises';
-import {lockCatalog} from './catalog.js';
+import {lockCatalogAndPdfFiles} from './catalog.js';
 import {getLibraryItem,paperInfo} from './paper-routes.js';
 import {openalexKey,openalexUrl} from '../openalex.js';
 
@@ -68,7 +68,7 @@ export async function runMetadataOnce(pool,{fetcher=fetch}={}){
   if(!Array.isArray(data?.results))throw Error('Invalid OpenAlex response');
   const found=new Map(data.results.filter(w=>openalexId.test(w?.id||'')).map(w=>[w.id,w]));
   await inTransaction(pool,async client=>{
-    await lockCatalog(client);
+    await lockCatalogAndPdfFiles(client);
     for(const row of rows){
       if(!(await client.query('SELECT 1 FROM works WHERE id=$1',[row.work_id])).rowCount)continue;
       const work=found.get(row.openalex_id);

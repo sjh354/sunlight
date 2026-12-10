@@ -22,24 +22,24 @@ test('uploaded papers with a verified arXiv ID get the arXiv LaTeX source',{skip
       return {work,item};
     };
     const requested=[];let reply=async id=>`\\section{Intro} source of ${id}`;
-    const fetchSource=async(id,options)=>{requested.push([id,options]);return reply(id)};
+    const fetchSource=async id=>{requested.push(id);return reply(id)};
 
     const a=await upload('1706.03762');await upload('2001.00001',false);await upload(null);
-    assert.equal(await runSourceOnce(pool,{fetchSource}),'worked');
-    assert.deepEqual(requested,[['1706.03762',{bulk:true}]],'only library papers with an arXiv ID');
+    assert.deepEqual(await runSourceOnce(pool,{fetchSource}),{status:'worked'});
+    assert.deepEqual(requested,['1706.03762'],'only library papers with an arXiv ID');
     assert.match((await getLibraryItem(pool,user,a.item)).source_text,/source of 1706\.03762/);
-    assert.equal(await runSourceOnce(pool,{fetchSource}),'idle');
+    assert.deepEqual(await runSourceOnce(pool,{fetchSource}),{status:'idle'});
 
     const b=await upload('1512.03385');
     reply=async()=>{throw Object.assign(Error('busy'),{code:'HTTP_429',retryAfterMs:120000})};
-    assert.equal(await runSourceOnce(pool,{fetchSource}),120000);
+    assert.deepEqual(await runSourceOnce(pool,{fetchSource}),{status:'retry',retryAfterMs:120000});
     assert.equal((await pool.query('SELECT status FROM work_sources WHERE work_id=$1',[b.work])).rows[0].status,'pending');
-    assert.equal(await runSourceOnce(pool,{fetchSource}),'idle');
+    assert.deepEqual(await runSourceOnce(pool,{fetchSource}),{status:'idle'});
     await pool.query("UPDATE work_sources SET observed_at=now()-interval '2 hours' WHERE work_id=$1",[b.work]);
     reply=async()=>'';
-    assert.equal(await runSourceOnce(pool,{fetchSource}),'worked');
+    assert.deepEqual(await runSourceOnce(pool,{fetchSource}),{status:'worked'});
     assert.equal((await pool.query('SELECT status FROM work_sources WHERE work_id=$1',[b.work])).rows[0].status,'unavailable');
     assert.equal((await getLibraryItem(pool,user,b.item)).source_text,'');
-    assert.equal(await runSourceOnce(pool,{fetchSource}),'idle');
+    assert.deepEqual(await runSourceOnce(pool,{fetchSource}),{status:'idle'});
   }finally{await pool?.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(()=>{});await admin.end();}
 });

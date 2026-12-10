@@ -1,5 +1,5 @@
 const attempted=new Map();
-export async function verifyVisibleVersions(pool,nodes,{fetcher=fetch}={}){
+async function nextUnverifiedPair(pool,nodes){
   const groups=new Map();
   for(const n of nodes){const key=String(n.title||'').trim().toLowerCase();if(!key)continue;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(n)}
   for(const group of groups.values()){
@@ -13,13 +13,19 @@ export async function verifyVisibleVersions(pool,nodes,{fetcher=fetch}={}){
       if(pre.id===pub.id)continue;const key=`${pre.id}:${pub.id}`;
       if(attempted.get(key)>Date.now())continue;attempted.set(key,Date.now()+3600000);
       const exists=await pool.query('SELECT 1 FROM work_version_links WHERE preprint_work_id=$1 AND published_work_id=$2',[pre.id,pub.id]);if(exists.rowCount)continue;
-      try{
-        const response=await fetcher(`https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(pub.value)}?fields=externalIds`,{signal:AbortSignal.timeout(3500),redirect:'error'});
-        if(!response.ok)return;const ext=(await response.json()).externalIds||{};
-        if(String(ext.DOI||'').toLowerCase()!==pub.value.toLowerCase()||String(ext.ArXiv||'').toLowerCase()!==pre.value.toLowerCase())return;
-        await pool.query(`INSERT INTO work_version_links(preprint_work_id,published_work_id,evidence) VALUES($1,$2,$3) ON CONFLICT(preprint_work_id) DO NOTHING`,[pre.id,pub.id,`Semantic Scholar DOI:${pub.value}`]);
-      }catch{};
-      return;
+      return {pre,pub};
     }
   }
+  return null;
+}
+
+export async function verifyOneVisibleVersionLink(pool,nodes,{fetcher=fetch}={}){
+  const pair=await nextUnverifiedPair(pool,nodes);if(!pair)return;
+  const {pre,pub}=pair;
+  try{
+    const response=await fetcher(`https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(pub.value)}?fields=externalIds`,{signal:AbortSignal.timeout(3500),redirect:'error'});
+    if(!response.ok)return;const ext=(await response.json()).externalIds||{};
+    if(String(ext.DOI||'').toLowerCase()!==pub.value.toLowerCase()||String(ext.ArXiv||'').toLowerCase()!==pre.value.toLowerCase())return;
+    await pool.query(`INSERT INTO work_version_links(preprint_work_id,published_work_id,evidence) VALUES($1,$2,$3) ON CONFLICT(preprint_work_id) DO NOTHING`,[pre.id,pub.id,`Semantic Scholar DOI:${pub.value}`]);
+  }catch{}
 }

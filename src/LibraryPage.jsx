@@ -63,10 +63,13 @@ function AddMenu({busy,onUpload,onArxiv,onCatalog}){
   </div>;
 }
 
+const migrateLegacyLibraryView=view=>view==='links'?{view:'recent',recentTab:'links'}:{view,recentTab:'docs'};
+
 export default function LibraryPage({api,json,IconButton,initialView}) {
-  const [papers,setPapers]=useState([]),[folders,setFolders]=useState([]),[view,setView]=useState(()=>{const v=initialView||getPreference('library.view','all');return v==='links'?'recent':v}),[me,setMe]=useState(null);
+  const [start]=useState(()=>migrateLegacyLibraryView(initialView||getPreference('library.view','all')));
+  const [papers,setPapers]=useState([]),[folders,setFolders]=useState([]),[view,setView]=useState(start.view),[me,setMe]=useState(null);
   const viewShown=useRef(false);
-  const [recentTab,setRecentTab]=useState(()=>!initialView&&getPreference('library.view','all')==='links'?'links':'docs'),[linkCount,setLinkCount]=useState(null);
+  const [recentTab,setRecentTab]=useState(start.recentTab),[linkCount,setLinkCount]=useState(null);
   const linksTab=view==='recent'&&recentTab==='links';
   useEffect(()=>{if(view==='recent')api('/api/links/count').then(r=>setLinkCount(r.count)).catch(()=>{})},[view]);
   useEffect(()=>{if(!viewShown.current){viewShown.current=true;return}if(view!=='trash'&&view!=='me')savePreference('library.view',view)},[view]);

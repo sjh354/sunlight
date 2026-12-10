@@ -19,7 +19,8 @@ test('catalogue migration backs up before migration and runs once',{skip:process
   const env={...process.env,PATH:`${bin}:${process.env.PATH}`,SRV_ROOT:srv,INFRA_ROOT:infra,ACTION_LOG:log};
   const run=()=>spawnSync('bash',[resolve('server/deploy/install.sh'),'a'.repeat(40)],{env,encoding:'utf8'});
   const result=run();assert.equal(result.status,0,result.stderr);assert.doesNotMatch(result.stdout+result.stderr,/test-secret/);
-  const first='backup\n'+'migrate\n'.repeat(12);
+  const migrations=['catalog-v4','identity-v1','metadata-v1','web-capture-v2','ink-v1','ink-style-v1','reading-list-v1','user-settings-v1','folder-tree-v1','folder-suggestion-v1','saved-link-v1','folder-background-v1'];
+  const first='backup\n'+'migrate\n'.repeat(migrations.length);
   assert.equal(readFileSync(log,'utf8'),first);assert.equal(run().status,0);
   assert.equal(readFileSync(log,'utf8'),first);
   rmSync(join(srv,'state/releases/sunlight/metadata-v1'));assert.equal(run().status,0);

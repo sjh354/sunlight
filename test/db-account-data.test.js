@@ -12,6 +12,7 @@ import {pgSessions} from '../server/db/sessions.js';
 import {userRoutes} from '../server/db/user-routes.js';
 import {emailHash} from '../server/db/ai-access.js';
 import {toBibtex,toMarkdown} from '../server/db/export.js';
+import {allowWebCaptureLibraryItem} from '../server/db/web-capture-routes.js';
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
 
 test('BibTeX and Markdown exports escape text and keep authors, identifiers and notes',()=>{
@@ -46,7 +47,7 @@ test('PostgreSQL retention, account deletion and sessions remove only data no ot
   const [a1,a2,a3,a4,b2]=Array.from({length:5},()=>randomUUID());
   await pool.query("INSERT INTO library_items(id,user_id,version_id,title,deleted_at) VALUES($1,$2,$3,'old trash',now() - interval '31 days'),($4,$2,$5,'recent trash',now()),($6,$2,$7,'arxiv paper',NULL),($8,$9,$5,'b copy',NULL)",[a1,a,v1,a2,v2,a3,v3,b2,b]);
   const cl=await pool.connect();try{await cl.query('BEGIN');await cl.query("INSERT INTO versions(id,work_id,pdf_hash,filename,extracted_text,origin) VALUES($1,$2,$3,$4,'web text','web')",[v4,w4,'4'.repeat(64),file(4)]);
-   await cl.query("SELECT set_config('sunlight.web_capture_insert','1',true)");await cl.query("INSERT INTO library_items(id,user_id,version_id,title) VALUES($1,$2,$3,'web page')",[a4,a,v4]);
+   await allowWebCaptureLibraryItem(cl);await cl.query("INSERT INTO library_items(id,user_id,version_id,title) VALUES($1,$2,$3,'web page')",[a4,a,v4]);
    await cl.query("INSERT INTO web_captures(library_item_id,url,site_name,content_hash,captured_at) VALUES($1,'https://example.com','Example',$2,now())",[a4,'e'.repeat(64)]);await cl.query('COMMIT')}finally{cl.release()}
   const folder=randomUUID();await pool.query("INSERT INTO folders(id,user_id,name) VALUES($1,$2,'f')",[folder,a]);
   await pool.query("INSERT INTO user_profiles(user_id,display_name) VALUES($1,'A')",[a]);

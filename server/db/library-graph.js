@@ -1,7 +1,7 @@
 import {inTransaction} from './transaction.js';
 import {isId} from './id.js';
 import {identifierOf} from './catalog-routes.js';
-import {verifyVisibleVersions} from './version-links.js';
+import {verifyOneVisibleVersionLink} from './version-links.js';
 
 export function linkStatus(work){
  if(work?.openalex_id)return 'linked';
@@ -75,7 +75,7 @@ export function libraryGraphRoutes(app,pool){
    for(const node of nodes.values()){const m=metadata.get(node.id);node.percentile=m?.citation_percentile??null;node.year=m?.publication_year??null;}
    return {nodes,edges,unmatched,truncated};
    },{readOnly:true});
-   await verifyVisibleVersions(pool,[...nodes.values()]);
+   await verifyOneVisibleVersionLink(pool,[...nodes.values()]);
    const links=(await pool.query('SELECT preprint_work_id,published_work_id FROM work_version_links WHERE preprint_work_id=ANY($1::uuid[]) OR published_work_id=ANY($1::uuid[])',[[...nodes.keys()]])).rows;
    const aliases=new Map(links.map(r=>[r.preprint_work_id,r.published_work_id]));
    const missing=[...new Set(links.map(r=>r.published_work_id).filter(id=>!nodes.has(id)))];

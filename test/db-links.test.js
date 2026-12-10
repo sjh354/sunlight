@@ -7,6 +7,7 @@ import {applySchema} from '../server/db/schema.js';
 import {linkRoutes} from '../server/db/link-routes.js';
 import {exportData} from '../server/db/export.js';
 import {deleteAccount} from '../server/db/account-data.js';
+import {allowWebCaptureLibraryItem} from '../server/db/web-capture-routes.js';
 
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
 test('PostgreSQL link collection adds pasted lines once, fills titles from the extension, matches captures and stays private',{skip:!url},async()=>{
@@ -34,7 +35,7 @@ test('PostgreSQL link collection adds pasted lines once, fills titles from the e
   const [work,version,item]=[randomUUID(),randomUUID(),randomUUID()];
   await pool.query("INSERT INTO works(id,title) VALUES($1,'')",[work]);
   await pool.query("INSERT INTO versions(id,work_id,pdf_hash,filename,origin) VALUES($1,$2,$3,'x.pdf','web')",[version,work,'f'.repeat(64)]);
-  const c=await pool.connect();try{await c.query('BEGIN');await c.query("SELECT set_config('sunlight.web_capture_insert','1',true)");await c.query('INSERT INTO library_items(id,user_id,version_id,title) VALUES($1,$2,$3,$4)',[item,a,version,'A post']);await c.query('COMMIT')}finally{c.release()}
+  const c=await pool.connect();try{await c.query('BEGIN');await allowWebCaptureLibraryItem(c);await c.query('INSERT INTO library_items(id,user_id,version_id,title) VALUES($1,$2,$3,$4)',[item,a,version,'A post']);await c.query('COMMIT')}finally{c.release()}
   await pool.query("INSERT INTO web_captures(library_item_id,url,content_hash,captured_at) VALUES($1,'https://a.com/post',$2,now())",[item,'e'.repeat(64)]);
   assert.equal((await list(a)).find(l=>l.url==='https://a.com/post').captureItemId,item);
   await pool.query('UPDATE library_items SET deleted_at=now() WHERE id=$1',[item]);

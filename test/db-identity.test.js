@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {applySchema} from '../server/db/schema.js';
-import {enqueueIdentity,lockCatalog,saveOpenAlexWork} from '../server/db/catalog.js';
+import {enqueueIdentity,lockCatalogAndPdfFiles,saveOpenAlexWork} from '../server/db/catalog.js';
 import {runIdentityOnce} from '../server/db/enrichment.js';
 
 const url=process.env.SUNLIGHT_TEST_POSTGRES;
@@ -14,7 +14,7 @@ test('identity checks confirm arXiv IDs and exact PDF titles before touching the
  let pool;
  try{
   await admin.connect();await admin.query(`CREATE DATABASE "${name}"`);pool=new pg.Pool({connectionString:target.href});await applySchema(pool);
-  const tx=async run=>{const c=await pool.connect();try{await c.query('BEGIN');await lockCatalog(c);const r=await run(c);await c.query('COMMIT');return r}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}};
+  const tx=async run=>{const c=await pool.connect();try{await c.query('BEGIN');await lockCatalogAndPdfFiles(c);const r=await run(c);await c.query('COMMIT');return r}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}};
   const upload=async(text,title='')=>{const work=randomUUID();await pool.query("INSERT INTO works(id,title) VALUES($1,'')",[work]);
    await pool.query('INSERT INTO versions(id,work_id,pdf_hash,filename,extracted_text) VALUES($1,$2,$3,$4,$5)',[randomUUID(),work,randomUUID(),'x.pdf',text]);
    await tx(c=>enqueueIdentity(c,work,title));return work;};

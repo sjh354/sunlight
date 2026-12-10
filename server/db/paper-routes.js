@@ -11,10 +11,10 @@ import {promisify} from 'node:util';
 import {Readable,Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {setTimeout as delay} from 'node:timers/promises';
-import {addVersion,enqueueEnrichment,enqueueIdentity,lockCatalog,replaceArxivPlaceholderTitles} from './catalog.js';
-import {identifierOf} from './catalog-routes.js';
+import {addVersion,enqueueEnrichment,enqueueIdentity,lockCatalogAndPdfFiles,replaceArxivPlaceholderTitles} from './catalog.js';
+import {identifierOf,isPublicWork} from './catalog-routes.js';
 import {linkStatus} from './library-graph.js';
-import {verifiedDoi,lookupDoi,latexSource,arxivMetadata,identifyArxiv,pdfTitle,headerTitle,arxivCandidate} from '../metadata.js';
+import {verifiedDoi,lookupDoi,fetchLatexSourceNow,arxivMetadata,identifyArxiv,pdfTitle,headerTitle,arxivCandidate} from '../metadata.js';
 import {latexCaptions,latexEquations} from '../latex.js';
 
 const run=promisify(execFile);
@@ -36,6 +36,12 @@ export async function getLibraryItem(pool,userId,id) {
     COALESCE(NULLIF(v.source_text,''),(SELECT s.body FROM work_sources s WHERE s.work_id=COALESCE(v.work_id,i.work_id) AND s.status='available'),'') AS source_text FROM library_items i
     LEFT JOIN versions v ON v.id=i.version_id WHERE i.id=$1 AND i.user_id=$2`,[id,userId])).rows[0]||null;
 }
+function viewCondition(view,folderArg,filtered){
+  if(view==='recent')return ['i.in_reading_list'];
+  if(view==='all')return ['(i.version_id IS NOT NULL OR i.in_reading_list)',...(filtered?[]:['NOT EXISTS(SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id)'])];
+  return folderArg?[`EXISTS(SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id AND f.folder_id=${folderArg})`]:[];
+}
+
 export async function getPaperWithPdf(pool,userId,id) {
   const item=await getLibraryItem(pool,userId,id);
   return item?.has_pdf?item:null;
@@ -95,10 +101,9 @@ export function postgresPaperRoutes(app,pool,root) {
     if(search)filters.push(`i.title ILIKE ${arg('%'+search.replace(/[\\%_]/g,'\\$&')+'%')} ESCAPE '\\'`);
     if(tags.length)filters.push(`EXISTS(SELECT 1 FROM paper_tags t WHERE t.library_item_id=i.id AND t.tag=ANY(${arg(tags)}))`);
     if(rating)filters.push(`i.rating>=${arg(rating)}`);
-    const base=['i.user_id=$1','(i.deleted_at IS NOT NULL)=$2',...filters];let folderArg;
-    const own=view==='recent'?['i.in_reading_list']:view==='all'?['(i.version_id IS NOT NULL OR i.in_reading_list)',...(filters.length?[]:['NOT EXISTS(SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id)'])]
-      :folder?[`EXISTS(SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id AND f.folder_id=${folderArg=arg(folder)})`]:[];
-    const where=[...base,...own].join(' AND ');
+    const base=['i.user_id=$1','(i.deleted_at IS NOT NULL)=$2',...filters];
+    const folderArg=folder?arg(folder):undefined;
+    const where=[...base,...viewCondition(view,folderArg,filters.length>0)].join(' AND ');
     const order={opened:'i.last_opened_at DESC NULLS LAST,i.created_at DESC,i.id',added:'i.created_at DESC,i.id',title:'lower(i.title),i.id'}[sort];
     const countParams=[...params];
     const webSummary=arg(summaryModePattern('web-summary')),paperSummary=arg(summaryModePattern('paper-summary'));
@@ -131,7 +136,7 @@ export function postgresPaperRoutes(app,pool,root) {
       if(!/^(\d{4}\.\d{4,5}(v\d+)?|[a-z-]+(\.[A-Z]{2})?\/\d{7}(v\d+)?)$/.test(id))throw new Error('올바른 arXiv ID 또는 주소를 입력해 주세요.');
       if(!/v\d+$/.test(id)){
         const itemId=await inTransaction(pool,async c=>{
-          await lockCatalog(c);
+          await lockCatalogAndPdfFiles(c);
           const v=(await c.query(`SELECT v.id,v.work_id,w.title FROM versions v JOIN works w ON w.id=v.work_id JOIN work_identifiers wi ON wi.work_id=v.work_id
             WHERE wi.kind='arxiv' AND wi.value=$1 AND v.origin='arxiv' ORDER BY v.id LIMIT 1`,[id.toLowerCase()])).rows[0];
           return v&&await addToLibrary(c,req.userId,v,{arxivId:id,metaTitle:v.title,title:`arXiv ${id}`});
@@ -145,7 +150,7 @@ export function postgresPaperRoutes(app,pool,root) {
       const limit=new Transform({transform(chunk,_encoding,done){size+=chunk.length;done(size>MAX_PDF_BYTES?new Error(tooLarge):null,chunk)}});
       try {await pipeline(Readable.fromWeb(response.body),limit,createWriteStream(temp,{flags:'wx',mode:0o600}));}
       catch(error){rmSync(temp,{force:true});throw error;}
-      const [source,metadata]=await Promise.all([latexSource(id).catch(error=>{console.error('arXiv source fetch failed:',id,error.code||error.name);return ''}),arxivMetadata(id).catch(()=>delay(3000).then(()=>arxivMetadata(id))).catch(error=>{console.error('arXiv metadata fetch failed:',id,error.code||error.name);return null})]);
+      const [source,metadata]=await Promise.all([fetchLatexSourceNow(id).catch(error=>{console.error('arXiv source fetch failed:',id,error.code||error.name);return ''}),arxivMetadata(id).catch(()=>delay(3000).then(()=>arxivMetadata(id))).catch(error=>{console.error('arXiv metadata fetch failed:',id,error.code||error.name);return null})]);
       res.status(201).json(await addPdfConsumingTemp(req.userId,temp,`arXiv ${id}`,id,metadata,source));
     }catch(error){res.status(400).json({error:error.message});}
   });
@@ -157,14 +162,14 @@ export function postgresPaperRoutes(app,pool,root) {
     res.json({title:v.title,arxivId:v.arxiv_id,itemId:mine?.id||null});
   });
   app.post('/api/shared/:versionId',async(req,res)=>{
-    const itemId=await inTransaction(pool,async c=>{await lockCatalog(c);const v=await sharedVersion(c,req.params.versionId);return v&&addToLibrary(c,req.userId,v,{arxivId:v.arxiv_id,metaTitle:v.title,title:v.arxiv_id?`arXiv ${v.arxiv_id}`:'공유받은 논문'})});
+    const itemId=await inTransaction(pool,async c=>{await lockCatalogAndPdfFiles(c);const v=await sharedVersion(c,req.params.versionId);return v&&addToLibrary(c,req.userId,v,{arxivId:v.arxiv_id,metaTitle:v.title,title:v.arxiv_id?`arXiv ${v.arxiv_id}`:'공유받은 논문'})});
     if(!itemId)return res.sendStatus(404);
     res.status(201).json(withoutSource(await getPaperWithPdf(pool,req.userId,itemId)));
   });
   app.post('/api/reading-list',async(req,res)=>{
     const workId=String(req.body.workId||'');if(!isId(workId))return res.status(400).json({error:'논문을 확인해 주세요.'});
     const work=(await pool.query(`SELECT w.title,(SELECT value FROM work_identifiers WHERE work_id=w.id AND kind='arxiv' ORDER BY value LIMIT 1) AS arxiv_id
-      FROM works w WHERE w.id=$1 AND w.citation_count IS NOT NULL`,[workId])).rows[0];
+      FROM works w WHERE w.id=$1 AND ${isPublicWork('w')}`,[workId])).rows[0];
     if(!work)return res.sendStatus(404);
     const existing=(await pool.query('SELECT i.id FROM library_items i LEFT JOIN versions v ON v.id=i.version_id WHERE i.user_id=$1 AND COALESCE(v.work_id,i.work_id)=$2 ORDER BY i.created_at LIMIT 1',[req.userId,workId])).rows[0];
     const id=existing?.id||randomUUID();
