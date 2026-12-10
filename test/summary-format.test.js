@@ -26,6 +26,6 @@ test('unknown paper types or empty answers are rejected so they are not cached',
   assert.throws(()=>formatSummary({paper_type:'method',short_summary:{first:'a',second:'',third:''},sections:empty(sections)},'paper'),/invalid summary/);
 });
 
-test('keywords accept the old string form and drop duplicates',()=>{
-  assert.deepEqual(keywordList(['ViT',{term:'vit',anchor:'x'},{term:' CLIP ',anchor:' we use  CLIP ',section:' 5.2 '},'',null]),[{term:'ViT',anchor:'',section:''},{term:'CLIP',anchor:'we use CLIP',section:'5.2'}]);
+test('keywords keep only term objects and drop duplicates',()=>{
+  assert.deepEqual(keywordList([{term:'ViT'},{term:'vit',anchor:'x'},{term:' CLIP ',anchor:' we use  CLIP ',section:' 5.2 '},'ViT','',null]),[{term:'ViT',anchor:'',section:''},{term:'CLIP',anchor:'we use CLIP',section:'5.2'}]);
 });

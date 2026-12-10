@@ -15,6 +15,12 @@ test('arXiv metadata retries one rate-limited response',async()=>{
     assert.equal((await arxivMetadata('2611.08376v1')).title,title);assert.equal(calls.length,2);
   });
 });
+test('arXiv metadata retries one failed request',async()=>{
+  await withFetch([()=>{throw Error('network')},()=>new Response(feed)],async calls=>{
+    assert.equal((await arxivMetadata('2611.08376v1')).title,title);assert.equal(calls.length,2);
+  });
+  await withFetch([()=>{throw Error('network')},()=>{throw Error('network')}],async calls=>{await assert.rejects(arxivMetadata('2611.08376v1'),/network/);assert.equal(calls.length,2)});
+});
 test('a persistent arXiv rate limit is reported instead of looking like a missing paper',async()=>{
   const limited=()=>new Response('',{status:429,headers:{'Retry-After':'0'}});
   await withFetch([limited,limited],async()=>{await assert.rejects(arxivMetadata('2611.08376v1'),{code:'HTTP_429'})});

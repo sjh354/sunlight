@@ -12,8 +12,7 @@ const clean=value=>typeof value==='string'?value.replace(/\s+/g,' ').trim().repl
 export function keywordList(value){
   const seen=new Set(),out=[];
   for(const item of Array.isArray(value)?value:[]){
-    const term=clean(typeof item==='string'?item:item?.term).slice(0,100),anchor=typeof item==='string'?'':clean(item?.anchor).slice(0,300);
-    const section=typeof item==='string'?'':clean(item?.section).replace(/\.$/,'').slice(0,20);
+    const term=clean(item?.term).slice(0,100),anchor=clean(item?.anchor).slice(0,300),section=clean(item?.section).replace(/\.$/,'').slice(0,20);
     if(!term||seen.has(term.toLowerCase()))continue;
     seen.add(term.toLowerCase());out.push({term,anchor,section});
   }

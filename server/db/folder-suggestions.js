@@ -14,10 +14,9 @@ function folderPaths(folders){
 }
 
 export const REDO=['none','pending','dismissed'];
-const recordState="CASE WHEN s.dismissed THEN 'dismissed' WHEN s.folder_id IS NULL THEN 'none' ELSE 'pending' END";
 const pendingCondition=(redo,user,skipPending=false)=>`i.deleted_at IS NULL AND (i.version_id IS NOT NULL OR i.in_reading_list)
   AND NOT EXISTS (SELECT 1 FROM paper_folders f WHERE f.library_item_id=i.id)
-  AND NOT EXISTS (SELECT 1 FROM folder_suggestions s WHERE s.library_item_id=i.id AND NOT (${recordState}=ANY(${redo}::text[])))
+  AND NOT EXISTS (SELECT 1 FROM folder_suggestions s WHERE s.library_item_id=i.id AND NOT (s.status=ANY(${redo}::text[])))
   ${skipPending?'AND NOT EXISTS (SELECT 1 FROM folder_suggestion_jobs j WHERE j.user_id=i.user_id AND i.id=ANY(j.item_ids))':''}
   AND (${user}::uuid IS NULL OR i.user_id=${user})`;
 async function unfiledItems(pool,userId,{redo=[],itemId=null,skipPending=false}={}){
@@ -80,10 +79,10 @@ async function folderExamples(pool,userId){
 }
 
 async function save(pool,userId,results,{automatic=false,jobId=null}={}){
-  for(const [itemId,{folderId,reason}] of results)await pool.query(`INSERT INTO folder_suggestions(library_item_id,folder_id,reason)
-    SELECT i.id,(SELECT id FROM folders WHERE id=$3 AND user_id=$2),$4 FROM library_items i WHERE i.id=$1 AND i.user_id=$2 AND i.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM paper_folders WHERE library_item_id=i.id)
+  for(const [itemId,{folderId,reason}] of results)await pool.query(`INSERT INTO folder_suggestions(library_item_id,folder_id,reason,status)
+    SELECT i.id,f.id,$4,CASE WHEN f.id IS NULL THEN 'none' ELSE 'pending' END FROM library_items i LEFT JOIN folders f ON f.id=$3 AND f.user_id=$2 WHERE i.id=$1 AND i.user_id=$2 AND i.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM paper_folders WHERE library_item_id=i.id)
     AND (NOT $5 OR (i.updated_at <= (SELECT created_at FROM folder_suggestion_jobs WHERE id=$6) AND NOT EXISTS (SELECT 1 FROM folder_suggestions WHERE library_item_id=i.id)))
-    ON CONFLICT (library_item_id) DO UPDATE SET folder_id=EXCLUDED.folder_id,reason=EXCLUDED.reason,dismissed=false,created_at=now() WHERE NOT $5`,[itemId,userId,folderId,reason,automatic,jobId]);
+    ON CONFLICT (library_item_id) DO UPDATE SET folder_id=EXCLUDED.folder_id,reason=EXCLUDED.reason,status=EXCLUDED.status,created_at=now() WHERE NOT $5`,[itemId,userId,folderId,reason,automatic,jobId]);
 }
 
 async function suggest(pool,userId,items,call,{background=false,submit=submitFolderBackground}={}){
@@ -188,8 +187,8 @@ export function folderSuggestionRoutes(app,pool){
   });
   app.delete('/api/papers/:id/folder-suggestion',async(req,res)=>{
     if(!isId(req.params.id))return res.sendStatus(404);
-    const result=await pool.query(`INSERT INTO folder_suggestions(library_item_id,dismissed) SELECT id,true FROM library_items WHERE id=$1 AND user_id=$2
-      ON CONFLICT (library_item_id) DO UPDATE SET dismissed=true`,[req.params.id,req.userId]);
+    const result=await pool.query(`INSERT INTO folder_suggestions(library_item_id,status) SELECT id,'dismissed' FROM library_items WHERE id=$1 AND user_id=$2
+      ON CONFLICT (library_item_id) DO UPDATE SET status='dismissed'`,[req.params.id,req.userId]);
     res.sendStatus(result.rowCount?204:404);
   });
 }

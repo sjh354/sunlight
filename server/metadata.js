@@ -92,7 +92,8 @@ export const paperHeader=value=>String(value||'').slice(0,4000).split(/\b(?:abst
 export async function arxivMetadata(id,{fetcher=arxivFetch}={}){
  let response;
  for(let attempt=0;;attempt++){
-  response=await fetcher(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`,{signal:AbortSignal.timeout(10000),redirect:'error'});
+  try{response=await fetcher(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`,{signal:AbortSignal.timeout(10000),redirect:'error'})}
+  catch(error){if(attempt)throw error;await delay(3000);continue}
   if(response.status!==429&&response.status<500)break;
   const wait=retryAfterMs(response.headers.get('retry-after'))??3000;
   if(attempt||wait>10000)throw Object.assign(Error('arXiv metadata temporarily unavailable'),{code:`HTTP_${response.status}`,retryAfterMs:wait});

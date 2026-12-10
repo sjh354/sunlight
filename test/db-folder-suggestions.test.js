@@ -118,7 +118,7 @@ test('background folder jobs survive restart, reserve papers and preserve manual
   const job=(await pool.query('SELECT * FROM folder_suggestion_jobs')).rows[0];assert.equal(job.response_id,'resp_saved');assert.equal(job.item_ids.length,5);
   await pool.end();pool=new pg.Pool({connectionString:target.href});
   await collectFolderSuggestions(pool,{retrieve:async id=>{assert.equal(id,'resp_saved');return {status:'in_progress'}}});assert.equal((await pool.query('SELECT * FROM folder_suggestion_jobs')).rowCount,1);
-  await pool.query('INSERT INTO folder_suggestions(library_item_id,dismissed,reason) VALUES($1,true,$2),($3,false,$4)',[items[1],'manual dismissal',items[2],'manual suggestion']);
+  await pool.query("INSERT INTO folder_suggestions(library_item_id,status,reason) VALUES($1,'dismissed',$2),($3,'none',$4)",[items[1],'manual dismissal',items[2],'manual suggestion']);
   await pool.query('INSERT INTO paper_folders(library_item_id,folder_id,user_id) VALUES($1,$2,$3)',[items[3],folder,user]);
   await pool.query('UPDATE library_items SET deleted_at=now() WHERE id=$1',[items[4]]);
   const completed=async()=>({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({results:job.item_ids.map((id,i)=>({paper:`p${i+1}`,folder:'f1',reason:'background recommendation'}))})}]}]});
@@ -126,7 +126,7 @@ test('background folder jobs survive restart, reserve papers and preserve manual
   assert.equal((await pool.query('SELECT * FROM folder_suggestion_jobs')).rowCount,1);
   await collectFolderSuggestions(pool,{retrieve:completed});
   const saved=(await pool.query('SELECT * FROM folder_suggestions')).rows;assert.equal(saved.length,3);
-  assert.equal(saved.find(r=>r.library_item_id===items[0]).folder_id,folder);assert.equal(saved.find(r=>r.library_item_id===items[1]).dismissed,true);assert.equal(saved.find(r=>r.library_item_id===items[2]).reason,'manual suggestion');
+  assert.equal(saved.find(r=>r.library_item_id===items[0]).folder_id,folder);assert.equal(saved.find(r=>r.library_item_id===items[1]).status,'dismissed');assert.equal(saved.find(r=>r.library_item_id===items[2]).reason,'manual suggestion');
   assert.equal((await pool.query('SELECT * FROM folder_suggestion_jobs')).rowCount,0);
   await pool.query('DELETE FROM folder_suggestions WHERE library_item_id=$1',[items[0]]);
   await runFolderSuggestions(pool,{background:true,submit:async()=>({id:'resp_failed'})});

@@ -1,5 +1,5 @@
 import {inTransaction} from './transaction.js';
-import {callLlm} from '../llm/client.js';
+import {callLlm,presetInstructions} from '../llm/client.js';
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto';
 
 export const CREDIT_USD=0.001;
@@ -60,23 +60,43 @@ async function serializeQuotaPerUser(userId){
   return ()=>{done();if(queues.get(userId)===tail)queues.delete(userId)};
 }
 
-async function openAccess(pool,user,userId,feature){
+const INPUT_TOKENS_PER_IMAGE=1500;
+const estimatedInputTokens=value=>typeof value==='string'?value.length:Array.isArray(value)?value.reduce((n,part)=>n+estimatedInputTokens(part),0)
+  :value&&typeof value==='object'?(value.type==='input_image'?INPUT_TOKENS_PER_IMAGE:estimatedInputTokens(value.text)+estimatedInputTokens(value.content)):0;
+export const planReservationCredits=({preset,input,maxOutputTokens})=>usageCredits({input_tokens:estimatedInputTokens(presetInstructions(preset))+estimatedInputTokens(input),output_tokens:maxOutputTokens||0});
+
+async function reservePlanCredits(pool,userId,feature,credits){
+  return inTransaction(pool,async c=>{
+    const balance=(await c.query('UPDATE user_ai_settings SET credit_balance=credit_balance-$2,updated_at=now() WHERE user_id=$1 AND credit_balance>0 AND credit_balance>=$2 RETURNING credit_balance',[userId,credits])).rows[0]?.credit_balance;
+    if(balance===undefined)return null;
+    return (await c.query("INSERT INTO credit_ledger(user_id,delta,kind,feature,balance_after) VALUES($1,$2,'usage',$3,$4) RETURNING id",[userId,-credits,feature,balance])).rows[0].id;
+  });
+}
+function planReservation(pool,userId,feature,reserved,ledgerId){
+  let settled=false;
+  const settle=async usage=>{await inTransaction(pool,async c=>{
+    const charged=Math.min(usageCredits(usage),reserved);
+    const balance=(await c.query('UPDATE user_ai_settings SET credit_balance=credit_balance+$2,updated_at=now() WHERE user_id=$1 RETURNING credit_balance',[userId,reserved-charged])).rows[0].credit_balance;
+    if(charged)await c.query('UPDATE credit_ledger SET delta=$2,input_tokens=$3,cached_input_tokens=$4,output_tokens=$5,balance_after=$6 WHERE id=$1',[ledgerId,-charged,usage?.input_tokens||0,usage?.input_tokens_details?.cached_tokens||0,usage?.output_tokens||0,balance]);
+    else await c.query('DELETE FROM credit_ledger WHERE id=$1',[ledgerId]);
+    if(usage)await logUsage(c,userId,'plan',feature,usage,charged,balance);
+  });settled=true};
+  return {charge:usage=>settle(usage),refundUnused:()=>settled?Promise.resolve():settle(null)};
+}
+
+async function openAccess(pool,user,userId,feature,request){
   let s=await settings(pool,userId);const mode=modeOf(user,s);
   if(mode==='admin')return {mode,apiKey:undefined,charge:async usage=>{if(usage)await logUsage(pool,userId,mode,feature,usage,usageCredits(usage))}};
   if(mode==='byok'){const apiKey=decryptKey(s.openai_key_encrypted);if(!apiKey)throw new AccessError(400,MESSAGES.key);return {mode,apiKey,charge:async usage=>{if(usage)await logUsage(pool,userId,mode,feature,usage,null)}}}
   const release=await serializeQuotaPerUser(userId);
   try{
   s=await settings(pool,userId);
-  if(mode==='plan'&&Number(s.credit_balance)>0){
-    return {mode,apiKey:undefined,release,charge:async usage=>{
-      if(!usage)return;
-      const cost=usageCredits(usage);
-      await inTransaction(pool,async c=>{
-        const balance=(await c.query('UPDATE user_ai_settings SET credit_balance=credit_balance-$2,updated_at=now() WHERE user_id=$1 RETURNING credit_balance',[userId,cost])).rows[0].credit_balance;
-        if(cost)await c.query("INSERT INTO credit_ledger(user_id,delta,kind,feature,input_tokens,cached_input_tokens,output_tokens,balance_after) VALUES($1,$2,'usage',$3,$4,$5,$6,$7)",[userId,-cost,feature,usage.input_tokens||0,usage.input_tokens_details?.cached_tokens||0,usage.output_tokens||0,balance]);
-        await logUsage(c,userId,'plan',feature,usage,cost,balance);
-      });
-    }};
+  if(mode==='plan'){
+    const reserved=planReservationCredits(request),ledgerId=await reservePlanCredits(pool,userId,feature,reserved);
+    if(ledgerId!==null){
+      const reservation=planReservation(pool,userId,feature,reserved,ledgerId);
+      return {mode,apiKey:undefined,charge:reservation.charge,release:()=>reservation.refundUnused().catch(error=>console.error('AI credit refund failed:',error.code||error.name)).finally(release)};
+    }
   }
   const day=kstDay(),used=(await pool.query('SELECT credits FROM ai_daily_usage WHERE user_id=$1 AND day=$2',[userId,day])).rows[0]?.credits||0;
   if(used>=freeDailyCredits())throw mode==='plan'?new AccessError(402,MESSAGES.credits):new AccessError(429,MESSAGES.free);
@@ -100,7 +120,7 @@ export async function usageHistory(pool,userId){
 }
 
 export async function askModel(pool,{user,userId,feature},{preset,input,maxOutputTokens,format}){
-  const access=await openAccess(pool,user,userId,feature);
+  const access=await openAccess(pool,user,userId,feature,{preset,input,maxOutputTokens});
   try{return await callLlm({preset,input,maxOutputTokens,format,apiKey:access.apiKey,onUsage:access.charge,onSettled:access.release})}
   catch(error){if(access.mode==='byok'&&[401,403].includes(error?.status))throw new AccessError(400,MESSAGES.key);throw error}
 }

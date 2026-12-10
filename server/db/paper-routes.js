@@ -10,7 +10,6 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {Readable,Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {setTimeout as delay} from 'node:timers/promises';
 import {addVersion,enqueueEnrichment,enqueueIdentity,lockCatalogAndPdfFiles,replaceArxivPlaceholderTitles} from './catalog.js';
 import {identifierOf,isPublicWork} from './catalog-routes.js';
 import {linkStatus} from './library-graph.js';
@@ -87,7 +86,7 @@ export function postgresPaperRoutes(app,pool,root) {
       (SELECT json_build_object('url',wc.url,'siteName',wc.site_name,'capturedAt',wc.captured_at) FROM web_captures wc WHERE wc.library_item_id=i.id) AS "webCapture",
       ARRAY(SELECT tag FROM paper_tags t WHERE t.library_item_id=i.id ORDER BY tag) AS tags,
       ARRAY(SELECT folder_id::text FROM paper_folders f WHERE f.library_item_id=i.id) AS folders,
-      (SELECT json_build_object('folderId',s.folder_id,'reason',s.reason) FROM folder_suggestions s WHERE s.library_item_id=i.id AND NOT s.dismissed AND s.folder_id IS NOT NULL) AS "folderSuggestion"
+      (SELECT json_build_object('folderId',s.folder_id,'reason',s.reason) FROM folder_suggestions s WHERE s.library_item_id=i.id AND s.status='pending') AS "folderSuggestion"
       FROM library_items i WHERE i.user_id=$1 AND (i.deleted_at IS NOT NULL)=$2 ORDER BY COALESCE(i.last_opened_at,i.created_at) DESC`,[req.userId,req.query.trash==='1'])).rows);
   });
   app.get('/api/library',async(req,res)=>{
@@ -113,7 +112,7 @@ export function postgresPaperRoutes(app,pool,root) {
         (SELECT json_build_object('url',wc.url,'siteName',wc.site_name,'capturedAt',wc.captured_at) FROM web_captures wc WHERE wc.library_item_id=i.id) AS "webCapture",
         ARRAY(SELECT tag FROM paper_tags t WHERE t.library_item_id=i.id ORDER BY tag) AS tags,
         ARRAY(SELECT folder_id::text FROM paper_folders f WHERE f.library_item_id=i.id) AS folders,
-        (SELECT json_build_object('folderId',s.folder_id,'reason',s.reason) FROM folder_suggestions s WHERE s.library_item_id=i.id AND NOT s.dismissed AND s.folder_id IS NOT NULL) AS "folderSuggestion",
+        (SELECT json_build_object('folderId',s.folder_id,'reason',s.reason) FROM folder_suggestions s WHERE s.library_item_id=i.id AND s.status='pending') AS "folderSuggestion",
         m.authors->0->>'name' AS first_author,COALESCE(m.author_count,0) AS author_count,m.venue,m.publication_year,
         COALESCE((SELECT ps.short_summary FROM private_summaries ps WHERE ps.library_item_id=i.id AND ps.mode LIKE ${webSummary} ESCAPE '\\' LIMIT 1),
           (SELECT ss.short_summary FROM shared_summaries ss WHERE ss.version_id=i.version_id AND ss.mode LIKE ${paperSummary} ESCAPE '\\' LIMIT 1)) AS short_summary
@@ -150,7 +149,7 @@ export function postgresPaperRoutes(app,pool,root) {
       const limit=new Transform({transform(chunk,_encoding,done){size+=chunk.length;done(size>MAX_PDF_BYTES?new Error(tooLarge):null,chunk)}});
       try {await pipeline(Readable.fromWeb(response.body),limit,createWriteStream(temp,{flags:'wx',mode:0o600}));}
       catch(error){rmSync(temp,{force:true});throw error;}
-      const [source,metadata]=await Promise.all([fetchLatexSourceNow(id).catch(error=>{console.error('arXiv source fetch failed:',id,error.code||error.name);return ''}),arxivMetadata(id).catch(()=>delay(3000).then(()=>arxivMetadata(id))).catch(error=>{console.error('arXiv metadata fetch failed:',id,error.code||error.name);return null})]);
+      const [source,metadata]=await Promise.all([fetchLatexSourceNow(id).catch(error=>{console.error('arXiv source fetch failed:',id,error.code||error.name);return ''}),arxivMetadata(id).catch(error=>{console.error('arXiv metadata fetch failed:',id,error.code||error.name);return null})]);
       res.status(201).json(await addPdfConsumingTemp(req.userId,temp,`arXiv ${id}`,id,metadata,source));
     }catch(error){res.status(400).json({error:error.message});}
   });

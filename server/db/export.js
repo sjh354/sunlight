@@ -6,7 +6,7 @@ async function libraryRows(pool,userId){
       (SELECT value FROM work_identifiers x WHERE x.work_id=w.id AND x.kind='doi' ORDER BY value LIMIT 1) AS doi,
       (SELECT value FROM work_identifiers x WHERE x.work_id=w.id AND x.kind='arxiv' ORDER BY value LIMIT 1) AS arxiv,
       wc.url AS web_url,wc.site_name AS web_site,wc.captured_at AS web_captured_at,
-      fs.library_item_id IS NOT NULL AS has_folder_suggestion,(SELECT path FROM folder_paths WHERE id=fs.folder_id) AS suggested_folder,fs.reason AS suggestion_reason,fs.dismissed AS suggestion_dismissed,
+      fs.library_item_id IS NOT NULL AS has_folder_suggestion,(SELECT path FROM folder_paths WHERE id=fs.folder_id) AS suggested_folder,fs.reason AS suggestion_reason,fs.status='dismissed' AS suggestion_dismissed,
       ARRAY(SELECT tag FROM paper_tags t WHERE t.library_item_id=i.id ORDER BY tag) AS tags,
       ARRAY(SELECT path FROM folder_paths fp JOIN paper_folders pf ON pf.folder_id=fp.id WHERE pf.library_item_id=i.id ORDER BY path) AS folders
     FROM library_items i LEFT JOIN versions v ON v.id=i.version_id LEFT JOIN works w ON w.id=COALESCE(v.work_id,i.work_id)

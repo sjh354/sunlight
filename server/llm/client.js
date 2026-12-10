@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 
 const names=['web-summary','paper-summary','translate','explain','ask','summary','image-explanation','folder-suggestion'];
 const presets=Object.fromEntries(names.map(name=>[name,JSON.parse(readFileSync(new URL(`./presets/${name}.json`,import.meta.url),'utf8'))]));
+export const presetInstructions=name=>presets[name]?.system_prompt||'';
 export function presetFingerprint(name){
   if(!presets[name])throw new Error('Unknown LLM preset');
   return createHash('sha256').update(JSON.stringify(presets[name])).digest('hex').slice(0,16);
